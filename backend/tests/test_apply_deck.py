@@ -2963,3 +2963,26 @@ def test_writer_uses_only_scoped_voice_patterns_and_invalidates_reusable_answer(
     assert [row['rhythm'] for row in samples[:3]] == ["I'd … with …. Then I … at ….", 'I ….', 'We ….']
     assert samples[0]['words'] == 11
     assert prompts[0]['facts'] == prompts[1]['facts']
+
+
+@pytest.mark.parametrize('label', [
+    'If you select "Other," please provide details below.',
+    'If Other, please provide source:',
+    'If you selected Other, please share how you first learned about Example:',
+])
+def test_named_job_board_follows_other_only_for_automatic_source(label):
+    parent = field('How did you hear about us?', 'single_select', options=[
+        Option(value='x', label='Other'), Option(value='y', label='Referral')])
+    child = field(label, required=False)
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [parent, child]})
+    answers = {parent.id: Answer(source='standard answer', value='x', needs_review=False).model_dump(),
+               child.id: Answer().model_dump()}
+    job = dict(company='Example', url='https://www.indeed.com/jobs/1')
+    resolve_follow_ups(form, answers, job=job)
+    assert answers[child.id]['value'] == 'Indeed'
+    answers[parent.id]['source'] = 'job_answer'
+    resolve_follow_ups(form, answers, job=job)
+    assert not answers[child.id]['value']
+    answers[child.id] = Answer(source='job_answer', value='Newsletter').model_dump()
+    resolve_follow_ups(form, answers, job=job)
+    assert answers[child.id]['value'] == 'Newsletter'

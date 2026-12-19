@@ -1752,13 +1752,32 @@ def project_outcome_parent(form, index):
     return None
 
 
+SOURCE_DETAIL = re.compile(
+    r'if (?:you select(?:ed)? )?["“]?other[,”"]* (?:please )?'
+    r'(?:provide (?:details(?: below)?|source)|share how you first learned about .+|specify(?: below)?)'
+)
+
+
+def source_detail_answer(parent, previous, job):
+    if previous.get('source') != 'standard answer' or previous.get('needs_review'):
+        return None
+    selected = [o.label for o in parent.options if o.value and o.value == previous.get('value')]
+    if len(selected) != 1 or normalize(selected[0]) not in ('other', 'other (free text option)'):
+        return None
+    text = parent.model_copy(update={'type': 'text', 'options': []})
+    if board := discovery_answer(text, normalize(parent.label).rstrip('?.: '), job):
+        return standard(board.value, board.reason, 'standing rule')
+
+
 def resolve_follow_ups(form, answers, *, job=None, cfg=None):
     """Resolve text follow-ups from the answers they refer to."""
     parents = []
     for index, field in enumerate(form.fields):
         answer = answers.get(field.id, {})
         export_rule = export_control_follow_up(field)
+        source_detail = field.type in ('text', 'textarea') and SOURCE_DETAIL.fullmatch(normalize(field.label).rstrip('?.: '))
         if (answer.get('source') in ('derived follow-up', 'export follow-up proposal')
+                or source_detail and answer.get('source') == 'standing rule'
                 or answer.get('source') == CHOICE_PROPOSAL and export_rule
                 or answer.get('source') == 'answer memory' and adjacent_follow_up(field)):
             answer = answers[field.id] = Answer().model_dump()
@@ -1801,6 +1820,12 @@ def resolve_follow_ups(form, answers, *, job=None, cfg=None):
             continue
         if field.type in ('boolean', 'single_select', 'multi_select'):
             parents.append(field)
+        if (source_detail and parents and job and not answer.get('value') and answer.get('source') != 'job_answer'
+                and not human_only(field) and not field.description and follow_up_in_same_section(parents[-1], field)):
+            parent = parents[-1]
+            if board := source_detail_answer(parent, answers.get(parent.id, {}), job):
+                answers[field.id] = board.model_dump()
+                continue
         if (field.required or field.type not in ('text', 'textarea') or answer.get('value')
                 or answer.get('source') == 'job_answer' or not parents or human_only(field)):
             continue
