@@ -280,3 +280,21 @@ def test_only_confirmed_status_unlocks_precise_eligibility_choices(ai, status, e
         assert result.value == 'United States' and result.needs_review
     else:
         assert not result or not result.value
+
+
+def test_opaque_option_codes_and_old_proposals_cannot_supply_status():
+    from career_agent.deck_answers import from_candidate_facts
+
+    field = question('Will you require visa sponsorship or work authorization to work in the United States '
+                     'now or at any point in the future?', 'No, I am a legal permanent resident', 'Yes')
+    field.options[0].value = 'no'
+    profile = dict(work_authorization={'United States': True}, visa_sponsorship={'United States': False})
+    assert not from_candidate_facts(field, JOB, profile, ApplyProfile(), {}, {}, 'ashby', 'United States')
+    evidence = {'interview': {'work_authorization.status': 'us_permanent_resident'}}
+    result = from_candidate_facts(field, JOB, profile, ApplyProfile(), evidence, {}, 'ashby', 'United States')
+    assert result.value == 'no' and result.source == 'profile.interview.work_authorization.status'
+
+    status = question('What is your current right to work status?', 'US Citizen', 'Other')
+    answers = {status.id: Answer(value='0', source='choice proposal', needs_review=True).model_dump()}
+    refresh_profile_answers(form(status), JOB, answers, lambda: (profile, ApplyProfile(), {}))
+    assert not answers[status.id]['value']

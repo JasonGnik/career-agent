@@ -461,9 +461,10 @@ def us_work_status(field, q, profile, cfg, country, interview):
     if (country == 'United States' and us_work_without_sponsorship(profile)
             and re.fullmatch(rf'will you require visa sponsorship or work authorization to work in (?:the )?{US} '
                              r'now or (?:at any point )?in the future', q)):
-        if value := _choice(field, 'No'):
+        if value := eligibility_choice(field, 'visa_sponsorship:United States:both', 'No'):
             return standard(value, 'Matched your US authorization and sponsorship answers.', 'profile.work_authorization')
-        if resident and (value := _choice(field, 'No, I am a legal permanent resident')):
+        if (resident and field.type == 'single_select'
+                and (value := _choice(field, 'No, I am a legal permanent resident'))):
             return standard(value, 'Matched your saved residency and sponsorship answers.',
                             'profile.interview.work_authorization.status')
     if not (citizen or resident):
@@ -2084,8 +2085,13 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                     and normalize(field.label).startswith('while ') and 'nights and weekend' in normalize(field.label)):
                 stored = answers[field.id] = Answer().model_dump()
                 source = ''
+            label = normalize(field.label).rstrip('?.: ')
             citizen_source = (source == 'profile.citizenship' or
-                              source == 'standard answer' and US_CITIZEN_LABEL.search(normalize(field.label)))
+                              source == 'standard answer' and US_CITIZEN_LABEL.search(label) or
+                              source in (CHOICE_PROPOSAL, 'eligibility proposal') and (
+                                  label in ('what is your current right to work status',
+                                            'which of the following statements describes your right to work status')
+                                  or UNRESTRICTED_US.fullmatch(label)))
             if source == 'survey decline' or not stored.get('value'):
                 if decline := text_survey_decline(field, cfg):
                     answers[field.id] = decline.model_dump()
