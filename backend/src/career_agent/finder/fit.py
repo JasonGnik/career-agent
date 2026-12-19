@@ -71,7 +71,7 @@ def evidence(store, scope, profile=None):
     text = re.sub(r'\bgo[ -](?:live|to|forward|ahead|getter|between)\b', '', text, flags=re.I)
     text = normalize(re.sub(r'\bgo\b', '', text).replace('Golang', 'Go'))
     years = profile.years.experience if profile and profile.years else None
-    return Evidence(text, years, hashlib.sha256(f'v4:{years}:{text}:{facts}'.encode()).hexdigest(), facts)
+    return Evidence(text, years, hashlib.sha256(f'v5:{years}:{text}:{facts}'.encode()).hexdigest(), facts)
 
 
 # Each pattern must hold within one fact. A job title alone doesn't imply account ownership.
@@ -121,7 +121,7 @@ def company_line(job):
         line = tidy(raw)
         if intro.search(line) and len(line.split()) >= 6 and not re.search(
                 r'equal opportunity|employer|hiring|seeking|looking for|on behalf|team of|great place|honoree|award.winning workplace', line, re.I):
-            return short_excerpt(line, 110)
+            return line if line.endswith(('.', '!', '?')) else line + '.'
     return ''
 
 
@@ -218,7 +218,7 @@ def extract(job, candidate):
             duties.append((int(bool(action)) + int(section == 'duties'), line))
     duties.sort(key=lambda item: -item[0])
     sentences = list(dict.fromkeys(line.rstrip('.;') for _, line in duties))
-    brief = short_excerpt('. '.join(sentences[:2]) + '.', 175) if sentences else ''
+    brief = '. '.join(sentences[:2]) + '.' if sentences else ''
     required = [c for optional, c in chips.values() if not optional][:8]
     if not required:
         required = [chip for key, (_, chip) in implied.items() if key not in chips][:8]
@@ -230,8 +230,10 @@ def grade(job, candidate, cached=None):
     brief, required, preferred = extract(job, candidate)
     company = company_line(job)
     if cached:
-        company = cached.get('company_summary') or company
-        brief = cached.get('role_summary') or brief
+        if not (cached.get('company_summary') or '').endswith('…'):
+            company = cached.get('company_summary') or company
+        if not (cached.get('role_summary') or '').endswith('…'):
+            brief = cached.get('role_summary') or brief
 
         def rematch(chip):
             term = concept(chip['label'])
@@ -256,8 +258,12 @@ def grade(job, candidate, cached=None):
     if minimum and candidate.years is not None:
         signals.extend([min(1, candidate.years / minimum)] * 2)
     score = round(100 * sum(signals) / len(signals))
+    if not company:
+        company = f"{job.get('company') or 'The employer'} is the listed employer. See the full posting for company details."
+    if not brief:
+        brief = f"See the full posting for the duties of this {job.get('title') or 'position'}."
     return score, dict(fit_key=candidate.key, company_summary=company, role_summary=brief,
-                       brief=brief or 'See the posting for role duties.',
+                       brief=brief,
                        required_skills=required, preferred_skills=preferred)
 
 

@@ -1,5 +1,6 @@
 """One bounded extraction per posting. Local code owns all scoring."""
 import json
+from datetime import datetime, timedelta, timezone
 
 from pydantic import BaseModel
 
@@ -8,6 +9,7 @@ from ..providers import create_provider
 from ..store import ident, now
 from ..writing_structured import structured_result
 from .fit import evidence, grade, normalize
+from .pool import active_ids
 from .queue import engine_criteria, saved_settings
 from .snapshot import short_excerpt, tidy
 
@@ -71,8 +73,8 @@ def grounded(result, posting, facts):
                 break
         return rows
 
-    return dict(company_summary=short_excerpt(tidy(result.company_summary), 110),
-                role_summary=short_excerpt(tidy(result.role_summary), 175),
+    return dict(company_summary=tidy(result.company_summary),
+                role_summary=tidy(result.role_summary),
                 required_skills=skills(result.required_skills, 8),
                 preferred_skills=skills(result.preferred_skills, 5))
 
@@ -87,25 +89,31 @@ def enrich_card(store, scope, job_id):
     if not posting.get('description'):
         return False
     key = row['canonical_url']
-    cached = store.get(scope, 'card_extraction', key)
-    if cached is None:
+    with store.db() as db:
+        entry = db.execute("SELECT payload,created_at FROM records WHERE scope=? AND kind='card_extraction' AND id=?",
+                           (scope, key)).fetchone()
+    cached = json.loads(entry['payload']) if entry else None
+    if not cached or 'summary_version' not in cached:
+        if entry and not cached and entry['created_at'] > retry_cutoff():
+            return False
         state = readiness(settings(store.app_path.parent), model_key='CAREER_FINDER_MODEL')
         if not state['ready'] or state['model_provider'] not in API_KEYS:
             return False
         with store.db() as db:
-            claimed = db.execute("""INSERT OR IGNORE INTO records VALUES (?, 'card_extraction', ?, '{}', ?)""",
-                                 (scope, key, now())).rowcount
+            claimed = db.execute("""INSERT INTO records VALUES (?, 'card_extraction', ?, '{}', ?)
+                ON CONFLICT(scope,kind,id) DO UPDATE SET payload='{}',created_at=excluded.created_at
+                WHERE records.payload=? AND records.created_at=?""",
+                (scope, key, now(), entry['payload'] if entry else None, entry['created_at'] if entry else None)).rowcount
         if not claimed:
             return False
-    elif 'fit_key' not in cached:
-        return False
+        cached = None
     profile = engine_criteria(saved_settings(store, scope, row['search_id'])).profile
     candidate = evidence(store, scope, profile)
     if cached is None:
         run_id = ident()
         try:
             result = extract_card(store, scope, run_id, posting, candidate.facts)
-            cached = dict(grounded(result, posting, candidate.facts), fit_key=candidate.key)
+            cached = dict(grounded(result, posting, candidate.facts), fit_key=candidate.key, summary_version=1)
         except Exception as error:
             store.event(scope, run_id, 'card_extraction_failed', {'error_type': type(error).__name__})
             return False
@@ -118,3 +126,36 @@ def enrich_card(store, scope, job_id):
         return bool(db.execute("""UPDATE finder_jobs SET score=?,overall=?,assessment=json_patch(coalesce(assessment,'{}'),?)
             WHERE scope=? AND id=? AND assessment IS ? AND posting=?""",
             (score, score, json.dumps(details), scope, job_id, row['assessment'], row['posting'])).rowcount)
+
+
+def retry_cutoff():
+    return (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+
+
+def pending_summaries(store):
+    state = readiness(settings(store.app_path.parent), model_key='CAREER_FINDER_MODEL')
+    if not state['ready'] or state['model_provider'] not in API_KEYS:
+        return []
+    with store.db() as db:
+        rows = db.execute("""SELECT f.scope,f.search_id,f.id FROM finder_jobs f
+            JOIN records a ON a.scope=f.scope AND a.kind='apply_card' AND a.id='finder-'||f.id
+            LEFT JOIN records c ON c.scope=f.scope AND c.kind='card_extraction' AND c.id=f.canonical_url
+            WHERE f.status IN ('new','saved') AND f.feedback IS NOT 'no'
+              AND json_extract(a.payload,'$.status') IN ('ready','needs_you','awaiting_answer')
+              AND NOT coalesce(json_extract(a.payload,'$.offline'),0)
+              AND length(json_extract(f.posting,'$.description'))>0
+              AND json_extract(c.payload,'$.summary_version') IS NULL
+              AND (c.id IS NULL OR c.payload!='{}' OR c.created_at<=?)
+            ORDER BY a.created_at DESC""", (retry_cutoff(),)).fetchall()
+        pools = {key: active_ids(db, *key) for key in {(scope, search) for scope, search, _ in rows}}
+    return [(scope, job) for scope, search, job in rows
+            if (pool := pools[scope, search]) is None or job in pool]
+
+
+def prepare_summaries(store, stop):
+    while not stop.is_set():
+        for scope, job in pending_summaries(store):
+            if stop.is_set():
+                return
+            enrich_card(store, scope, job)
+        stop.wait(10)

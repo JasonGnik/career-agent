@@ -102,3 +102,21 @@ def test_model_cannot_assign_score_or_infer_saas_from_implementation(tmp_path):
     score, data = grade(dict(title='Advisor', description='Required: SaaS'), candidate, cached)
     assert data['required_skills'][0]['status'] == 'gap'
     assert score == 17
+
+
+def test_background_summaries_preserve_complete_sentences_and_skip_offline(queue, monkeypatch):
+    company = 'Sample builds tools for hospital administrators who coordinate patient transfers between regional hospitals and local clinics.'
+    role = 'Lead deployments for hospitals and clinics. ' + 'Coordinate training with clinical teams and support staff across multiple time zones while monitoring adoption and resolving issues.'
+    monkeypatch.setattr(card_extract, 'extract_card', lambda *args: card_extract.Extraction(
+        company_summary=company, role_summary=role, required_skills=[], preferred_skills=[]))
+    queue.put(SCOPE, 'apply_card', 'finder-1', dict(status='ready', offline=True))
+    assert not card_extract.pending_summaries(queue)
+    queue.put(SCOPE, 'apply_card', 'finder-1', dict(status='ready', offline=False))
+    queue.put(SCOPE, 'card_extraction', 'url', dict(fit_key='old', company_summary='Sample builds…'))
+    assert card_extract.pending_summaries(queue) == [(SCOPE, 1)]
+    assert card_extract.enrich_card(queue, SCOPE, 1)
+    assert not card_extract.pending_summaries(queue)
+    with queue.db() as db:
+        result = json.loads(db.execute('SELECT assessment FROM finder_jobs').fetchone()[0])
+    assert result['company_summary'] == company
+    assert result['role_summary'] == role
