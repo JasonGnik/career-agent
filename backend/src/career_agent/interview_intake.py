@@ -96,15 +96,33 @@ def _education(facts):
     return next((d for d in reversed(FIELDS['degree.held']['options']) if d in degrees), None)
 
 
+def _history_paths(known, evidence):
+    """Keep edits on the original résumé record when it identifies a single entry."""
+    paths = {}
+    schools = [key.removesuffix('.school') for key in known if key.startswith('education.') and key.endswith('.school')]
+    if len(schools) == 1 and not any(key.startswith('education.interview.') for key in known):
+        for key in application_intake.CATALOG['Education']:
+            paths[key] = APP_KEYS[key].replace('education.interview', schools[0])
+    if APP_KEYS['current_start'] not in known:
+        for key in ('current_company', 'current_title'):
+            if rows := evidence.get(key):
+                path = rows[0]['key']
+                if path.startswith('experience.'):
+                    paths['current_start'] = path.rsplit('.', 1)[0] + '.start'
+                    break
+    return paths
+
+
 def _prefill(facts, target):
     known = {f['key']: f['value'] for f in facts if usable(f)}
-    values = {k: known[path] for k, path in APP_KEYS.items() if path in known}
+    evidence = application_evidence(facts)
+    paths = APP_KEYS | _history_paths(known, evidence)
+    values = {k: known[path] for k, path in paths.items() if path in known}
     values.update({path: known[path] for path in application_intake.history_fields(known)})
     if known.get('identity.first_name') and known.get('identity.last_name'):
         values['legal_name'] = known['identity.first_name'] + ' ' + known['identity.last_name']
     if 'work_countries' in values:
         values['work_countries'] = ', '.join(values['work_countries'])
-    evidence = application_evidence(facts)
     for key in ('current_company', 'current_title', 'linkedin_url'):
         if rows := evidence.get(key):
             values[key] = rows[0]['value']
@@ -207,6 +225,9 @@ def _save(db, store, scope, values, profile, stamp, questions, include_adjacent)
     facts = profile_facts(store, scope, db=db)
     existing = known_values(facts)
     imported = _prefill(facts, None)
+    history = _history_paths(existing, application_evidence(facts))
+    if values.get('current_company') != imported.get('current_company'):
+        history.pop('current_start', None)
     for key in questions.keys() & values.keys():
         path = 'application.response.' + key
         if existing.get(path) != values[key]:
@@ -217,7 +238,7 @@ def _save(db, store, scope, values, profile, stamp, questions, include_adjacent)
             continue
         if key in ('experience_summary', 'current_company', 'linkedin_url', *application_intake.APP_KEYS) and values[key] == imported.get(key):
             continue
-        for fact in _answer(key, values[key]):
+        for fact in _answer(history.get(key, key), values[key]):
             if existing.get(fact['key']) != fact['value']:
                 _save_correction(db, scope, facts, fact, stamp)
     titles = values.get('target_roles', []) + values['adjacent_roles']
