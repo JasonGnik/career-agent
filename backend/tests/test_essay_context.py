@@ -87,3 +87,18 @@ def test_short_citations_return_to_the_original_profile_id():
                                          include_letter=False, motivation_ids=['q'])
     assert answers['q'].evidence == [fact]
     assert refs[0]['fact_ids'] == [fact['id']]
+
+
+def test_cannot_substitute_an_unrelated_customer_for_requested_sales_experience():
+    fact = dict(id='f', key='experience.sales.bullet', quote='I sold radios to schools.')
+    job = dict(company='Pine', title='Sales', description='Sell radios to airlines.')
+
+    def call(step, context):
+        if step.name == 'draft_apply_answers':
+            return dict(responses=[dict(field_id='q', answer=dict(text=fact['quote'], fact_ids=['f']))])
+        assert step.name == 'check_apply_card'
+        assert 'customer market' in context['units'][0]['local_issue']
+        return dict(supported_indices=[0])
+
+    field = question('Describe your experience selling into airlines.')
+    assert not write_materials(call, job, [fact], [field], include_letter=False)[1]

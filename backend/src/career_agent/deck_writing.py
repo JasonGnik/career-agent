@@ -124,12 +124,26 @@ AUDIT = Step('check_apply_card', Review, GROUNDING +
     'Neither a denial nor a different job answers a question about specific past work without evidence. '
     'Keep answers in first person and respect the requested length and format. For motivation, explain '
     'why a specific part of this work matters in light of a cited experience. Avoid stock openings or a '
-    'pasted resume bullet. Preserve supported details. Do not rewrite passing units.', None, 2400,
+    'pasted resume bullet. In a motivation repair keep only one short documented action from a single fact. '
+    'Spend the remaining words on why the work matters and how you would approach a concrete tradeoff. '
+    'Use first-person conditional language, avoiding assertions about how things currently work. '
+    'Preserve requested length. Do not rewrite passing units.', None, 2400,
     'writing_review', 'CAREER_COVER_MODEL')
 RECHECK = Step('recheck_apply_card', Audit, GROUNDING +
     ' Inspect each personal claim against only the fact_ids for that answer. Veto even one invented detail. '
     'Check what was done and by whom, numbers, dates and any implied outcomes. Separate proposals from '
     'claims of prior experience. Reject boilerplate that could apply to any company.',
+    None, 400, 'writing_review', 'CAREER_COVER_MODEL')
+
+
+RECHECK_ANSWERS = Step('recheck_apply_card', Audit,
+    'Return supported_indices for answers that address the question directly and honestly. Use each unit’s '
+    'index. Verify every biographical detail against that unit’s fact_ids, including scope, numbers, ownership '
+    'and implied results. Verify statements about the employer against the posting. Reject irrelevant examples, '
+    'invented details, stock praise, copied wording and missed instructions. Comparable experience is valid for '
+    'motivation, never as a substitute for specific experience the question requires. A motivation answer should '
+    'explain why this work matters to the candidate. Allow hypothetical examples, opinions, open questions, '
+    'and proposals without evidence unless they assert something factual.',
     None, 400, 'writing_review', 'CAREER_COVER_MODEL')
 
 
@@ -234,7 +248,7 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
         config = settings(store.app_path.parent)
         models = [config[key] for key in ('CAREER_MODEL_PROVIDER', 'CAREER_COVER_MODEL', 'CAREER_CHECK_MODEL',
                                            'CAREER_RECHECK_MODEL', 'CAREER_OPENAI_MODEL', 'CAREER_GEMINI_MODEL')]
-        inputs = [facts, voice_sample, models, WRITE_ANSWERS.prompt, AUDIT.prompt, RECHECK.prompt]
+        inputs = [facts, voice_sample, models, WRITE_ANSWERS.prompt, AUDIT.prompt, RECHECK_ANSWERS.prompt]
         profile = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
         for field in questions:
             if field.id in pending and field.id not in motivation_ids and reusable_question(field):
@@ -356,17 +370,23 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
             return 'Missing or unknown profile citation.'
         if isinstance(target, str) and (issue := length_issue(safe_questions[target], text)):
             return issue
-        if (target in motivations or not include_letter) and not re.search(
+        if include_letter and target in motivations and not re.search(
                 r'\b\d+\s*(?:[-–]\s*\d+\s*)?(?:sentences?|paragraphs?|words?|characters?)\b'
                 r'|\b(?:one|two|three|four|five|six|several) (?:sentences?|paragraphs?)\b',
                 safe_questions.get(target, ''), re.I):
-            if include_letter and not 2 <= len(list(sentence_texts(text))) <= 3:
+            if not 2 <= len(list(sentence_texts(text))) <= 3:
                 return 'Use two to three sentences.'
         if copied := grams(without_names(text), phrase_size) & overlap:
             return f"Paraphrase this passage copied from the posting: {' '.join(min(copied))}."
         if not include_letter:
             question = safe_questions.get(target, '')
             quoted = [evidence[k]['quote'] for k in ids]
+            if market := re.search(r'\b(?:selling|sales) (?:in)?to (?:the )?([^.,?!\n]+)', question, re.I):
+                terms = {w.rstrip('s') for w in re.findall(r'\w+', market[1].casefold())
+                         if w not in ('and', 'or', 'a', 'an', 'the', 'clients', 'customers', 'market', 'sector')}
+                cited = {w.rstrip('s') for w in re.findall(r'\w+', ' '.join(quoted).casefold())}
+                if terms and not terms.intersection(cited):
+                    return 'The cited experience does not identify this customer market.'
             if TEACHING_RESULT.search(question) and not any(TEACHING.search(q) for q in quoted):
                 return 'The cited facts do not describe what the applicant taught a learner.'
             if AI_TOOLS_QUESTION.search(question) and not any(AI_TOOL.search(q) for q in quoted):
@@ -455,7 +475,7 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
             followups = [r for r in changed if r['index'] not in repaired_issues]
             cited = {key for row in followups for key in row['fact_ids']}
             review_input = dict(posting=posting, facts=[f for f in prompt_facts if f['id'] in cited], units=followups)
-            approved = RECHECK.run(call, review_input).supported_indices if followups else []
+            approved = RECHECK_ANSWERS.run(call, review_input).supported_indices if followups else []
             for row in changed:
                 i = row['index']
                 rows[i] = row
