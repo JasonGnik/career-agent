@@ -1,7 +1,8 @@
 from career_agent.apply_deck import answer_fact_inputs, review_profile
 from career_agent.ats_drafting import Answer
 from career_agent.ats_schema import ApplicationForm, FormField
-from career_agent.form_questions import open_questions
+from career_agent.finder.backlog import Backlog
+from career_agent.form_questions import field_key, open_questions
 from career_agent.store import Store
 
 
@@ -23,6 +24,11 @@ def test_prompt_only_for_unresolved_facts(tmp_path):
                 answers={f.id: Answer().model_dump() for f in form.fields})
     store.put(scope, 'apply_card', 'finder-1', card)
     assert [q['label'] for q in open_questions(store, scope, {}).values()] == [unknown.label]
+    Backlog(store, scope)
+    store.put(scope, 'settings', 'finder_pool', dict(ids=[]))
+    assert not open_questions(store, scope, {})
+    saved = field_key(form, unknown)
+    assert list(open_questions(store, scope, {saved: 'Yes'})) == [saved]
     candidate = review_profile(store, scope)
     candidate[2].update(provider='test', sheet=[dict(id='s', key='skills.test', value='Hardware')])
     questions, fingerprint, targets = answer_fact_inputs(form, card, candidate)
