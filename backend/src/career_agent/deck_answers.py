@@ -1576,7 +1576,7 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
             return standard(picked, 'Based on your expected salary.', source)
     if cfg and (prior := previous_employer_answer(field, job['company'], profile, cfg, evidence.get('work_history', []))):
         return prior
-    if not field.survey and not human_only(field) and not outside_applicant_section(field):
+    if ai and not field.survey and not human_only(field) and not outside_applicant_section(field):
         if school := education_answer(field, q, evidence.get('education', [])):
             return school
     if ai:
@@ -1674,6 +1674,7 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
             return Answer(value=value, source='profile.first_name', needs_review=True,
                           reason='Proposed the first name in your profile. Edit if you use a different preferred name.')
     return (ashby_education_answer(field, evidence.get('education', []))
+            or education_answer(field, q, evidence.get('education', []))
             or start_date_answer(field, q, profile)
             or combined_eligibility_answer(field, q, job, profile, cfg, memories, ats, country)
             or (salary_answer(field, q, job, cfg, approved=authorized and ats == 'workday')
