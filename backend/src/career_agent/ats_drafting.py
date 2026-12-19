@@ -38,6 +38,11 @@ LABELS = {
     'name': 'full_name', 'full name': 'full_name', 'legal name': 'full_name', 'legal first and last name': 'full_name',
     'first and last name': 'full_name', 'first & last name': 'full_name', 'legal full name': 'full_name',
     'full legal name': 'full_name',
+    'what is your legal name': 'full_name', 'confirm your email': 'email', 'confirm email address': 'email',
+    'what is your current job title': 'current_title', 'most recent company': 'recent_company', 'most recent title': 'current_title',
+    'what is the name of your current employer': 'current_company', 'who is your current employer': 'current_company',
+    'what is your home zip code': 'postal_code', "what's your postal code": 'postal_code',
+    'what is your postal code': 'postal_code', 'what is your zip code': 'postal_code',
     'first name': 'first_name', 'legal first name': 'first_name',
     'last name': 'last_name', 'legal last name': 'last_name', 'email': 'email', 'email address': 'email',
     'phone': 'phone', 'phone number': 'phone', 'location': 'location', 'current location': 'location',
@@ -54,7 +59,7 @@ LABELS = {
     'who is your current or most recent employer': 'recent_company', 'what is your current position': 'current_title',
     'what is your current or more recent job title': 'current_title',
     'street address': 'street_address', 'address': 'street_address', 'zip code': 'postal_code', 'postal code': 'postal_code',
-    'linkedin profile': 'linkedin_url', 'linkedin url': 'linkedin_url', 'linkedin': 'linkedin_url', 'linked in': 'linkedin_url',
+    'linkedin link': 'linkedin_url', 'linkedin profile': 'linkedin_url', 'linkedin url': 'linkedin_url', 'linkedin': 'linkedin_url', 'linked in': 'linkedin_url',
     'github url': 'github_url', 'github': 'github_url', 'github profile': 'github_url', 'github link': 'github_url',
     'github profile url': 'github_url', 'github profile or equivalent': 'github_url',
     'portfolio or github link': 'github_url',
@@ -85,7 +90,7 @@ LABELS = {
 
 def profile_label(question):
     q = re.sub(r' \((?:optional|if applicable|if different|indicate n/a if you don.t have one)\)$', '', question)
-    q = re.sub(r'^(?:(?:please )?add |what is |links? to )?(?:your )?(?=(?:linked ?in|github)\b)', '', q).rstrip('.')
+    q = re.sub(r'^(?:(?:please )?(?:add|insert|provide|enter) |what is |links? to )?(?:your )?(?=(?:linked ?in|github)\b)', '', q).rstrip('.')
     if re.fullmatch(r'please select your current state of residence(?:\. select .+)?', q):
         return 'state'
     if q in ('preferred first name', 'preferred name', 'preferred name or nickname'):
@@ -329,6 +334,7 @@ _OTHER_PERSON = re.compile(
     r"parents?|partner|relatives?|family|referee|employers?|work history|employment history|children?)\b", re.I)
 _APPLICANT_SECTION = re.compile(
     r"questions|location_questions|application|application questions|submit your application|"
+    r"general|general questions|(?:standard |general )?application form|join our (?:founding )?team|standard|basic application information|get started|employer form|"
     r"(?:résumé|resume|cv) (?:&|and) professional links|professional links|"
     r"(?:basic|personal|contact|applicant|candidate|your|general) (?:information|details|info)|"
     r"(?:basic|personal) contact information|about you|my information|your profile|profile", re.I)
@@ -480,7 +486,7 @@ def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
         return None
     if field.type in ('text', 'textarea') and re.fullmatch(
             r'(?:current home address(?: \(this is required in order for your application to be considered\))?'
-            r'|please provide your full home address, including city, state [&,] (?:and )?zip code)', q):
+            r'|(?:please provide your )?(?:full home|legal) address(?:, including city, state [&,] (?:and )?zip code)?)', q):
         if not outside_applicant_section(field) and all(profile.get(k) for k in ('street_address', 'city', 'state', 'postal_code')):
             return 'profile.home_address', f"{profile['street_address']}, {profile['city']}, {profile['state']} {profile['postal_code']}"
         return None

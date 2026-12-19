@@ -164,3 +164,29 @@ def test_saved_pronouns_and_profile_link_sections():
     link = 'https://www.linkedin.com/in/example'
     assert answer(control('LinkedIn URL', section='Links', kind='url'), linkedin_url=link).value == link
     assert not answer(control('LinkedIn URL', section='References', kind='url'), linkedin_url=link)
+
+
+@pytest.mark.parametrize('question, key, saved, label', [
+    ('VeteranStatus', 'veteran', 'Not a protected veteran', 'I am not a protected Veteran.'),
+    ('Protected veteran status', 'veteran', 'Yes', 'I am one or more of the classifications of protected veterans'),
+    ('Disability status', 'disability', 'No, I have never had a disability', 'No'),
+    ('Review Form CC-305', 'disability', 'No', 'No, I do not have a disability and have not had one in the past.'),
+    ('Indicate ethnic group:', 'ethnicity', 'Hispanic or Latino', 'Hispanic or Latino'),
+])
+def test_disclosure_aliases_preserve_option_ids(question, key, saved, label):
+    field = control(question, ['Decline', label], kind='multi_select', survey=True)
+    assert answer(field, eeo={key: saved}).value == ['opt1']
+
+
+def test_protected_status_is_not_veteran_history():
+    assert not answer(control('Are you a veteran?', ['Yes', 'No']), eeo={'veteran': 'Not a protected veteran'})
+
+
+def test_professional_site_is_a_valid_linkedin_profile_only():
+    url = 'https://www.linkedin.com/in/example'
+    for label in ('LinkedIn', 'Please insert your LinkedIn URL:'):
+        field = control(label, section='General')
+        assert answer(field, website=url).value == url
+        assert not answer(field, website='https://linkedin.com.example.org/in/other')
+    assert answer(control('Website'), linkedin_url=url).value == url
+    assert not answer(control('Company website'), linkedin_url=url)
