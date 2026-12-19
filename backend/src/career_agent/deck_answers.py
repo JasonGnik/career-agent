@@ -1971,6 +1971,12 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                         reason='This field requires a personal acknowledgement or consent on the employer form.').model_dump()
                 continue
             source = stored.get('source', '')
+            if (form.ats == 'greenhouse' and source == 'profile.education'
+                    and education_list(field) == 'schools' and stored.get('value') == 'Other'):
+                school = hosted_answer(field, profile, evidence.get('education', []))
+                school.needs_review = True
+                answers[field.id] = school.model_dump()
+                continue
             if source == AGE_SOURCE:
                 stored = answers[field.id] = Answer().model_dump()
             if cfg and (not stored.get('value') or source == CHOICE_PROPOSAL) and (

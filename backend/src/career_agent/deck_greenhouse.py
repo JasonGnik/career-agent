@@ -148,6 +148,8 @@ def hosted_answer(field, profile, facts):
     evidence = school.get(prop, [])
     if len(evidence) != 1 or not isinstance(value := evidence[0]['value'], str):
         return missing
+    if key == 'school':
+        value = value.partition('|')[0].strip()
     if key == 'degree':
         degrees = [(r'bachelor|b\.?[as]\b|bsc\b', "Bachelor's Degree"),
                    (r'master of business administration|mba\b','Master of Business Administration (M.B.A.)'),

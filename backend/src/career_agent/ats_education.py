@@ -112,19 +112,23 @@ def education_match(value, labels):
     main = words(main_label(value))
     if not main:
         return None
-    suffix = words(value.partition(',')[2])
-    campus = 'university park' if suffix in ('up','university park') else ''
-    for exact in ([main + ' ' + campus,main] if campus else [main]):
-        matches = [label for label in unique if words(label) == exact]
+    campus = words(value.partition('|')[0].partition(',')[2])
+    if campus:
+        campuses = {label: words(label).removeprefix(main + ' ') for label in unique
+                    if words(label).startswith(main + ' ')}
+        matches = [label for label, name in campuses.items()
+                   if name == campus or ''.join(part[0] for part in name.split()) == campus]
         if matches:
             return matches[0] if len(matches) == 1 else None
+    matches = [label for label in unique if words(label) == main]
+    if matches:
+        return matches[0] if len(matches) == 1 else None
+    if campus and re.search(r'\b(?:university|college|institute|school)\b', main):
+        return None
     requested = set(main.split())
     scores = {}
     for label in unique:
         offered = set(words(label).split())
-        # An explicitly named campus may map to the university itself, but never a different campus.
-        if campus and not offered <= requested and not set(campus.split()) <= offered:
-            continue
         common = requested & offered
         if len(common) < 2 or not common - {'state','university','of','the','college','institute'}:
             continue
@@ -150,6 +154,8 @@ def prepare_education(posting, fields, answers, transport=None):
             label = None
             try:
                 for term in search_terms(answer.value):
+                    if catalog == 'schools' and term == 'Other':
+                        continue
                     response = client.get(f'https://{host}/v1/boards/{posting.board}/education/{catalog}',
                                           params={'term':term,'page':1})
                     items = response.raise_for_status().json()['items']
@@ -161,6 +167,10 @@ def prepare_education(posting, fields, answers, transport=None):
                         break
             except (httpx.HTTPError, ValueError, TypeError, KeyError):
                 label = None
+            if catalog == 'schools' and label is None:
+                answer.needs_review = True
+                answer.reason = 'Confirm the school name. The directory did not return a unique match.'
+                continue
             answer.value = label
             if label == 'Other':
                 answer.needs_review = True
@@ -182,6 +192,8 @@ def select_education(page, control, value):
         except PlaywrightTimeout:
             continue
     for term in search_terms(value):
+        if term == 'Other' and value != 'Other':
+            continue
         control.fill(term, timeout=5000)
         deadline = monotonic() + 6
         while monotonic() < deadline:
@@ -190,8 +202,6 @@ def select_education(page, control, value):
                 options = page.get_by_role('listbox').and_(page.locator('[id=' + json.dumps(menu) + ']'))
                 labels = options.get_by_role('option').all_text_contents()
                 label = education_match(value, labels)
-                if not label and term == 'Other' and 'Other' in labels:
-                    label = 'Other'
                 if label:
                     item = options.get_by_role('option', name=label, exact=True)
                     if item.count() == 1 and not item.evaluate("e=>e.type==='submit'"):
