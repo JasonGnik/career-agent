@@ -25,7 +25,7 @@ from .ats_locations import label_country, posting_country, work_site_label
 from .ats_education import ashby_education_part, education_list
 from .ats_schema import ApplicationForm
 from .candidate_memory import candidate_answer, private_evidence
-from .confirmed_memory import question_family
+from .confirmed_memory import RESIDENCE_COMPONENTS, question_family
 from .config import answer_provider, settings as provider_settings
 from .deck_greenhouse import hosted_answer
 from .deck_choices import CHOICE_PROPOSAL, REVIEW_REQUIRED, automatic_salary
@@ -35,7 +35,7 @@ from .deck_profile_answers import (PROJECT_OUTCOME_QUESTION, ashby_education_ans
                                    experience_range_proposal,
                                    reconcile_ashby_education, resume_screening_proposal, search_preference_answer,
                                    start_date_answer)
-from .deck_screening import screening_answer
+from .deck_screening import residence_answer, screening_answer
 from .deck_writing import prohibits_writing
 from .employment_history import previous_employer_answer
 from .finder.salary import AMOUNT, amount
@@ -45,8 +45,9 @@ from .memory_maintenance import maintained_answers, maintained_evidence
 from .models import StrictModel
 from .posting_guard import clean_posting
 from .profile_facts import _replace, profile_facts, response_origin
-from .profile_projection import country_name, project_application, usable
+from .profile_projection import CONTACT_FIELDS, country_name, project_application, usable
 
+CONTACT_SOURCES = {'profile.' + key for key in CONTACT_FIELDS | RESIDENCE_COMPONENTS.keys() | {'full_name', 'home_address'}}
 CONFIRMED_MEMORY_VERSION = 6
 CONTRACTUAL_OBLIGATIONS = 'contractual-obligations-interfere-with-joining'
 EXPORT_ELIGIBILITY = 'deemed-export-license-eligibility'
@@ -1015,10 +1016,11 @@ def workplace_answer(field, q, job, profile, cfg):
     where = q if has_named_site else normalize(job.get('location') or '') if generic_site else ''
     nyc, sf = bool(re.search(NYC, where)), bool(re.search(SF, where))
     offices = re.search(OFFICE, q) or re.search(r'\b(?:in-office|willing to relocate|willing to move)\b', q)
-    if not office_question(q, offices):
+    commute = re.search(r'\b(?:commutable|commuting) distance\b', q)
+    if not (office_question(q, offices) or commute):
         return None
-    if re.match(r'^(?:are you|do you) (?:currently )?(?:located|based|live|reside)\b', q) and not re.search(
-            r'\bor (?:would|will|can|are you willing|willing)\b', q):
+    if re.match(r'^(?:are you|do you) (?:currently )?(?:local to|located|based|live|reside)\b', q) and not re.search(
+            r'(?:\bor |/ *)(?:would|will|can|(?:are (?:you )?)?(?:willing|able|open))\b', q):
         # A compound question that also requires current local residence can be
         # answered No when a confirmed residence rules out that requirement.
         region = normalize(profile.get('state') or '')
@@ -1579,7 +1581,14 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
     if ai and not field.survey and not human_only(field) and not outside_applicant_section(field):
         if school := education_answer(field, q, evidence.get('education', [])):
             return school
+    if (ai and field.type == 'single_select' and 'available to start' in q
+            and question_context(field).rstrip('. …') in ('', 'select', 'choose one')):
+        return start_date_answer(field, q, profile)
     if ai:
+        if (not field.survey and not outside_applicant_section(field) and not human_only(field)
+                and question_context(field).rstrip(' .…') in ('', 'choose one', 'select')
+                and (residence := residence_answer(field, q, profile, evidence.get('criteria') or {}, job))):
+            return residence
         if status := us_work_status(field, q, profile, cfg, country) or export_status_proposal(field, cfg, profile):
             return status
         if question_category(q) == 'salary' or question_category(question_context(field)) == 'salary':
@@ -1947,6 +1956,9 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
         stored = answers.get(field.id) or {}
         if stored.get('source') in ('job_answer', 'profile.ai'):
             continue
+        if (candidate and stored.get('source') in CONTACT_SOURCES
+                and (stored.get('evidence') or profile.get(stored['source'].removeprefix('profile.')))):
+            stored = answers[field.id] = Answer().model_dump()
         if stored.get('source') == 'profile draft' and not any(
                 current['id'] == cited['id'] and current['quote'] == cited['quote']
                 for current in evidence.get('experience', []) for cited in stored.get('evidence', [])):

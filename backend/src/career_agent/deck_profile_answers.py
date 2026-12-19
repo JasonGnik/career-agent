@@ -212,8 +212,11 @@ def start_date_answer(field, question, profile):
                 earliest = min(start for start, _ in months)
                 matches = [code for start, code in months if start == earliest]
                 if len(matches) == 1:
-                    return Answer(value=matches[0], source='profile.start_date', needs_review=False,
-                                  reason=f'First offered month starting on or after your available date, {value}.')
+                    months_later = (earliest.year - day.year) * 12 + earliest.month - day.month
+                    delayed = months_later > (0 if day.day == 1 else 1)
+                    return Answer(value=matches[0], source='profile.start_date', needs_review=delayed,
+                                  reason=f'First offered month starting on or after your available date, {value}.'
+                                  + (' Confirm that a later start works for you.' if delayed else ''))
         season = ('Winter' if day.month in (12, 1, 2) else 'Spring' if day.month <= 5 else
                   'Summer' if day.month <= 8 else 'Fall')
         options = [o for o in field.options if o.value and normalize(o.label) in (

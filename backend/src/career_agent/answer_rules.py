@@ -115,6 +115,12 @@ def category(field):
         return 'linkedin_url'
     if question == 'i identify as' and any(normalize(o.label) == 'transgender' for o in field.options):
         return 'transgender'
+    if field.type in ('text', 'textarea') and re.search(
+            r'(?:^|[.?!] )(?:how (?:would|do|will) you|why (?:would|do|did) you|describe (?:your|a))\b', question):
+        return 'narrative'
+    if re.search(r'\bare you (?:currently )?local to\b', question) and not re.search(
+            r'\bor (?:are you )?(?:willing|able|open) to (?:relocat|mov)', question):
+        return 'residence'
     for key, rule in CATALOG.items():
         if key == 'other' and any(re.match(r'^i (?:acknowledge|understand|agree|consent)\b', normalize(o.label))
                                   for o in field.options):
@@ -275,8 +281,16 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
     if rule.policy == 'draft' and not prefs.get(DRAFT, True):
         return None
     question = normalize(field.label).rstrip('?.: ')
+    if key == 'workplace':
+        question = re.sub(r'\s*/\s*(?=(?:willing|open|able) to (?:relocat|mov))', ' or ', question)
     source, reason = 'standing rule', 'Used your standing application preference.'
     value = None
+    if (key == 'residence' and prefs.get(LOCATION) and field.type in ('text', 'textarea')
+            and re.search(r'\bare you (?:currently )?local to\b', question) and 'willing to work' in question
+            and re.search(r'\b(?:on[ -]?site|office|in[ -]person)\b', question)
+            and profile.get('city')):
+        return Answer(value=f"I’m based in {profile['city']} and willing to relocate to work on site.",
+                      source='review draft', reason='Check your location and willingness to relocate.')
     if rule.policy == 'interview':
         source, reason = 'profile.interview', 'Matched your saved interview answer.'
         if key in DISCLOSURES:
