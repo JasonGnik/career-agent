@@ -23,14 +23,14 @@ class Rule:
 DISCLOSURES = {
     'veteran_spouse': r'(?:spouse|partner).+veteran|veteran.+(?:spouse|partner)',
     'veteran': r'\bveteran(?:s|status)?\b',
-    'disability': r'\bdisabilit(?:y|ies)\b',
+    'disability': r'\b(?:disabilit(?:y|ies)|form cc-305)\b',
     'pronouns': r'\bpronouns?\b',
     'sexual_orientation': r'sexual orientation',
     'transgender': r'\btransgender\b',
     'gender': r'\bgender\b|^sex$',
     'hispanic_or_latino': r'^(?:are you )?hispanic',
     'race': r'\brace\b|\bracial\b',
-    'ethnicity': r'\bethnic(?:ity| background)\b',
+    'ethnicity': r'\bethnic(?:ity| group| background)\b',
     'education': r'^educational and learning experiences\b',
 }
 ATTENTION = r'(?<!if you )\b(?:select|choose|pick|type|enter|write) (?:the (?:option|word) )?["“‘\']([^"”’\'\n]{1,80})["”’\']'
@@ -108,7 +108,7 @@ def category(field):
     question = normalize(field.label).rstrip('?.: ')
     if age_requirement(field):
         return 'age'
-    if linkedin_question(field):
+    if linkedin_question(field) or re.fullmatch(r'(?:please )?(?:insert|enter|provide) (?:your )?linkedin(?: profile)?(?: link| url)?', question):
         return 'linkedin_url'
     if question == 'i identify as' and any(normalize(o.label) == 'transgender' for o in field.options):
         return 'transgender'
@@ -135,7 +135,7 @@ def disclosure(field, key, saved):
         return None
     if not field.options:
         return _choice(field, saved)
-    choice = normalize(saved).replace('’', "'")
+    choice = normalize(saved).replace('’', "'").rstrip('. ')
     decline = DECLINE_OPTIONS | {'decline to state', 'declined', 'i prefer not to disclose', 'do not wish to disclose'}
     if choice in decline:
         return unique_option(field, lambda label: label.replace('’', "'") in decline)
@@ -145,9 +145,30 @@ def disclosure(field, key, saved):
     if key == 'pronouns':
         pronouns = {'she/her': 'she/her/hers', 'he/him': 'he/him/his', 'they/them': 'they/them/theirs'}
         return unique_option(field, lambda label: pronouns.get(label, label) == pronouns.get(choice, choice))
-    if key in ('disability', 'veteran', 'hispanic_or_latino') and choice in ('yes', 'no'):
-        if key == 'veteran' and 'protected' not in normalize(field.label):
+    if key == 'veteran':
+        protected = 'protected veteran' in normalize(field.label)
+        if choice in ('yes', 'no') and not protected:
             return None
+
+        def veteran(label):
+            if label in ('yes', 'no') and not protected:
+                return None
+            if re.fullmatch(r"(?:no,? )?(?:i am |i'm )?not a protected veteran", label):
+                return 'no'
+            if re.fullmatch(r'(?:yes,? )?(?:i am |i identify as )?(?:a protected veteran|'
+                            r'one or more of the classifications of (?:a )?protected veterans?(?: listed below)?)', label):
+                return 'yes'
+            return label
+        return unique_option(field, lambda label: veteran(label) == veteran(choice))
+    if key == 'disability':
+        def disability(label):
+            if re.fullmatch(r'no,? i (?:have never had a disability|do not have a disability and have not had one in the past)', label):
+                return 'no'
+            if re.fullmatch(r'yes,? i have a disability,? or have had one in the past', label):
+                return 'yes'
+            return label
+        return unique_option(field, lambda label: disability(label) == disability(choice))
+    if key == 'hispanic_or_latino' and choice in ('yes', 'no'):
         return unique_option(field, lambda label: label == choice or label.startswith(choice + ', '))
     return unique_option(field, lambda label: label == choice)
 
@@ -234,8 +255,8 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
         if key in DISCLOSURES:
             value = disclosure(field, key, profile.get('eeo', {}).get(key))
         elif key == 'linkedin_url':
-            link = profile.get(key)
-            if link and linkedin_question(field) and valid_value(field, link):
+            link = profile.get(key) or profile.get('website')
+            if field.type in ('url', 'text', 'textarea') and link and valid_value(field.model_copy(update={'label': 'LinkedIn URL'}), link):
                 value = link
         elif key == 'date_of_birth' and cfg and cfg.date_of_birth and field.type in ('text', 'date'):
             try:
@@ -251,6 +272,12 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
                 value = _choice(field, 'Yes' if prefs[key] else 'No')
         elif key in ('languages', 'preferred_name') and (saved := prefs.get(key)):
             value = _choice(field, saved)
+    elif key == 'website' and field.type in ('url', 'text', 'textarea') and re.fullmatch(
+            r'(?:personal |linkedin(?: profile)? or )?website(?: url)?', question):
+        source, reason = 'profile.interview', 'Used your website or public professional profile.'
+        value = profile.get('website')
+        if not value and (link := profile.get('linkedin_url')) and valid_value(field.model_copy(update={'label': 'LinkedIn URL'}), link):
+            value = link
     elif key == 'age':
         return age_answer(field, cfg.date_of_birth if cfg else None, today=today)
     elif key == 'attention':
