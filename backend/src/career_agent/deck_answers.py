@@ -25,7 +25,7 @@ from .ats_locations import label_country, posting_country, work_site_label
 from .ats_education import ashby_education_part, education_list
 from .ats_schema import ApplicationForm
 from .candidate_memory import candidate_answer, private_evidence
-from .confirmed_memory import question_family
+from .confirmed_memory import RESIDENCE_COMPONENTS, question_family
 from .config import answer_provider, settings as provider_settings
 from .deck_greenhouse import hosted_answer
 from .deck_choices import CHOICE_PROPOSAL, REVIEW_REQUIRED, automatic_salary
@@ -45,8 +45,9 @@ from .memory_maintenance import maintained_answers, maintained_evidence
 from .models import StrictModel
 from .posting_guard import clean_posting
 from .profile_facts import _replace, profile_facts, response_origin
-from .profile_projection import country_name, project_application, usable
+from .profile_projection import CONTACT_FIELDS, country_name, project_application, usable
 
+CONTACT_SOURCES = {'profile.' + key for key in CONTACT_FIELDS | RESIDENCE_COMPONENTS.keys() | {'full_name', 'home_address'}}
 CONFIRMED_MEMORY_VERSION = 6
 CONTRACTUAL_OBLIGATIONS = 'contractual-obligations-interfere-with-joining'
 EXPORT_ELIGIBILITY = 'deemed-export-license-eligibility'
@@ -1575,6 +1576,9 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
         source, value = target
         if (picked := _choice(field, value)) is not None:
             return standard(picked, 'Based on your expected salary.', source)
+    if (ai and field.type == 'single_select' and 'available to start' in q
+            and question_context(field).rstrip('. …') in ('', 'select', 'choose one')):
+        return start_date_answer(field, q, profile)
     if ai:
         if (not field.survey and not outside_applicant_section(field) and not human_only(field)
                 and question_context(field).rstrip(' .…') in ('', 'choose one', 'select')
@@ -1949,6 +1953,9 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
         stored = answers.get(field.id) or {}
         if stored.get('source') in ('job_answer', 'profile.ai'):
             continue
+        if (candidate and stored.get('source') in CONTACT_SOURCES
+                and (stored.get('evidence') or profile.get(stored['source'].removeprefix('profile.')))):
+            stored = answers[field.id] = Answer().model_dump()
         if stored.get('source') == 'profile draft' and not any(
                 current['id'] == cited['id'] and current['quote'] == cited['quote']
                 for current in evidence.get('experience', []) for cited in stored.get('evidence', [])):

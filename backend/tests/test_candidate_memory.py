@@ -289,3 +289,26 @@ def test_resume_duration_excludes_gaps_and_concurrent_months():
         pending = {'q': Answer().model_dump()}
         refresh_profile_answers(form, JOB, pending, lambda: ({}, ApplyProfile(), {'work_history': rows}))
         assert pending['q']['value'] == expected
+
+
+@pytest.mark.parametrize('label,kind,old,new', [
+    ('Website', 'url', {'website': 'https://old.example.test'}, {'website': 'https://example.test'}),
+    ('Current location', 'text', {'location': 'Old City, MA'}, {'location': 'Boston, MA'}),
+    ('Location', 'location', {'location': 'Old City, MA'}, {'location': 'Boston, MA'}),
+    ('Email', 'email', {'email': 'old@example.test'}, {'email': 'current@example.test'}),
+])
+def test_profile_contacts_refresh_with_current_evidence_but_preserve_card_edits(tmp_path, label, kind, old, new):
+    store = Store(tmp_path)
+    form = form_for(label, kind)
+    save_application_profile(store, LOCAL_SCOPE, old)
+    initial = new_answer(store, LOCAL_SCOPE, form)
+    assert initial.value == next(iter(old.values()))
+    answers = {'q': initial.model_dump()}
+    save_application_profile(store, LOCAL_SCOPE, new)
+    refresh_profile_answers(form, JOB, answers, lambda: review_profile(store, LOCAL_SCOPE))
+    current = new_answer(store, LOCAL_SCOPE, form)
+    assert answers['q']['value'] == current.value == next(iter(new.values()))
+    assert answers['q']['evidence'] == current.evidence
+    answers['q'].update(source='job_answer', value=initial.value)
+    refresh_profile_answers(form, JOB, answers, lambda: review_profile(store, LOCAL_SCOPE))
+    assert answers['q']['value'] == initial.value
