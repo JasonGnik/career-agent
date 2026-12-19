@@ -1152,10 +1152,10 @@ def test_scoped_sponsorship_and_compensation(store, site, question):
     answers, _ = draft_answers(store,SCOPE,form,dict(company='Example Studio',salary='USD 240000–260000/year'),
                                profile,files,cfg)
     assert answers[question].value == '0'
-    assert answers[salary].value == '250000'
+    assert answers[salary].value == 'USD 240,000–260,000'
     answers, _ = draft_answers(store,SCOPE,form,dict(company='Example Studio',
                                description='Annual compensation: USD 240000–260000/year.'),profile,files,cfg)
-    assert answers[salary].value == '250000'
+    assert answers[salary].value == 'USD 240,000–260,000'
 
 
 def test_prepared_eligibility_uses_confirmed_country_and_meaningful_option_labels(store):
@@ -2065,7 +2065,7 @@ def test_salary_estimate_when_posting_has_no_range(store):
                        salary_estimate_low=85000, salary_estimate_high=95000)
     answers, _ = draft_answers(store, SCOPE, form, dict(company='Example Studio', location='Chicago, IL'),
                                {}, {}, cfg)
-    assert answers['Desired salary range'].value == '90000'
+    assert answers['Desired salary range'].value == 'USD 85,000–95,000'
     assert answers['Desired salary range'].needs_review and 'saved fallback' in answers['Desired salary range'].reason
     assert answers['Desired salary number'].value == '90000'
     assert answers['Desired salary number'].needs_review

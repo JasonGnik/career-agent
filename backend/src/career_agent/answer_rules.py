@@ -301,6 +301,8 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
         reason = 'Checked your application history for this employer.'
     elif key == 'salary':
         result = salary_answer(field, question, job, cfg)
+        if result.source == 'salary proposal':
+            return result
         if result.value:
             return result.model_copy(update={'source': source, 'needs_review': False})
     elif key == 'noncompete':

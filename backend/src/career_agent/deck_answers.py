@@ -1419,6 +1419,7 @@ def salary_answer(f, q, job, cfg, *, approved=False):
     hourly = r'\b(?:hourly|hour|hr)\b'
     if re.search(r'\b(?:month(?:ly)?|week(?:ly)?|daily|per day)\b', context, re.I):
         return blank
+    bounds = None
     if band:
         low, high = (amount(v) for v in band.groups())
         if low <= 0 or high < low or re.search(r'\b(?:month(?:ly)?|week(?:ly)?)\b', salary, re.I):
@@ -1433,6 +1434,7 @@ def salary_answer(f, q, job, cfg, *, approved=False):
         value = round((low + high) / 2)
         if not low <= value <= high:
             return blank
+        bounds = tuple(int(v) if v == int(v) else v for v in (low, high))
         reason = 'Used the advertised pay range: ' + salary
         source = 'standard answer'
     else:
@@ -1440,6 +1442,7 @@ def salary_answer(f, q, job, cfg, *, approved=False):
             return blank
         if cfg and cfg._private_salary_range and (saved := estimated_salary(cfg)):
             value, currency = round(sum(saved) / 2), 'USD'
+            bounds = saved
             reason = 'Used your saved fallback salary range because the posting listed no pay range.'
         elif estimate := market_salary(job):
             value, currency = estimate
@@ -1454,6 +1457,17 @@ def salary_answer(f, q, job, cfg, *, approved=False):
         source = 'salary estimate'
     if currency == 'ambiguous' or pay_currency(context) not in (None, currency):
         return blank
+    if f.type in ('text', 'textarea') and not re.search(r'number only|numeric|digits only', context):
+        proposed = None
+        if re.search(r'\bbase\b', q) and re.search(r'\b(?:ote|on.target earnings)\b', q):
+            if re.search(r'\b(?:ote|on.target earnings)\b', salary, re.I):
+                proposed = f'I’m targeting {currency} {value:,} in total earnings, with the base depending on the incentive plan.'
+            else:
+                proposed = f'I’m targeting a base of {currency} {value:,}. My total earnings target depends on the incentive plan.'
+        elif bounds and re.search(r'\brange\b', q):
+            proposed = f'{currency} {bounds[0]:,}–{bounds[1]:,}'
+        if proposed:
+            return Answer(value=proposed, source='salary proposal', reason=reason, needs_review=True)
     return Answer(value=str(value), source=source, reason=f'{reason} ({currency})',
                   needs_review=not approved and not band)
 
