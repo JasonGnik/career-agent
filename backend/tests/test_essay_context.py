@@ -1,0 +1,70 @@
+from career_agent.ats_schema import FormField
+from career_agent.deck_writing import write_materials
+
+
+def question(label, description=''):
+    return FormField(id='q', name='q', type='textarea', raw_type='textarea',
+                     required=True, label=label, description=description)
+
+
+def test_stable_resume_and_profile_prefix_for_different_postings():
+    facts = [dict(id=str(i), key=f'experience.role{i}.bullet', quote=f'I migrated database number {i}.')
+             for i in range(20)]
+    facts.extend([dict(id='study', key='education.0.degree', quote='Bachelor of Arts in Design'),
+                  dict(id='vignette', key='stories.work', quote='I interviewed the operators before building filters.')])
+    contexts = []
+
+    def call(step, context):
+        if step.name == 'draft_apply_answers':
+            contexts.append(context)
+            return {'responses': []}
+        return {'supported_indices': []}
+
+    for company, work in [('Pine', 'Interviewed operators'), ('Ash', 'Database design')]:
+        job = dict(company=company, title='Designer', description=f'{work} for schools.')
+        field = question(f'Why {company}?', '<p>We like answers of 200–400 words.</p>')
+        write_materials(call, job, facts, [field], include_letter=False, motivation_ids=['q'])
+    assert contexts[0]['facts'] == contexts[1]['facts']
+    assert {row['id'] for row in contexts[0]['facts']} == {row['id'] for row in facts}
+    for context, company in zip(contexts, ['Pine', 'Ash'], strict=True):
+        assert context['posting']['company'] == company and context['posting']['title'] == 'Designer'
+        assert 'for schools.' in context['posting']['description']
+        assert '200–400 words' in context['questions']['q']
+
+
+def test_motivation_preserves_audited_prose_without_pasting_resume_text():
+    fact = dict(id='f', key='experience.qa.bullet', quote='I found duplicate orders while testing exports.')
+    job = dict(company='Pine', title='Engineer', description='Help merchants avoid double charges.')
+    text = 'I want to help merchants avoid charging customers twice. I caught duplicate orders in export tests.'
+    checked = []
+
+    def call(step, context):
+        if step.name == 'draft_apply_answers':
+            return dict(responses=[dict(field_id='q', answer=dict(text=text, fact_ids=['f']))])
+        if step.name == 'check_atomic_claims':
+            checked.append(context['line'])
+            return dict(claims=[dict(text=context['line'], types=['plain'], basis='candidate',
+                                     fact_ids=['f'], reason='Supported paraphrase.', verdict='supported')])
+        assert step.name == 'check_apply_card'
+        assert context['units'][0]['text'] == text
+        return dict(supported_indices=[0])
+
+    _, answers, _, _ = write_materials(call, job, [fact], [question('Why this role?')], include_letter=False)
+    assert checked == ['I caught duplicate orders in export tests.']
+    assert answers['q'].value == text and answers['q'].needs_review
+
+
+def test_auditor_cannot_release_a_draft_above_the_character_limit():
+    fact = dict(id='a', quote='I managed equipment inventory.')
+    job = dict(company='Pine', title='Associate', description='Supervise inventory.')
+    field = question('Why Pine?', 'Maximum 40 characters.')
+
+    def call(step, context):
+        if step.name == 'draft_apply_answers':
+            return dict(responses=[dict(field_id='q', answer=dict(
+                text='I want to supervise inventory. I managed equipment inventory.', fact_ids=['a']))])
+        assert step.name == 'check_apply_card'
+        assert '40 characters' in context['units'][0]['local_issue']
+        return dict(supported_indices=[0])
+
+    assert not write_materials(call, job, [fact], [field], include_letter=False, motivation_ids=['q'])[1]
