@@ -445,31 +445,22 @@ def us_work_without_sponsorship(profile):
 
 def us_work_status(field, q, profile, cfg, country):
     citizen = confirmed_us_citizen(cfg)
-    if q == 'what is your current right to work status' and country == 'United States':
-        if (value := _choice(field, 'US Citizen')) is not None:
-            if citizen:
-                return standard(value, 'Matched your saved US citizenship.', 'profile.citizenship')
-            if us_work_without_sponsorship(profile):
-                return Answer(value=value, source='choice proposal', reason=(
-                    'Your profile confirms US work authorization without sponsorship. Confirm the specific status.'))
-    if us_work_without_sponsorship(profile) and country == 'United States':
+    if citizen and country == 'United States':
+        if q == 'what is your current right to work status' and (value := _choice(field, 'US Citizen')) is not None:
+            return standard(value, 'Matched your saved US citizenship.', 'profile.citizenship')
         if UNRESTRICTED_US.fullmatch(q):
             if value := _choice(field, 'I am authorized to work in the United States for any employer'):
-                return Answer(value=value, source='eligibility proposal',
-                              reason='Your profile states US authorization without sponsorship. Confirm it applies to every employer.')
+                return standard(value, 'Matched your saved US citizenship.', 'profile.citizenship')
         if q == 'which of the following statements describes your right to work status':
             if value := _choice(field, 'I am eligible to work in the country that I am applying for without any restrictions'):
-                return Answer(value=value, source='eligibility proposal',
-                              reason='Confirm your work authorization has no restrictions.')
+                return standard(value, 'Matched your saved US citizenship.', 'profile.citizenship')
+    if us_work_without_sponsorship(profile) and country == 'United States':
         if re.fullmatch(rf'will you require visa sponsorship or work authorization to work in (?:the )?{US} '
                         r'now or (?:at any point )?in the future', q):
             if value := _choice(field, 'No'):
                 return standard(value, 'Matched your US authorization and sponsorship answers.', 'profile.work_authorization')
-    if (UNRESTRICTED_US.fullmatch(q) and (citizen or us_work_without_sponsorship(profile))
-            and (value := _choice(field, 'Yes')) is not None):
-        reason = ('Matched your saved US citizenship.' if citizen else
-                  'Matched your saved US work authorization and no sponsorship requirement.')
-        return standard(value, reason, 'profile.citizenship' if citizen else 'profile.work_authorization')
+    if citizen and UNRESTRICTED_US.fullmatch(q) and (value := _choice(field, 'Yes')) is not None:
+        return standard(value, 'Matched your saved US citizenship.', 'profile.citizenship')
     if citizen and (q in ('this position requires us citizenship. do you meet this requirement',
                           'this position requires us citizenship. do you meet this requirements')
                     or country == 'United States' and q == 'are you currently authorized to reside and work in the country where this role is based'):

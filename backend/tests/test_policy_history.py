@@ -236,3 +236,18 @@ def test_sponsorship_option_cannot_assert_permanent_residency():
     profile = dict(visa_sponsorship={'United States': False})
     field = question('Do you require visa sponsorship?', 'No, I am a legal permanent resident', 'Yes')
     assert not resolve_screening_answer(field, JOB, {}, ats='ashby', country='United States', profile=profile)
+
+
+@pytest.mark.parametrize('needed', [False, True])
+def test_repeated_sponsorship_request_has_one_scope(needed):
+    from career_agent.deck_answers import eligibility_key, resolve_screening_answer
+    field = question('Sponsorship: Do you require sponsorship, or will you require sponsorship in the future '
+                     'for employment authorization in the United States?', 'Select...', 'Yes', 'No')
+    profile = dict(visa_sponsorship={'United States': needed})
+    assert eligibility_key(field, 'Northwind', '') == 'visa_sponsorship:United States:both'
+    answer = resolve_screening_answer(field, JOB, {}, ats='lever', country='', profile=profile)
+    assert answer.value == ('1' if needed else '2')
+    indirect = question('Will you now, or in the future, require sponsorship for employment visa status '
+                        '(e.g. H-1B, TN visa status)?')
+    assert eligibility_key(indirect, 'Northwind', 'United States') == 'visa_sponsorship:United States:both'
+    assert not eligibility_key(indirect, 'Northwind', 'Japan')

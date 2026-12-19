@@ -160,7 +160,7 @@ def test_work_authorization_does_not_prove_specific_citizenship(store):
     store.app_path.parent.joinpath('apply-profile.json').write_text(
         '{"work_authorized_us":true,"needs_sponsorship":false}')
     card, = deck(store, SCOPE)['cards']
-    assert card['answers'][status.id]['value'] == 'us'
+    assert not card['answers'][status.id]['value']
     assert card['status'] == 'needs_you'
     with pytest.raises(ValueError):
         decide(store, SCOPE, 1, action='accept', **review(card))
