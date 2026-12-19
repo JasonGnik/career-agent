@@ -8,7 +8,7 @@ import { QuestionInstructions } from './question-instructions';
 import { Posting } from './posting';
 import { RecruiterContacts, type Lookup } from '../recruiters/contacts';
 import { useAnswerPreparation } from './answer-preparation';
-import { reviewSummary, sourceLabel, type Answer, type Card, type Field, type Value } from './state';
+import { hasValue, reviewSummary, sourceLabel, type Answer, type Card, type Field, type Value } from './state';
 
 export function AnswerInput({field, value, change, upload, filename}: {
   field: Field; value: Value; change: (v: Value) => void; upload: (file: File) => void; filename?: string
@@ -47,7 +47,10 @@ function AnswerNotes({answer, changed}: {answer?: Answer; changed: boolean}) {
   const reviewReason = ['choice proposal', 'export status proposal', 'export follow-up proposal',
     'personal decision', 'acknowledgement proposal'].includes(answer?.source ?? '');
   if (reviewReason && !changed && !answer?.evidence?.length) return <p className="graphite-detail">{reason}</p>;
-  if (!reason && !answer?.evidence?.length && !changed) return null;
+  if (!reason && !answer?.evidence?.length && !changed) {
+    return answer?.source === 'review draft' && hasValue(answer.value)
+      ? <p className="draft-note">{sourceLabel(answer)}</p> : null;
+  }
   return <details className="graphite-source" open={!changed && answer?.source === 'review draft'}>
     <summary>{changed ? 'Your edit' : answer?.value ? sourceLabel(answer) : 'Review notes'}</summary>
     {answer?.evidence?.map((item,i) => <div key={i}>
@@ -110,9 +113,9 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const questions = fields.filter(f => reviewIds.has(f.id));
   const drafts = new Set(questions.filter(f => {
     const answer = card.answers?.[f.id];
-    return answer?.source === 'review draft' || (['text', 'textarea'].includes(f.type) && answer?.value &&
-      ['model draft', 'profile draft', 'experience draft', 'salary proposal', 'profile.response'].includes(answer.source));
+    return answer?.needs_review && hasValue(answer.value);
   }));
+  const draftCount = [...drafts].filter(f => !Object.hasOwn(edits, f.id)).length;
   const orderedQuestions = [...drafts, ...questions.filter(f => !drafts.has(f))];
   function skip() {
     if (skipping) void decide('reject');
@@ -255,7 +258,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
             <h2><label htmlFor={'question-' + field.id}>{field.label || (field.options.length === 1 ? 'Employer acknowledgement' : field.id)}</label>
               {field.required && <small>Required</small>}
             </h2>
-            {drafts.has(field) && card.answers?.[field.id]?.source !== 'review draft' && <p className="draft-note">We drafted this answer. Review or edit it below.</p>}
+            {drafts.has(field) && !Object.hasOwn(edits, field.id) && card.answers?.[field.id]?.source !== 'review draft' && <p className="draft-note">We drafted this answer. Review or edit it below.</p>}
             {field.description && <QuestionInstructions description={field.description}/>}
             <fieldset className="graphite-answer" disabled={busy}>
               <AnswerInput field={field} value={values[field.id]}
@@ -294,7 +297,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     <div className="dossier-util">
       <Button aria-pressed={panel === 'answers'} onClick={() => toggle('answers')}>
         <span>Application answers <kbd aria-hidden="true">A</kbd>
-          {!!drafts.size && <small>{drafts.size === 1 ? '1 draft' : drafts.size + ' drafts'} · Review or edit</small>}
+          {!!draftCount && <small>{draftCount === 1 ? '1 draft' : draftCount + ' drafts'} · Review or edit</small>}
         </span>
       </Button>
       <Button className={missing ? 'missing-facts' : undefined} aria-pressed={panel === 'missing'} disabled={!missing} onClick={showMissing}>

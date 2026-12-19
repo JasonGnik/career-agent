@@ -25,10 +25,12 @@ export type SearchRun = Pick<FinderRun, 'id' | 'status' | 'pool_count' | 'target
 export type Deck = {version?:string; cards: Card[]; pipeline?: PipelineItem[]; counts: Record<string,number>; cost_usd:number; unprepared:number;
   weekly?: {monday:string; found:number; picked:number; limit:number; daily_limit?:number; revision:number};
   clearable_count?:number; found_jobs?:FoundJob[]; finder_run?:SearchRun|null; submit_enabled:boolean; placeholder_files?:boolean; workday_draft_only?:boolean};
+export function hasValue(value: Value | undefined) {
+  return Array.isArray(value) ? value.length > 0 : Boolean(value?.trim());
+}
 export function fieldSummary(fields: Field[], values: Record<string,Value>) {
   const visible = fields.filter(f => f.type !== 'hidden');
-  const present = (f: Field) => Array.isArray(values[f.id]) ? values[f.id]!.length > 0 : Boolean(String(values[f.id] ?? '').trim());
-  const filled = visible.filter(present);
+  const filled = visible.filter(f => hasValue(values[f.id]));
   const groups = new Set(filled.map(f => f.alternative_group || f.id));
   const missing = visible.filter(f => f.required && !groups.has(f.alternative_group || f.id));
   return {total:visible.length, filled:filled.length, missing};

@@ -435,8 +435,8 @@ test('a prepared Greenhouse card shows every review question and the decision in
   await page.goto('/apply');
   const proposal = page.getByRole('region', {name:'Proposed application'});
   await expect(page.getByText('1 of 1')).toBeInViewport();
-  await page.getByRole('button', {name:/1 draft · Review or edit/}).click();
-  await expect(proposal.getByText(/We drafted this answer/)).toBeVisible();
+  await page.getByRole('button', {name:/2 drafts · Review or edit/}).click();
+  await expect(proposal.getByText(/We drafted this answer/)).toHaveCount(2);
   const responses = proposal.getByRole('textbox', {name:'Why this company?'});
   await expect(responses).toHaveValue('I built a reporting tool.');
   await expect(responses).toBeInViewport();
@@ -445,6 +445,10 @@ test('a prepared Greenhouse card shows every review question and the decision in
   const requirements = proposal.getByRole('combobox', {name:'Can you meet all role requirements?'});
   await expect(requirements).toHaveValue('Yes');
   await expect(requirements).toBeInViewport();
+  await requirements.selectOption('No');
+  await expect(proposal.getByText(/We drafted this answer/)).toHaveCount(1);
+  await expect(page.getByRole('button', {name:/1 draft · Review or edit/})).toBeVisible();
+  await expect(proposal.getByText('Your edit')).toBeVisible();
   const agreement = proposal.getByRole('link', {name:'applicant agreement'});
   await expect(agreement).toBeVisible();
   await expect(agreement).toHaveAttribute('href', 'https://example.org/agreement.pdf');
