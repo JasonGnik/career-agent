@@ -26,9 +26,19 @@ def prompt(label, *, required=True, description=''):
     "Which product would you change? How would you know it worked?",
     'What makes you excited about robotics?',
     'In your own words, why Pine?',
+    'Why would you be a good fit for our team?',
+    'Why should we hire you?',
+    'What makes you stand out as a candidate?',
+    'What has been your favourite project?',
+    'What is your proudest accomplishment and why?',
+    'What are the most interesting aspects of this role?',
+    'How do you use automation in day-to-day work?',
+    "What's the most hands-on problem you've worked on?",
+    'Which project have you led that matters the most to you?',
 ])
-def test_essay_is_routed_to_writer_only(label):
-    field = prompt(label)
+@pytest.mark.parametrize('kind', ['text', 'textarea'])
+def test_essay_is_routed_to_writer_only(label, kind):
+    field = prompt(label).model_copy(update={'type': kind})
     assert model_question(field, JOB, {})
     assert not factual(field, JOB)
 
@@ -46,6 +56,7 @@ def test_optional_catch_all_waits_for_the_candidate(label):
 
 
 @pytest.mark.parametrize('label', [
+    'Share a link to your favorite project.', 'Your proudest project URL',
     'Why Pine? Please refrain from using AI.', 'Why Pine? Do not use ChatGPT.',
     'Please describe any accommodations you need.', 'If yes, describe your work.',
     'How would you like your pronouns to appear?', 'Describe your work authorization.', 'Please describe your disability.',
