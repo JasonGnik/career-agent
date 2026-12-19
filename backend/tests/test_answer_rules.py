@@ -239,3 +239,12 @@ def test_compound_contact_and_source_prompts():
     source = control('Please tell us how you heard about this opportunity.', ['Event', 'Agency', 'LinkedIn'])
     assert answer(source).value == 'opt2'
     assert not answer(control('Are you eligible to obtain a security clearance?', ['Yes', 'No']))
+
+
+def test_compensation_formats_are_proposals():
+    band = answer(control('Please provide a range of your compensation expectations.'))
+    assert band.value == 'USD 52,000–58,000' and band.needs_review
+    combined = answer(control('Desired compensation including base salary and on-target earnings?'))
+    assert combined.needs_review and 'base of USD 55,000' in combined.value
+    assert 'incentive plan' in combined.value
+    assert answer(control('Desired salary range', kind='number')).value == '55000'
