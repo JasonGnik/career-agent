@@ -14,12 +14,12 @@ def prompt(label, options=(), kind=None, **kwargs):
                      options=[dict(label=v, value=str(i)) for i, v in enumerate(options)], **kwargs)
 
 
-def review(field, profile, evidence=None, *, sites=(), previous=None):
+def review(field, profile, evidence=None, *, sites=(), previous=None, ai=False):
     form = ApplicationForm(ats='ashby', board='fake', job_id='1', title='Test', apply_url='', source_url='',
                            fields=[field], locations=list(sites))
     answers = {'q': (previous or Answer()).model_dump()}
     job = {'company': 'Example', 'remote_status': 'remote'}
-    refresh_profile_answers(form, job, answers, lambda: (profile, ApplyProfile(), evidence or {}))
+    refresh_profile_answers(form, job, answers, lambda: (profile, ApplyProfile(), evidence or {}), ai=ai)
     if answers['q']['value']:
         assert not needs_confirmation(field, answers['q'])
     return answers['q']
@@ -118,3 +118,39 @@ def test_section_country_is_stable_after_refresh():
     assert first['value'] == 'No'
     assert review(field, profile, previous=Answer.model_validate(first)) == first
     assert not review(field, {}, previous=Answer.model_validate(first))['value']
+
+
+@pytest.mark.parametrize('ai', [True, False])
+def test_confirmed_interview_preferences_during_refresh(ai):
+    evidence = {'interview': {'employment_types': ['part_time', 'contract'],
+                              'work_authorization.status': 'us_permanent_resident'}}
+    types = prompt('Which type of employment are you seeking?', ['Full-time', 'Part time'], description='Select...')
+    citizen = prompt('Are you currently a US Citizen?', description='<p></p>')
+    assert review(citizen, {}, evidence, ai=ai)['value'] == 'No'
+    assert not review(citizen, {}, ai=ai)['value']
+    assert review(types, {}, evidence, ai=ai)['value'] == '1'
+    types = prompt(types.label, ['Full-time', 'Part time', 'Contract'])
+    assert not review(types, {}, evidence, ai=ai)['value']
+    types.type = 'multi_select'
+    assert review(types, {}, evidence, ai=ai)['value'] == ['1', '2']
+
+
+def test_residence_and_professional_link_sections_only_use_matching_facts():
+    profile = dict(HOME, github_url='https://github.com/example-user')
+    github = prompt('GitHub', kind='text', section='Links', description='<p>Please provide your GitHub username.</p>')
+    country = prompt('What country are you based in?', kind='text', section='Location')
+    assert review(country, profile)['value'] == 'United States'
+    assert review(github, profile)['value'] == 'example-user'
+    assert not review(github, dict(profile, github_url='https://github.com/example/project'))['value']
+    assert not review(github.model_copy(update={'section': 'Reference'}), profile)['value']
+    assert not review(country.model_copy(update={'section': 'Job location'}), profile)['value']
+
+
+def test_current_time_zone_descriptions_and_american_time_zones():
+    zone = prompt('Time Zone', ['CT', 'ET'], description='<p>What is your current time zone?</p>')
+    based = prompt('Are you based in a US or equivalent timezone?', section='Location')
+    assert review(zone, HOME)['value'] == '0'
+    assert review(based, HOME)['value'] == 'Yes'
+    assert not review(based, {'country': 'United Kingdom'})['value']
+    zone.description = 'What is your preferred time zone?'
+    assert not review(zone, HOME)['value']

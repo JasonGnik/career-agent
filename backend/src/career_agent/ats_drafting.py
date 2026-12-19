@@ -354,7 +354,10 @@ def outside_applicant_section(field):
     if not section or _APPLICANT_SECTION.fullmatch(section):
         return False
     family = question_family(field.label)
-    if family and family.topic == 'linkedin' and normalize(section) == 'links':
+    if family and normalize(section) == 'links' and (
+            family.topic == 'linkedin' or family.intent in ('github_url', 'portfolio_url', 'website')):
+        return False
+    if normalize(section) == 'location' and residence_key(field.label):
         return False
     if family and family.topic in ('employment', 'familiarity', 'contact', 'linkedin', 'legal name', 'middle name', 'preferred name'):
         return True
@@ -482,13 +485,17 @@ def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
     if original := memory_question(field, answers):
         return 'saved_answer.' + original, answers[original]
     # Generic HTML names such as 'email' are also used for references and managers.
-    if q == 'github (username only)':
+    if q in ('github (username only)', 'github username', 'github handle') or (
+            q == 'github' and re.search(r'\b(?:user ?name|handle)\b', field.description, re.I)):
+        if field.type != 'text' or outside_applicant_section(field):
+            return None
         try:
             url = urlsplit(profile.get('github_url') or '')
         except ValueError:
             return None
         if url.hostname == 'github.com' and re.fullmatch(r'/[a-z0-9-]+/?', url.path, re.I):
             return 'profile.github_url', url.path.strip('/')
+        return None
     key = profile_label(q)
     if residence_key(q) and (field.type not in ('text', 'textarea', 'location', 'single_select')
                              or normalize(field.description).rstrip(' .…') not in ('', 'select', 'choose one')):
