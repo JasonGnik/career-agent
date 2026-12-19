@@ -127,3 +127,19 @@ def test_lever_location_selects_qualified_city_and_verifies_hidden_record(hidden
                 record.evaluate('(e,v)=>e.value=v',invalid)
                 assert not _read(control,'text',field)
         browser.close()
+
+
+def test_school_campus_initials_ignore_department_and_fail_closed_on_ambiguity():
+    value = 'Example University, NC | Faculty of Arts'
+    assert education_match(value, ['Example University - South', 'Example University - North Campus']) == 'Example University - North Campus'
+    assert education_match(value, ['Example University - North Campus', 'Example University - New City']) is None
+    assert education_match(value, ['Example University - South']) is None
+
+
+def test_directory_miss_retains_candidate_school_for_review():
+    school = education_field('school')
+    answers = {school.id: Answer(value='Example University', source='profile.education')}
+    posting = parse_posting('https://job-boards.greenhouse.io/example/jobs/1')
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, json={'items': [{'text': 'Other'}]}))
+    prepare_education(posting, [school], answers, transport)
+    assert answers[school.id].value == 'Example University' and answers[school.id].needs_review
