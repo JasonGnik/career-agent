@@ -155,3 +155,12 @@ def test_catalog_routes_existing_matchers_and_drafts(label, topic):
 ])
 def test_no_standing_answer_to_unrelated_or_negative_questions(label):
     assert not answer(control(label), {'gpa': '3.2'})
+
+
+def test_saved_pronouns_and_profile_link_sections():
+    pronouns = control('Pronouns', ['she/her/hers', 'he/him/his', 'they/them/theirs'])
+    assert answer(pronouns, eeo={'pronouns': 'She/her'}).value == 'opt0'
+    assert not answer(pronouns, eeo={'pronouns': 'Decline to answer'})
+    link = 'https://www.linkedin.com/in/example'
+    assert answer(control('LinkedIn URL', section='Links', kind='url'), linkedin_url=link).value == link
+    assert not answer(control('LinkedIn URL', section='References', kind='url'), linkedin_url=link)

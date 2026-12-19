@@ -5,6 +5,8 @@ from datetime import date
 
 from .application_judgment import normalize
 from .ats_drafting import Answer, DECLINE_OPTIONS, _choice, outside_applicant_section
+from .career_interview import parsed_edit
+from .posting_guard import clean_posting
 from .deck_age import age_answer, age_requirement
 from .deck_answers import discovery_answer, salary_answer
 from .employment_history import company_name, employment_targets
@@ -53,7 +55,7 @@ CATALOG = {
     'linkedin_url': Rule('interview', r'^linked ?in(?: profile)?(?: url| link)?$'),
     'criminal_history': Rule('interview', r'criminal (?:record|history|conviction)|convicted|felon(?:y|ies)'),
     'languages': Rule('interview', r'^(?:what |which )?languages?(?: spoken| do you speak| are you fluent in)?$'),
-    'compensation': Rule('yes', r'(?=.*\b(?:compensation|salary|pay|wage)\b).*(?:comfortable|accept|agree|align|'
+    'compensation': Rule('yes', r'^(?=.*\b(?:compensation|salary|pay|wage)\b).*(?:comfortable|accept|agree|align|'
                          r'works? for you|within your|non.negotiable|willing)', 'accept_compensation'),
     'salary': Rule('rule', r'\b(?:salary|compensation|pay range|wages?|hourly rate)\b', 'accept_compensation'),
     'noncompete': Rule('draft', r'non[ -]?(?:compet|solicitation)|restrictive (?:agreement|covenant)|contractual obligations?', 'no_conflicts'),
@@ -92,7 +94,7 @@ CATALOG = {
     'major': Rule('verified', r'\bmajor\b|field of study|discipline'),
     'degree': Rule('verified', r'\bdegree\b|level of education'),
     'narrative': Rule('narrative', r'cover letter|\bwhy |tell us|describe your|briefly describe|explain your|elaborate|how would you|what would you|'
-                      r'anything else|what interests|think of |message to |provide an example|what excites|how are you using', DRAFT),
+                      r'anything else|what (?:do|would) you do|what interests|think of |message to |provide an example|what excites|how are you using', DRAFT),
     'tenure': Rule('draft', r'\b(?:years?|months?) (?:of |have |in |with |using )|how long have', DRAFT),
     'language': Rule('draft', r'\b(?:fluent|speak|speaking|languages?|bilingual|english)\b', DRAFT),
     'skill': Rule('draft', r'\b(?:tools?|platforms?|skills?|technologies|software|frameworks|microsoft office)\b', DRAFT),
@@ -129,7 +131,7 @@ def unique_option(field, matches):
 
 
 def disclosure(field, key, saved):
-    if not saved:
+    if not saved or field.type not in ('text', 'textarea', 'single_select', 'multi_select', 'boolean'):
         return None
     if not field.options:
         return _choice(field, saved)
@@ -140,8 +142,11 @@ def disclosure(field, key, saved):
     if key == 'gender' and choice in ('male', 'man', 'female', 'woman'):
         aliases = {'man', 'male'} if choice in ('male', 'man') else {'woman', 'female'}
         return unique_option(field, aliases.__contains__)
+    if key == 'pronouns':
+        pronouns = {'she/her': 'she/her/hers', 'he/him': 'he/him/his', 'they/them': 'they/them/theirs'}
+        return unique_option(field, lambda label: pronouns.get(label, label) == pronouns.get(choice, choice))
     if key in ('disability', 'veteran', 'hispanic_or_latino') and choice in ('yes', 'no'):
-        if key == 'veteran' and 'protected' in normalize(field.label):
+        if key == 'veteran' and 'protected' not in normalize(field.label):
             return None
         return unique_option(field, lambda label: label == choice or label.startswith(choice + ', '))
     return unique_option(field, lambda label: label == choice)
@@ -174,6 +179,38 @@ def previous_company(field, profile, cfg, rows, company):
     if names & targets:
         return _choice(field, 'Yes') or unique_option(field, lambda label: company_name(label) in names)
     return _choice(field, 'No') or unique_option(field, lambda label: label in ('none', 'none of the above', 'never'))
+
+
+def reusable_edit(field, value, job):
+    if (not value or field.file_upload or field.alternative_group or job.get('posting_flag')
+            or outside_applicant_section(field) or clean_posting(field.label + ' ' + field.description)[1]):
+        return None
+    key = category(field)
+    if key not in DISCLOSURES and key not in ('date_of_birth', 'gpa', 'preferred_name', 'languages',
+                                               'address_type', 'criminal_history'):
+        return None
+    if isinstance(value, list):
+        if len(value) != 1:
+            return None
+        value = value[0]
+    text = next((o.label for o in field.options if o.value == value), value)
+    if key in DISCLOSURES:
+        path = 'application.eeo.' + key
+        if normalize(text).replace('’', "'").rstrip('. ') in DECLINE_OPTIONS:
+            text = 'Decline to answer'
+    elif key == 'date_of_birth':
+        path = 'identity.date_of_birth'
+    else:
+        if key == 'criminal_history' and not re.fullmatch(CRIMINAL, normalize(field.label).rstrip('?.: ')):
+            return None
+        path = 'application.answer_preferences.' + key
+    if len(text) <= 4000 and text.strip():
+        fact = parsed_edit([], path, text)
+        if fact and fact['value'] is not None:
+            return fact
+
+
+CRIMINAL = r'(?:do you have (?:a |any )?)?criminal (?:history|record)|have you ever been convicted of a crime'
 
 
 def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
@@ -210,8 +247,7 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
         elif key == 'gpa' and not re.search(r'\b(?:minimum|at least|above|below|requirement|on a .* scale)\b', question):
             value = gpa_choice(field, prefs.get(key))
         elif key == 'criminal_history':
-            if type(prefs.get(key)) is bool and re.fullmatch(
-                    r'(?:do you have (?:a |any )?)?criminal (?:history|record)|have you ever been convicted of a crime', question):
+            if type(prefs.get(key)) is bool and re.fullmatch(CRIMINAL, question):
                 value = _choice(field, 'Yes' if prefs[key] else 'No')
         elif key in ('languages', 'preferred_name') and (saved := prefs.get(key)):
             value = _choice(field, saved)
@@ -229,8 +265,8 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
             value = _choice(field, 'Residential')
     elif key == 'job_board':
         result = discovery_answer(field, question, job)
-        if result:
-            return result.model_copy(update={'source': source})
+        if result and result.value:
+            return result.model_copy(update={'source': source, 'needs_review': False})
         value = unique_option(field, lambda label: label in ('other job board', 'online job board', 'job board'))
         reason = 'Used the job board category for this posting.'
     elif key == 'applied':

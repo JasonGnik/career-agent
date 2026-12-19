@@ -461,3 +461,77 @@ def test_unknown_menu_does_not_default_to_first_option(store):
     card = prepare(store, URL, question)
     assert card['answers'][question.id]['value'] is None
     assert card['missing'] == [[question.id]]
+
+
+def test_interview_rules_and_drafts_are_editable_and_distinct(store):
+    import json
+
+    path = store.app_path.parent / 'apply-profile.json'
+    path.write_text(json.dumps({'answer_preferences': {'willing_any_location': True, 'draft_unverified': True},
+                                'eeo': {'gender': 'Female'}}))
+    gender = field('Gender', 'single_select', survey=True, options=[
+        dict(label='Woman', value='w'), dict(label='Man', value='m'), dict(label='Decline', value='d')])
+    office = field('Are you willing to work in the office?', 'boolean')
+    skill = field('Do you have experience using Rust?', 'boolean')
+    card = prepare(store, URL, gender, office, skill)
+    assert not card['missing']
+    assert set(card['review_question_ids']) == {gender.id, office.id, skill.id}
+    answers = card['answers']
+    assert answers[gender.id]['source'] == 'profile.interview'
+    assert answers[gender.id]['value'] == 'w'
+    assert answers[office.id]['source'] == 'standing rule'
+    assert answers[office.id]['value'] == 'Yes'
+    assert answers[skill.id]['source'] == 'review draft'
+    assert answers[skill.id]['needs_review'] and answers[skill.id]['reason']
+    decide(store, SCOPE, 1, action='save', version=1, edits={gender.id: 'm', office.id: 'No'})
+    saved, = deck(store, SCOPE)['cards']
+    assert saved['answers'][office.id]['value'] == 'No'
+    assert saved['answers'][gender.id]['source'] == 'job_answer'
+    other = prepare(store, ASHBY, gender, office)
+    assert other['answers'][gender.id]['value'] == 'm'
+    assert other['answers'][office.id]['value'] == 'No'
+
+
+def test_review_recomputes_preferences_and_preserves_explicit_edits(store):
+    path = store.app_path.parent / 'apply-profile.json'
+    path.write_text('{"answer_preferences":{"draft_unverified":true,"agree_acknowledgements":true}}')
+    project = field('Do you have experience using Rust?', 'boolean')
+    consent = field('Do you consent to a background check?', 'boolean')
+    card = prepare(store, URL, project, consent)
+    assert not card['missing']
+    path.write_text('{"answer_preferences":{"draft_unverified":false,"agree_acknowledgements":false}}')
+    updated, = deck(store, SCOPE)['cards']
+    assert not updated['answers'][project.id]['value']
+    assert not updated['answers'][consent.id]['value']
+    with pytest.raises(ValueError, match='changed'):
+        decide(store, SCOPE, 1, action='accept', **review(card))
+    assert not store.claim()
+
+
+def test_review_approval_does_not_teach_guesses_as_facts(store):
+    path = store.app_path.parent / 'apply-profile.json'
+    path.write_text('{"answer_preferences":{"draft_unverified":true}}')
+    question = field('Have you ever worked for Example Studio?', 'boolean')
+    card = prepare(store, URL, question)
+    assert card['answers'][question.id]['value'] == 'No'
+    assert card['answers'][question.id]['source'] == 'review draft'
+    approved = decide(store, SCOPE, 1, action='accept', **review(card))
+    assert approved['answers'][question.id]['needs_review']
+    assert not store.all(SCOPE, 'apply_answer')
+
+
+def test_standing_travel_preference_overrides_inference_but_not_residence_or_edits(store):
+    from career_agent.apply_deck import apply_answer_rules, review_profile
+
+    path = store.app_path.parent / 'apply-profile.json'
+    path.write_text('{"answer_preferences":{"willing_any_location":true}}')
+    travel = field('Are you willing to travel up to 50%?', 'boolean')
+    residence = field('Are you located nearby and able to commute?', 'boolean')
+    weekend = field('Can you work weekends?', 'boolean')
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [travel, residence, weekend]})
+    answers = {f.id: Answer(value='No', source='profile.ai', needs_review=False).model_dump() for f in form.fields}
+    answers[weekend.id]['source'] = 'job_answer'
+    apply_answer_rules(form, dict(company='Example'), answers, review_profile(store, SCOPE), False)
+    assert answers[travel.id]['value'] == 'Yes'
+    assert answers[travel.id]['source'] == 'standing rule'
+    assert answers[residence.id]['value'] == answers[weekend.id]['value'] == 'No'
