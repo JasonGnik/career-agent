@@ -367,11 +367,17 @@ def export_control_follow_up(field):
     return None
 
 
+def conditional_na(field):
+    if field.type == 'single_select' and not field.survey:
+        return re.fullmatch(r"""if (yes|no),? .+[.?] if (no|yes),? (?:please )?(?:select|choose) ["'“‘]n/a["'”’]\.?""",
+                            normalize(field.label))
+
+
 def adjacent_follow_up(field):
     q = normalize(field.label)
     return (field.type in ('text', 'textarea') and (
         q == PROJECT_OUTCOME_QUESTION or SHORT_OTHER_FOLLOW_UP.fullmatch(q) is not None)
-        or export_control_follow_up(field) is not None)
+        or conditional_na(field) is not None or export_control_follow_up(field) is not None)
 
 
 def visa_details_follow_up(field):
@@ -1819,6 +1825,16 @@ def resolve_follow_ups(form, answers, *, job=None, cfg=None):
             parent = project_outcome_parent(form, index)
             if not parent or answers[parent.id].get('source') != 'model draft':
                 answers[field.id] = Answer(reason='Review the result for the project described above.').model_dump()
+            continue
+        if index and not answer.get('value') and answer.get('source') != 'job_answer' and (rule := conditional_na(field)):
+            parent = form.fields[index - 1]
+            previous = answers.get(parent.id, {})
+            if (rule[1] != rule[2] and follow_up_in_same_section(parent, field)
+                    and parent.type in ('single_select', 'boolean') and not previous.get('needs_review')
+                    and previous.get('value') and previous['value'] == _choice(parent, rule[2].title())
+                    and (choice := _choice(field, 'N/A'))):
+                answers[field.id] = standard(choice, 'The preceding answer makes this question inapplicable.',
+                                             'derived follow-up').model_dump()
             continue
         if index and not answer.get('value') and answer.get('source') != 'job_answer' and export_rule:
             prefix, parent_prompt, allowed = export_rule
