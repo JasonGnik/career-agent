@@ -535,3 +535,17 @@ def test_standing_travel_preference_overrides_inference_but_not_residence_or_edi
     assert answers[travel.id]['value'] == 'Yes'
     assert answers[travel.id]['source'] == 'standing rule'
     assert answers[residence.id]['value'] == answers[weekend.id]['value'] == 'No'
+
+
+def test_specific_experience_evidence_beats_the_general_draft(store):
+    from career_agent.apply_deck import apply_answer_rules, review_profile
+
+    path = store.app_path.parent / 'apply-profile.json'
+    path.write_text('{"answer_preferences":{"draft_unverified":true}}')
+    language = field('Are you proficient in Spanish?', 'boolean')
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [language]})
+    prior = Answer(source='experience draft', value='Yes', reason='Check your fluency.',
+                   evidence=[{'quote': 'Presented to clients in Spanish.'}])
+    answers = {language.id: prior.model_dump()}
+    apply_answer_rules(form, dict(company='Example'), answers, review_profile(store, SCOPE), False)
+    assert answers[language.id] == dict(prior.model_dump(), source='review draft', needs_review=True)

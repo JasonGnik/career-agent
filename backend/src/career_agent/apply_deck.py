@@ -593,6 +593,10 @@ def apply_answer_rules(form, job, answers, candidate, applied):
         if automatic_salary(answer) and answer['value'] and preferences.get('accept_compensation'):
             answers[field.id] = dict(answer, source='standing rule', needs_review=False)
             continue
+        if (source in ('experience draft', 'profile.experience_years') and answer['value']
+                and answer.get('evidence') and preferences.get('draft_unverified')):
+            answers[field.id] = dict(answer, source='review draft', needs_review=True)
+            continue
         preference = kind in ('workplace', 'schedule', 'travel', 'compensation', 'acknowledgement', 'consent')
         if (answer['value'] and not preference and not survey_default and not source.startswith('profile.eeo.') and source not in {
                 'choice proposal', 'experience draft', 'work history proposal', 'survey decline',
