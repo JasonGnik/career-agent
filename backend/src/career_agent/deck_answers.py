@@ -1585,9 +1585,7 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
     q = normalize(field.label).rstrip('?.: ')
     if saved := interview_draft(field, job, evidence, memories):
         return saved
-    prompt = applicant_prompt(field)
-    if not job.get('posting_flag') and (answer := confirmed_interview_answer(
-            prompt, normalize(prompt.label).rstrip('?.: '), evidence.get('interview'))):
+    if ai and not job.get('posting_flag') and (answer := confirmed_interview_answer(field, q, evidence.get('interview'))):
         return answer
     if target := _salary(q, field, profile):
         source, value = target
@@ -1601,9 +1599,11 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
         return None
     if cfg and (prior := previous_employer_answer(field, job['company'], profile, cfg, evidence.get('work_history', []))):
         return prior
-    field = prompt
+    field = applicant_prompt(field)
     q = normalize(field.label).rstrip('?.: ')
     if not job.get('posting_flag') and (answer := candidate_answer(field, profile, evidence)):
+        return answer
+    if not job.get('posting_flag') and (answer := confirmed_interview_answer(field, q, evidence.get('interview'))):
         return answer
     if (not job.get('posting_flag') and not field.survey and not human_only(field)
             and (answer := screening_answer(field, q, question_context(field), profile, evidence, job))):
