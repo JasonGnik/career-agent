@@ -609,7 +609,7 @@ def apply_answer_rules(form, job, answers, candidate, applied):
                                        needs_review=field.required).model_dump()
             continue
         if not proposal and preferences.get('draft_unverified') and not field.survey:
-            proposal = review_draft(field, profile, job, rows, today, kind)
+            proposal = review_draft(field, profile, rows, today, kind)
         if proposal and proposal.value:
             answers[field.id] = proposal.model_dump()
 

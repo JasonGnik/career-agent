@@ -15,7 +15,10 @@ function IntakePage({ review }: { review: boolean }) {
   const [error, setError] = useState('');
   useEffect(() => {
     const controller = new AbortController();
-    api<Intake>('/profile/intake', { signal: controller.signal }).then(setData).catch(reason => {
+    api<Intake>('/profile/intake', { signal: controller.signal }).then(next => {
+      if (!location.hash && (next.confirmed || next.tap_step === 'review')) location.hash = 'review';
+      setData(next);
+    }).catch(reason => {
       if (!controller.signal.aborted) setError(reason.message);
     });
     return () => controller.abort();

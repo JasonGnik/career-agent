@@ -139,7 +139,7 @@ def test_exact_observation_still_requires_full_answer_audit(approved):
     def call(step, context):
         calls.append(step.name)
         if step.name == 'draft_apply_answers':
-            proposal = dict(text=opening + ' I led every project.', fact_ids=['qa'])
+            proposal = dict(text=opening + ' ' + quote, fact_ids=['qa'])
             return dict(responses=[dict(field_id='why', answer=proposal)])
         assert step.name == 'check_apply_card'
         assert context['units'][0]['text'] == opening + ' ' + quote
@@ -155,6 +155,7 @@ def test_exact_observation_still_requires_full_answer_audit(approved):
 
 
 @pytest.mark.parametrize('label,quote', [
+    ('Why this role?', 'I tested imports with Python.'),
     ('Why this role?', 'I tested 12 imports.'),
     ('Why this role?', 'I owned the testing process.'),
     ('Why this role?', 'Tested imports with Python.'),

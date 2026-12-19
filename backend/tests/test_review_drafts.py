@@ -26,14 +26,12 @@ WORK = [
 def draft(label, category, kind='boolean', options=(), rows=WORK, **preferences):
     field = FormField(id='question', name='question', label=label, type=kind, raw_type=kind, required=True,
                       options=[dict(value=str(n), label=option) for n, option in enumerate(options)])
-    return review_draft(field, {'answer_preferences': preferences}, {'company': 'Example', 'title': 'Developer'},
+    return review_draft(field, {'answer_preferences': preferences},
                         rows, date(2024, 6, 1), category)
 
 
 @pytest.mark.parametrize(('question', 'category', 'expected'), [
     ('Do you have experience using Python?', 'experience', 'Yes'),
-    ('Are you proficient in Spanish?', 'language', 'No'),
-    ('Have you worked in a clinic?', 'experience', 'No'),
     ('Are you comfortable using Python?', 'proficiency', 'Yes'),
     ('Do you have at least 4 years of Python experience?', 'tenure', 'No'),
 ])
@@ -46,7 +44,7 @@ def test_inferences_require_review(question, category, expected):
 def test_counts_overlapping_relevant_work_once():
     answer = draft('Years of experience with Python', 'tenure', 'number')
     assert answer.value == '3' and answer.evidence
-    assert draft('Years of Rust experience', 'tenure', 'number').value == '0'
+    assert draft('Years of Rust experience', 'tenure', 'number') is None
     assert draft('Years of Python experience', 'tenure', 'single_select',
                  ['0', '1–2 years', '3+ years']).value == '2'
 
@@ -56,17 +54,21 @@ def test_software_menu_uses_employer_ids():
     assert draft('Which tools have you used?', 'skill', 'multi_select',
                  ['Java', 'Rust', 'Zig', 'None'], rows).value == ['1', '2']
     assert draft('Which tools have you used?', 'skill', 'multi_select',
-                 ['Java', 'Scala', 'Neither'], rows).value == ['2']
+                 ['Java', 'Scala', 'Neither'], rows) is None
 
 
-def test_narrative_uses_matching_bullet_and_keeps_evidence():
-    rows = [*WORK, fact('experience.d.bullet.1', 'Taught a workshop on testing.')]
-    answer = draft('Tell us about a time you taught a class', 'narrative', 'textarea', rows=rows)
-    assert 'I taught a workshop on testing.' in answer.value and 'Python' not in answer.value
-    assert answer.evidence[0]['id'] == rows[-1]['id'] and answer.needs_review
-    motivation = draft('Why this role?', 'narrative', 'textarea')
-    assert 'Example' in motivation.value and 'Python' in motivation.value
-    assert draft('No AI-generated responses. Why this role?', 'narrative', 'textarea') is None
+@pytest.mark.parametrize('label, category, kind', [
+    ('Are you proficient in Spanish?', 'language', 'boolean'),
+    ('Have you worked in a clinic?', 'experience', 'boolean'),
+    ('Tell us about a time you taught a class', 'narrative', 'textarea'),
+    ('What experience do you have selling to nonprofits?', 'experience', 'text'),
+    ('Preferred name | What would you like us to call you?', 'narrative', 'text'),
+    ('Anything else?', 'narrative', 'textarea'),
+    ('Prior names used / aliases', 'experience', 'text'),
+    ('Why this role?', 'narrative', 'textarea'),
+])
+def test_no_guess_from_missing_evidence_or_recycled_resume_bullet(label, category, kind):
+    assert draft(label, category, kind) is None
 
 
 def test_respects_preferences_and_unrelated_categories():

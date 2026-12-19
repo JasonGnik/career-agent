@@ -33,12 +33,14 @@ const steps: Step[] = [
   { id: 'legal_name', title: 'How can employers reach you?', inputs: ['legal_name', 'email', 'phone', 'phone_country', 'phone_country_code'] },
   { id: 'city', title: 'What’s your home address?', inputs: ['street_address', 'city', 'state', 'postal_code', 'country', 'work_countries'] },
   { id: 'linkedin_url', title: 'Which personal details should we reuse?', optional: true,
-    inputs: ['linkedin_url', 'preferred_name', 'date_of_birth', 'gpa', 'languages', 'address_type'] },
+    inputs: ['linkedin_url', 'website', 'portfolio_url', 'github_url', 'preferred_name', 'date_of_birth', 'gpa', 'languages', 'address_type'] },
   { id: 'criminal_history', title: 'Have you been convicted of a crime?', optional: true },
   { id: 'willing_any_location', title: 'Which rules should Review use?', control: StandingAnswers },
   { id: 'years.experience', title: 'How many years of experience do you have?', inputs: ['years.experience'] },
   { id: 'management_experience', title: 'How many people have you managed?', optional: true },
   { id: 'degree.held', title: 'What’s your highest completed degree?' },
+  { id: 'school', title: 'Where did you study?', optional: true, inputs: ['school', 'credential', 'major', 'school_dates'] },
+  { id: 'current_company', title: 'What’s your current role, if any?', optional: true, inputs: ['current_company', 'current_title', 'current_start'] },
   { id: 'experience_summary', title: 'What work did you do in your latest role?', inputs: ['experience_summary'] },
   { id: 'posting_age', title: 'How recent should the postings be?', control: Recency },
   { id: 'picks', title: 'How many jobs do you want to review?', control: Pace, defaults: { picks: 10, period: 'week' } },
@@ -96,6 +98,9 @@ function interviewPath(data: Intake, values: Intake['values']) {
   return steps.filter(({ id }) => {
     if (id === 'resume') return true;
     if (id === 'authorized') return ['work_visa_holder', 'student_visa_opt'].includes(String(values['work_authorization.status'])) || !!data.issues.authorized;
+    if (id.startsWith('eeo_') && data.values[id] && !data.edited?.includes(id)) return false;
+    if (id === 'school' && (values['degree.held'] === 'none' || data.values.school && !data.edited?.includes(id))) return false;
+    if (id === 'current_company' && data.values.current_company && data.values.current_title && !data.edited?.includes(id)) return false;
     if (id === 'experience_summary' && data.values[id] && !data.edited?.includes(id)) return false;
     return !!data.fields[id];
   });
@@ -228,6 +233,7 @@ export function Interview({ data, update }: { data: Intake; update: (data: Intak
               </>}
             {id === 'willing_to_relocate' && values.willing_to_relocate === false && places.includes('anywhere') &&
               <p role="alert">Go back and replace Anywhere with the places you can work without moving.</p>}
+            {id === 'linkedin_url' && <small>We use your birth date for age and birth date questions. Leave Website blank to use LinkedIn instead.</small>}
             {id.startsWith('eeo_') && <button type="button" className="text-action" disabled={!!busy}
               onClick={() => send('review', { answers: Object.fromEntries(path.slice(index)
                 .filter(step => step.id.startsWith('eeo_')).map(step => [step.id, 'Decline to answer'])) })}>
@@ -245,7 +251,7 @@ export function Interview({ data, update }: { data: Intake; update: (data: Intak
           {busy || (last ? 'Review profile' : 'Next')} <ArrowRight size={18}/>
         </button>}
       </div>
-      {id.startsWith('eeo_') && !last &&
+      {id.startsWith('eeo_') &&
         <button className="text-action" disabled={!!busy} onClick={() => send('review')}>Skip remaining disclosures</button>}
       <footer><small>1–9 to pick · Enter to continue</small><a href="#review">View profile</a></footer>
     </section>

@@ -195,7 +195,7 @@ test('profile combines skipped and required fields without employer prompts or c
   await expect(page.getByText('Work country')).toHaveCount(0);
   await expect(page.getByRole('combobox', { name: 'Jump to section' })).not.toContainText('For Sample');
   await expect(page.getByText(/Interview cost|Skipped/)).toHaveCount(0);
-  await click(page, 'Needs an answer 2');
+  await click(page, 'Unanswered 2');
   await expect(page.getByText('Application example')).toHaveCount(0);
   await page.getByRole('button', { name: /Home city/ }).click();
   const city = page.getByRole('textbox', { name: 'Home city' });
@@ -207,7 +207,7 @@ test('profile combines skipped and required fields without employer prompts or c
   await expect(city).toHaveValue('?');
   await city.fill('Chicago');
   await click(page, 'Save answer');
-  await expect(page.getByRole('button', { name: 'Needs an answer 1' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Unanswered 1' })).toBeVisible();
   await click(page, 'Gender Optional');
   await click(page, 'Prefer not to say');
   await expect(page.getByRole('button', { name: 'Gender Decline to answer' })).toBeVisible();
@@ -385,4 +385,35 @@ test('personal facts, rule opt-out and bulk disclosure decline survive reload', 
     willing_any_location: true, agree_acknowledgements: false, linkedin_url: 'https://example.test/me',
     date_of_birth: '1990-05-12', gpa: '3.25', eeo_pronouns: 'Decline to answer', eeo_gender: 'Decline to answer',
   });
+});
+
+test('returning candidates see unanswered personal facts and can still confirm', async ({ page }) => {
+  const { draft } = await setup(page);
+  draft.confirmed = true;
+  draft.missing = [];
+  draft.tap_step = 'review';
+  draft.fields = {
+    linkedin_url: { ...contact, label: 'LinkedIn URL' },
+    date_of_birth: { ...contact, label: 'Date of birth' },
+    eeo_pronouns: { ...contact, label: 'Pronouns' },
+    eeo_gender: draft.fields.eeo_gender,
+    form_prompt: { ...contact, label: 'Employer question' },
+  };
+  draft.values = { eeo_gender: 'Decline to answer' };
+  draft.optional = ['linkedin_url', 'date_of_birth', 'eeo_pronouns', 'form_prompt'];
+  await page.goto('/interview');
+  await expect(page.getByRole('heading', { name: 'Review your profile' })).toBeVisible();
+  await expect(page.getByText('0 required · 3 optional')).toBeVisible();
+  await click(page, 'Unanswered 3');
+  await expect(page.getByText('Employer question')).toHaveCount(0);
+  await expect(page.getByText('Gender')).toHaveCount(0);
+  await click(page, 'Add date of birth');
+  await page.getByLabel('Date of birth', { exact: true }).fill('1990-05-12');
+  await click(page, 'Save answer');
+  await expect(page.getByRole('button', { name: 'Unanswered 2' })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Date of birth 1990-05-12' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Confirm profile/ })).toBeEnabled();
+  await page.getByRole('link', { name: 'Back to interview' }).click();
+  await expect(page.getByRole('heading', { name: 'Start with your résumé' })).toBeVisible();
 });
