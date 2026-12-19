@@ -3,10 +3,10 @@ import hashlib
 import json
 import re
 from datetime import date
-from urllib.parse import urlsplit
 
 from .application_judgment import normalize
 from .confirmed_memory import question_family
+from .profile_import import is_linkedin_profile
 
 QUALIFICATION_PREFIX = 'application.response.qualification-'
 LINKEDIN_KEY = 'identity.linkedin_url'
@@ -32,14 +32,7 @@ def linkedin_question(field):
 
 def valid_value(field, value):
     if linkedin_question(field):
-        try:
-            url = urlsplit(value)
-            host = url.hostname or ''
-        except ValueError:
-            return False
-        return (not re.search(r'\s', value) and url.scheme in ('http', 'https') and not url.username and not url.password
-                and (host == 'linkedin.com' or host.endswith('.linkedin.com'))
-                and bool(re.fullmatch(r'/in/[a-zA-Z0-9_%.-]+/?', url.path)))
+        return is_linkedin_profile(value)
     kind = answer_format(field)
     if kind == 'date':
         try:

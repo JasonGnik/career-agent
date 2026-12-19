@@ -6,7 +6,7 @@ import re
 from typing import Literal, NotRequired, TypedDict, get_args
 
 from .applications import ApplicationProfile
-from .profile_import import has_skill_name, residence_city
+from .profile_import import has_skill_name, is_linkedin_profile, residence_city
 
 ADEQUATE_CONFIDENCE = 0.8
 ContactField = Literal[
@@ -153,6 +153,10 @@ def application_evidence(facts):
               or (category == 'application' and field.split('.')[0] in ApplicationProfile.model_fields)):
             evidence[field].append(fact)
 
+    website = evidence.get('website', [])
+    if ('identity.linkedin_url' not in assigned and len(website) == 1
+            and is_linkedin_profile(website[0]['value'])):
+        evidence['linkedin_url'] = website
     roles = _role_history(facts)
     role = _current_role(roles)
     for dest, attr in [('current_company', 'company'), ('current_title', 'title')]:

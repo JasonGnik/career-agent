@@ -112,7 +112,7 @@ FIELDS.update(
     has_restrictive_agreement=_field('Applications', 'Restrictive agreement', 'Are you subject to a non-compete or non-solicit?', 'boolean'),
     current_company=_field('Applications', 'Current company', 'Your employer, if any.'),
     salary_expectation=_field('Applications', 'Expected salary', 'Annual USD amount to report to employers, separate from your search minimum.', 'number', min=0, max=10000000, step=1),
-    linkedin_url=_field('Applications', 'LinkedIn URL', 'Your public profile URL, if any.'),
+    linkedin_url=_field('Applications', 'LinkedIn URL', 'Use your public profile, for example linkedin.com/in/your-name.'),
     application_story=_field('Applications', 'Application example',
                              'Tell me about a rollout, technical problem or workflow you owned. '
                              'What did you do, what tools did you use and what changed?'),

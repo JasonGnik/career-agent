@@ -63,6 +63,17 @@ TITLE = re.compile(r'\b(?:engineer|designer|analyst|manager|director|architect|l
                    r'founder|pm|researcher|assistant|instructor|nurse|writer|attorney|accountant)\b', re.I)
 
 
+def is_linkedin_profile(value):
+    try:
+        url = urlsplit(value)
+        host = url.hostname or ''
+    except ValueError:
+        return False
+    return (not re.search(r'\s', value) and url.scheme in ('http', 'https') and not url.username and not url.password
+            and (host == 'linkedin.com' or host.endswith('.linkedin.com'))
+            and bool(re.fullmatch(r'/in/[a-zA-Z0-9_%.-]+/?', url.path)))
+
+
 def _pdf_text(data, kind, *, preserve_layout=False):
     if b'%PDF-' not in data[:1024]:
         raise ValueError('Missing PDF header.')
@@ -284,7 +295,7 @@ def _identity(sections, emit):
                 host = (urlsplit(url).hostname or '').removeprefix('www.').lower()
             except ValueError:
                 continue
-            if host == 'linkedin.com':
+            if is_linkedin_profile(url):
                 field = 'linkedin_url'
             elif host == 'github.com':
                 field = 'github_url'

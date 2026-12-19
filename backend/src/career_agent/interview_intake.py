@@ -105,7 +105,7 @@ def _prefill(facts, target):
     if 'work_countries' in values:
         values['work_countries'] = ', '.join(values['work_countries'])
     evidence = application_evidence(facts)
-    for key in ('current_company', 'current_title'):
+    for key in ('current_company', 'current_title', 'linkedin_url'):
         if rows := evidence.get(key):
             values[key] = rows[0]['value']
     for field, key in [('salary_expectation', 'application.salary_expectation'),
@@ -215,7 +215,7 @@ def _save(db, store, scope, values, profile, stamp, questions, include_adjacent)
     for key in ['legal_name', *APP_KEYS, *application_intake.history_fields(values)]:
         if key not in values:
             continue
-        if key in ('experience_summary', 'current_company', *application_intake.APP_KEYS) and values[key] == imported.get(key):
+        if key in ('experience_summary', 'current_company', 'linkedin_url', *application_intake.APP_KEYS) and values[key] == imported.get(key):
             continue
         for fact in _answer(key, values[key]):
             if existing.get(fact['key']) != fact['value']:

@@ -5,6 +5,7 @@ import re
 from urllib.parse import urlsplit
 
 from .filters import contains_term
+from .profile_import import is_linkedin_profile
 from .profile_projection import application_evidence, country_name, usable
 
 DECLINE = 'Decline to answer'
@@ -134,10 +135,9 @@ def _questions(facts, values, countries):
     roles = _roles(values)
     yield from _role_questions(values, roles)
     yield from _skill_questions(values, roles)
-    # Ask exactly when the application projection lacks a supported current company.
-    current_company = 'current_company' in application_evidence(facts)
+    evidence = application_evidence(facts)
     for key, prompt in PROMPTS.items():
-        if key == 'application.current_company' and current_company:
+        if key in ('application.current_company', 'identity.linkedin_url') and key.split('.')[1] in evidence:
             continue
         if key == 'application.work_countries' and countries:
             continue
@@ -261,7 +261,10 @@ def _parse_value(key, text, values):
             or key.removeprefix('application.answer_preferences.') in (*RULES, 'criminal_history')
             or key in ('application.willing_to_relocate', 'application.has_restrictive_agreement', 'application.cover_letters')):
         return {'yes': True, 'no': False}.get(text.casefold().rstrip('.'))
-    if key in ('identity.linkedin_url', 'identity.github_url', 'identity.portfolio_url', 'identity.website'):
+    if key == 'identity.linkedin_url':
+        url = text if '://' in text else 'https://' + text
+        return url if is_linkedin_profile(url) else None
+    if key in ('identity.github_url', 'identity.portfolio_url', 'identity.website'):
         try:
             url = urlsplit(text)
             if url.scheme.lower() in ('http', 'https') and url.hostname and not re.search(r'\s', text):

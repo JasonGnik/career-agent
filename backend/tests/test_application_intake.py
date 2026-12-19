@@ -187,7 +187,7 @@ def test_profile_reuses_application_answers_and_preserves_explicit_opt_out(tmp_p
         return interview(store, 'synthetic', Turn(**kwargs))
 
     fill_required(send)
-    answers = dict(date_of_birth='1994-02-14', gpa='3.25', linkedin_url='https://example.test/profile',
+    answers = dict(date_of_birth='1994-02-14', gpa='3.25', linkedin_url='https://linkedin.com/in/sample',
                    preferred_name='Sam', languages='English, French', criminal_history=False,
                    willing_any_location=False, agree_acknowledgements=False, eeo_pronouns='They/them',
                    eeo_transgender='Decline to answer')
@@ -212,3 +212,42 @@ def test_profile_reuses_application_answers_and_preserves_explicit_opt_out(tmp_p
 def test_rejects_invalid_application_answers(tmp_path, key, value):
     with pytest.raises(ValueError):
         interview(Store(tmp_path), 'synthetic', Turn(edits={key: value}))
+
+
+def test_saved_linkedin_website_supplies_profile_until_explicitly_overridden(tmp_path):
+    from career_agent.career_interview import next_questions
+    from career_agent.deck_answers import load_profile
+
+    store = Store(tmp_path)
+
+    def send(**kwargs):
+        return interview(store, 'synthetic', Turn(**kwargs))
+
+    fill_required(send)
+    url = 'https://uk.linkedin.com/in/sample-analyst/'
+    send(edits={'website': url})
+    send(confirm=True)
+    assert interview(store, 'synthetic')['values']['linkedin_url'] == url
+    assert 'identity.linkedin_url' not in {q['id'] for q in next_questions(profile_facts(store, 'synthetic'))}
+    assert load_profile(store, 'synthetic')[0]['linkedin_url'] == url
+    send(edits={'linkedin_url': 'linkedin.com/in/new-profile'})
+    send(confirm=True)
+    assert load_profile(store, 'synthetic')[0]['linkedin_url'] == 'https://linkedin.com/in/new-profile'
+    send(edits={'linkedin_url': None})
+    send(confirm=True)
+    assert not load_profile(store, 'synthetic')[0]['linkedin_url']
+    assert 'linkedin_url' in interview(store, 'synthetic')['optional']
+
+
+@pytest.mark.parametrize('url', [
+    'https://linkedin.com.example.test/in/user', 'https://linkedin.com/company/studio',
+    'https://sample@linkedin.com/in/other', 'https://example.test',
+])
+def test_unrelated_websites_do_not_become_linkedin_profiles(tmp_path, url):
+    from career_agent.profile_facts import save_compatibility_profile
+
+    store = Store(tmp_path)
+    save_compatibility_profile(store, 'synthetic', {'website': url})
+    assert 'linkedin_url' in interview(store, 'synthetic')['optional']
+    with pytest.raises(ValueError):
+        interview(store, 'synthetic', Turn(edits={'linkedin_url': url}))
