@@ -51,6 +51,11 @@ def test_confirm_required_for_finder_deck_and_application_answers(client):
     assert not set(data['missing']).intersection({'legal_name', 'city', 'experience_summary', 'phone', 'email', 'degree.held'})
     assert data['values']['degree.held'] == 'bachelor'
     assert data['values']['current_company'] == 'Sample Tool Company'
+    assert data['values']['current_start'] == 'August 2021'
+    assert data['values']['school'] == 'Sample University'
+    assert data['values']['credential'] == 'BS in Computer Science'
+    assert data['values']['school_dates'] == '2017 - 2021'
+    edit(client, major='Computer Science')
     assert 'authorized' in data['missing']
     assert data['fields']['years.read_range_as']['reason']
     assert client.post(URL, json={'confirm': True}).status_code == 422
@@ -73,6 +78,11 @@ def test_confirm_required_for_finder_deck_and_application_answers(client):
     client.post(URL, json=confirm).raise_for_status()
     saved = client.get(URL).json()
     assert saved['confirmed'] and not saved['missing']
+    assert saved['values']['major'] == 'Computer Science'
+    education = {row['key']: row['value'] for row in client.get('/profile').json()['facts']
+                 if row['key'].startswith('education.') and row['status'] == 'active'}
+    assert education['education.sample-university.discipline'] == 'Computer Science'
+    assert len(education) == 4
     assert saved['turns'] == data['turns']
     assert saved['turns'][-1]['message'] == message
     VALIDATOR.validate(saved['profile'])
