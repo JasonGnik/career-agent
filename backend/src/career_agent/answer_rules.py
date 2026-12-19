@@ -57,7 +57,7 @@ CATALOG = {
     'criminal_history': Rule('interview', r'criminal (?:record|history|conviction)|convicted|felon(?:y|ies)'),
     'languages': Rule('interview', r'^(?:what |which )?languages?(?: spoken| do you speak| are you fluent in)?$'),
     'compensation': Rule('yes', r'^(?=.*\b(?:compensation|salary|pay|wage)\b).*(?:comfortable|accept|agree|align|'
-                         r'works? for you|within your|non.negotiable|willing)', 'accept_compensation'),
+                         r'works? for you|within your|non.negotiable|willing|ok(?:ay)? with)', 'accept_compensation'),
     'salary': Rule('rule', r'\b(?:salary|compensation|pay range|wages?|hourly rate)\b', 'accept_compensation'),
     'noncompete': Rule('draft', r'non[ -]?(?:compet|solicitation)|agreements? that may restrict|restrictive (?:agreement|covenant)|contractual obligations?', 'no_conflicts'),
     'clearance_willing': Rule('yes', r'(?:willing|agree|open to).*(?:obtain|pursue|apply for).*clearance', AGREE),
@@ -70,7 +70,9 @@ CATALOG = {
                              r'previous employee|current or previous .+ employee|previously employed|ever been,? an employee)\b', DRAFT),
     'future_workplace': Rule('draft', r'(?:which|what) city and state .*work(?:ing)? from|where will you (?:be )?work(?:ing)? from', DRAFT),
     'travel': Rule('yes', r'\btravel(?:ling|ing)?\b', LOCATION),
-    'schedule': Rule('yes', r'\b(?:weekends?|on[ -]call|overtime|shifts?|(?:flexible |work |this )?schedule|work nights|work (?:during|outside).*(?:hours|time zone))\b', LOCATION),
+    'schedule': Rule('yes', r'\b(?:weekends?|on[ -]call|overtime|shifts?|schedule|work nights|'
+                     r'(?:work(?:ing)?|core|office|business) hours|work (?:during|outside).*(?:hours|time zone)|'
+                     r'work(?:ing)? (?:in |on )?(?:[epcm][ds]?t|utc|gmt|cet|(?:pacific|central|eastern|mountain) time))\b', LOCATION),
     'workplace': Rule('yes', r'\b(?:commut\w*|relocat\w*|(?<!microsoft )offices?|on[ -]?site|in[ -]person|approved location|hybrid|flexwork|work remotely|work at any location)\b', LOCATION),
     'acknowledgement': Rule('yes', r'\b(?:acknowledg\w*|agree|arbitration agreement|indicate your agreement|attest|certify|i (?:confirm|understand|accept|affirm)|'
                             r'essential functions|provide documentation|signature|applicant declaration)\b', AGREE),
@@ -378,7 +380,9 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
         ) and not re.search(r'\bor (?:are (?:you )?)?(?:willing|open|able) to (?:relocate|move)\b', question):
             return None
         if key in ('workplace', 'schedule', 'travel') and not re.search(
-                r'\b(?:willing|can you|able(?: and willing)? to|available for|open to|comfortable|would you|acknowledge|does this|work for you|you can accommodate|are you ok)\b', question):
+                r'\b(?:willing|can you|able(?: and willing)? to|available (?:for|to)|open to|comfortable|'
+                r'would you|acknowledge|does this|work for you|you can accommodate|are you ok(?:ay)?|'
+                r'(?:is (?:it|this|that) )?(?:do-?able|feasible)|excited to work|able to accommodate)\b', question):
             return None
         if key == 'acknowledgement' and re.search(r'full name|signature', question):
             if profile.get('first_name') and profile.get('last_name'):
