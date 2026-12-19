@@ -97,7 +97,7 @@ def test_confirm_or_change_score_then_approve(store, value, confirmed):
 def test_optional_guess_omitted_but_ordinary_choice_approved(store):
     optional = SCORE.model_copy(update={'required': False})
     ordinary = field('Would you prefer a morning interview?', 'boolean')
-    card = prepare(store, URL, optional, ordinary, answers={SCORE.id: Answer(source='model draft', value='a')})
+    card = prepare(store, URL, optional, ordinary, answers={SCORE.id: Answer(source='model draft', value='a'), ordinary.id: Answer(value='No', source='choice proposal')})
     assert card['status'] == 'ready'
     accepted = decide(store, SCOPE, 1, action='accept', **review(card))
     assert accepted['answers'][SCORE.id]['value'] is None
@@ -412,10 +412,11 @@ def test_age_or_work_history_proposal_requires_confirmation(store, value, questi
     'Do you teach students 18 or older?',
     'Is your child at least eighteen?',
 ])
-def test_ordinary_choice_needs_only_card_review(store, label):
+def test_unanswered_choice_does_not_invent_a_negative(store, label):
     card = prepare(store, URL, field(label, 'boolean', control_id='18'))
-    assert review(card)['reviewed_answers'] == {label: 'No'}
-    decide(store, SCOPE, 1, action='accept', **review(card))
+    assert card['answers'][label]['value'] is None
+    assert card['missing'] == [[label]]
+    decide(store, SCOPE, 1, action='accept', edits={label: 'Yes'}, **review(card))
     assert store.claim()
 
 
@@ -472,7 +473,7 @@ def test_interview_rules_and_drafts_are_editable_and_distinct(store):
     gender = field('Gender', 'single_select', survey=True, options=[
         dict(label='Woman', value='w'), dict(label='Man', value='m'), dict(label='Decline', value='d')])
     office = field('Are you willing to work in the office?', 'boolean')
-    skill = field('Do you have experience using Rust?', 'boolean')
+    skill = field('Have you worked for Example Studio?', 'boolean')
     card = prepare(store, URL, gender, office, skill)
     assert not card['missing']
     assert set(card['review_question_ids']) == {gender.id, office.id, skill.id}
@@ -495,7 +496,7 @@ def test_interview_rules_and_drafts_are_editable_and_distinct(store):
 def test_review_recomputes_preferences_and_preserves_explicit_edits(store):
     path = store.app_path.parent / 'apply-profile.json'
     path.write_text('{"answer_preferences":{"draft_unverified":true,"agree_acknowledgements":true}}')
-    project = field('Do you have experience using Rust?', 'boolean')
+    project = field('Have you worked for Example Studio?', 'boolean')
     consent = field('Do you consent to a background check?', 'boolean')
     card = prepare(store, URL, project, consent)
     assert not card['missing']

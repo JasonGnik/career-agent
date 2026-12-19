@@ -491,8 +491,8 @@ def test_model_drafts_are_checked_and_remain_in_review(store, monkeypatch):
     assert calls[:3] == ['draft_apply_answers', 'check_atomic_claims_batch', 'check_apply_card']
     assert calls.count('draft_apply_answers') == 1
     assert question in reviewed['review_question_ids']
-    assert unknown in reviewed['review_question_ids'] and [unknown] not in reviewed['missing_labels']
-    assert reviewed['answers'][unknown]['value'] == 'No'
+    assert unknown in reviewed['review_question_ids'] and [unknown] in reviewed['missing_labels']
+    assert reviewed['answers'][unknown]['value'] is None
     assert answer['source'] == 'model draft' and answer['value'] == text
     assert reviewed['answers'][unsupported]['value'] is None
     assert [fact['id'] for fact in answer['evidence']] == ['sample-tool']

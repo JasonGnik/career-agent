@@ -173,13 +173,6 @@ def choice_proposal(field, answer, evidence):
         return None
 
     criteria = evidence.get('criteria') or {}
-    if field.section == 'Education' and q.endswith('start month'):
-        if proposal := propose(['september'], 'The school start month is missing. September is a proposed academic-year start.'):
-            return proposal
-    if q.startswith('before seeing this job posting, how familiar were you'):
-        return propose(['never heard of it before'], 'No prior familiarity is recorded. Choose the level that fits.')
-    if q.startswith('do you speak fluent english'):
-        return propose(['yes'], 'Your résumé is in English and describes work with US teams. Confirm the stated fluency level.')
     if q.startswith('what tangible factors are most important'):
         priorities = ['career growth']
         if criteria.get('salary_min'):
@@ -195,10 +188,4 @@ def choice_proposal(field, answer, evidence):
     if not options:
         return Answer(source=REVIEW_REQUIRED, reason='The employer form supplied no selectable options.')
 
-    # Prefer uncertainty or an explicit negative over asserting experience, a qualification, or a preference.
-    for pattern in (r'(?:not sure|unknown|unsure)', r'(?:n/?a|not applicable|none(?: of the above)?)',
-                    r'(?:no|no\b.*(?:not interested|prefer not))', r'(?:no\b|not yet\b|0\b|less than\b).*',
-                    r'other'):
-        if label := next((label for label in options if re.fullmatch(pattern, label)), None):
-            return propose([label], 'Your saved information does not settle this question. Confirm this selection.')
     return Answer(source=REVIEW_REQUIRED, reason='Choose an option. No saved answer matches these choices.')
