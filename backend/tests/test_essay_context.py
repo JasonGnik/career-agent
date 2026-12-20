@@ -283,3 +283,112 @@ def test_project_description_stays_with_the_duration_and_the_documented_action()
     for text in ('I trained a classifier on a 4-month payment pilot.',
                  'I worked on a 4-month payment retail pilot.', 'I designed the classifier.'):
         assert narrative_issue('What did you do?', text, facts)
+
+
+def test_edited_answer_must_pass_the_same_evidence_checks():
+    facts = [dict(id='f', key='experience.qa.bullet', quote='I tested incoming shipments.'),
+             dict(id='other', key='education.major', quote='English')]
+    long = ('I tested incoming shipments. ' * 10).strip()
+    stages = []
+
+    def call(step, context):
+        stages.append(step.name)
+        if step.name == 'draft_apply_answers':
+            return dict(responses=[dict(field_id='q', answer=dict(text=long, fact_ids=['f']))])
+        if step.name == 'edit_apply_answers':
+            assert [fact['id'] for fact in context['facts']] == ['f']
+            assert context['drafts']['q']['text'] == long
+            return dict(responses=[dict(field_id='q', answer=dict(text='I tested 800 shipments.', fact_ids=['f']))])
+        assert step.name == 'check_apply_card'
+        assert context['units'][0]['local_issue']
+        return dict(supported_indices=[0])
+
+    _, answers, _, _ = write_materials(call, dict(company='Pine', description='Test parts.'), facts,
+                                        [question('What did you test?')], include_letter=False)
+    assert not answers
+    assert stages == ['draft_apply_answers', 'edit_apply_answers', 'check_apply_card']
+
+
+def test_edit_cannot_borrow_evidence_and_unreadable_edit_leaves_original_for_audit():
+    from career_agent.deck_writing import Materials, edit_answers
+    first = dict(field_id='a', answer=dict(text='I tested imports. ' * 15, fact_ids=['x']))
+    second = dict(field_id='b', answer=dict(text='I reviewed applications. ' * 15, fact_ids=['y']))
+    draft = Materials(paragraphs=[], responses=[first, second])
+    context = dict(posting={}, questions={'a': 'Describe your tests.', 'b': 'What did you review?'},
+                   facts=[{'id': 'x'}, {'id': 'y'}])
+    for response in ({}, {'responses': [dict(second, field_id='a')]}):
+        edit_answers(lambda *_: response, draft, context)
+        assert draft.model_dump()['responses'] == [first, second]
+
+
+def test_verification_requires_one_verdict_per_essay_and_cannot_override_a_veto():
+    from career_agent.deck_writing import verify_details
+
+    rows = [dict(index=i, target=str(i), text='A sentence. ' * 20, fact_ids=['x']) for i in range(5)]
+    issues = {r['index']: '' for r in rows}
+    issues[4] = 'Unknown title.'
+    retry = set()
+
+    def call(step, context):
+        assert [row['index'] for row in context['units']] == [0, 1, 2, 3]
+        assert context['facts'] == [{'id': 'x'}]
+        return dict(results=[dict(index=i, comparison='Unverified frequency.', unsupported='daily' if i == 3 else '')
+                             for i in (0, 1, 1, 3, 4)])
+
+    verify_details(call, rows, {}, [{'id': 'x'}, {'id': 'y'}], issues, retry)
+    assert not issues[0] and issues[1] and issues[2]
+    assert issues[3] == 'Unverified frequency.' and retry == {'3'}
+    assert issues[4] == 'Unknown title.'
+
+
+def test_revised_interest_needs_role_review_and_cannot_invent_history():
+    fact = dict(id='f', key='experience.qa.bullet', quote='Tested imports.')
+    job = dict(company='Pine', description='Prevent duplicates in order imports.')
+    proposal = 'I’d want to catch duplicate orders before a customer gets billed twice.'
+
+    def propose(text, approved):
+        def call(step, context):
+            if step.name == 'draft_apply_answers':
+                if 'revision' not in context:
+                    return dict(responses=[])
+                return dict(responses=[dict(field_id='q', answer=dict(text=text, fact_ids=[]))])
+            assert step.name == 'check_apply_card'
+            if 'facts' in context:
+                return dict(supported_indices=[])
+            assert context['units'][0]['text'] == text and context['posting']['company'] == 'Pine'
+            return dict(supported_indices=[0] if approved else [])
+
+        return write_materials(call, job, [fact], [question('Why this role?')], include_letter=False)[1]
+
+    answer = propose(proposal, True)['q']
+    assert answer.value == proposal and answer.needs_review and not answer.evidence
+    assert not propose(proposal, False)
+    assert not propose('I tested imports at a bank. ' + proposal, True)
+
+
+def test_restore_lower_bound_only_for_the_cited_measure():
+    from career_agent.deck_writing import restore_bounds
+
+    facts = ['Handled 120+ deliveries.']
+    assert restore_bounds('I handled over 120 deliveries.', facts) == 'I handled 120+ deliveries.'
+    assert restore_bounds('I handled more than 120 deliveries.', facts) == 'I handled 120+ deliveries.'
+    for text in ('I handled over 20 deliveries.', 'I handled over 120 invoices.', 'I handled 120 deliveries.'):
+        assert restore_bounds(text, facts) == text
+
+
+def test_narrative_keeps_assignment_and_work_arrangement_distinct():
+    from career_agent.deck_writing import narrative_issue
+
+    facts = ['Coordinated quarterly releases as a freelancer.']
+    assert narrative_issue('How did you help?', 'At Freelance, I coordinated releases.', facts)
+    assert narrative_issue('How did you help?', 'When I joined Acme, I coordinated releases.', facts)
+    assert not narrative_issue('How did you help?', 'As a freelancer I coordinated releases.', facts)
+
+
+def test_ai_story_preserves_number_of_tools_used():
+    from career_agent.deck_writing import narrative_issue
+
+    single = ['Trained an AI model for defect detection.']
+    assert narrative_issue('How did you help?', 'I trained AI models.', single)
+    assert not narrative_issue('How did you help?', 'I trained an AI model.', single)
+    assert not narrative_issue('How did you help?', 'I trained AI models.', ['Trained two AI models.'])

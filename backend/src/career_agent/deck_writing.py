@@ -18,6 +18,8 @@ from .config import settings
 from .cover_letter import Paragraph, STYLE, posting_context, posting_fact
 from .deck_letter import grounded_letter_text, polish_paragraphs
 from .deck_template import grams
+from .essay_review import (Audit, CHECK_INTEREST, EDIT, INTEREST, POLISH, Responses, VERIFY,
+                           WRITE_ANSWERS, check_plans, edit_answers, verify_details)
 from .finder.snapshot import apply_posting_details
 from .models import StrictModel
 from .posting_guard import clean_posting
@@ -27,26 +29,8 @@ from .quantities import quantities
 from .writing import check_numbers
 
 
-class ProseAnswer(StrictModel):
-    text: str = Field(max_length=2400, description='Complete response at requested length, or empty if unsupported.')
-    fact_ids: list[str] = Field(description='Cite profile evidence supporting this response.')
-
-
-class Response(StrictModel):
-    field_id: str
-    answer: ProseAnswer
-
-
-class Responses(StrictModel):
-    responses: list[Response]
-
-
 class Materials(Responses):
     paragraphs: list[Paragraph]
-
-
-class Audit(StrictModel):
-    supported_indices: list[int]
 
 
 class Repair(StrictModel):
@@ -74,26 +58,6 @@ WRITE = Step('draft_apply_card', Materials,
     'work, then relate it to one cited example. Describe interest prospectively. Never invent personal history. '
     'Cite each factual claim about the applicant, including claims in the opening and close. ' + STYLE,
     None, 2400, 'structured_writing', 'CAREER_COVER_MODEL')
-WRITE_ANSWERS = Step('draft_apply_answers', Responses,
-    'Write as the applicant in the first person. Answer each question directly, as you would to the hiring '
-    'manager. Use the resume and profile facts for evidence, the posting for company and role details, and '
-    'voice_sample and voice_examples only for rhythm and vocabulary. Never repeat masked text or infer facts '
-    'from examples. Follow requested lengths, including guidance in the field description. Otherwise use '
-    'two to four short sentences. Start with a concrete problem, not stock praise. For motivation, use one '
-    'specific incident from a single cited fact. State it plainly without adding context, dates or outcomes. '
-    'Do not paste the whole bullet. Then turn to this particular product or company. Explain why the work '
-    'matters through a question you would explore or a decision you would make. Write that part prospectively. '
-    'Never combine details from separate projects at one employer. '
-    'Avoid assumptions about either side, buzzwords, copied phrases and lists of duties. Use short paragraphs. '
-    'For judgment questions, propose a specific action and explain the tradeoff in conditional language. '
-    'For stories, say what you did and give the result only when documented. Cite the fact IDs that support '
-    'each answer. Keep the actual actor, tool, scope, chronology and causal limits. Link dates to bullets by '
-    'shared key prefix and cite both for recent work. For outcome follow-ups, cite the preceding project '
-    'in field_order again. Give a strong example without asserting a personal ranking. For company values, '
-    'relate a cited example to a principle the posting describes. Use official names only if supplied. '
-    'Address every requested part, including optional questions. Omit the field if that requires guessing a '
-    'personal fact, preference or experience. Missing evidence never proves a negative.',
-    None, 2400, 'structured_writing', 'CAREER_COVER_MODEL')
 GROUNDING = (
     'List the indices of fully supported original units. Each candidate claim must follow from its cited facts. '
     'Check every clause separately, including actors, scope, causality, tools and numbers. Keep the bound and unit '
@@ -105,6 +69,7 @@ GROUNDING = (
     'taught and gives a concrete sign that the learner understood, when requested. Respect requested counts of '
     'examples. A company-knowledge and fit question needs both a posting-supported company description and a '
     'candidate example. Verify any relative ordering of events from the specific cited facts. '
+    'Reject implicit lessons, habits, frequency or preferences. Preserve what each adjective modifies. '
     'For the opening, check that the reason for '
     'interest is specific to the posted work. Evidence paragraphs should connect evidence to that work. '
     'An answer can say the applicant would like to do a specific part of the posted work without evidence '
@@ -116,7 +81,8 @@ GROUNDING = (
     'Do not require a citation for greetings, offers to discuss the work, or simple expressions of thanks.')
 AUDIT = Step('check_apply_card', Review, GROUNDING +
     ' For each rejected unit, including each supplied local issue, give its reason and repair only that unit. '
-    'Use the supplied facts to correct missing citations or rewrite the claim. Drop it if unsupported. '
+    'Keep strong sentences and edit just the faulty clause or citation. Fix the subject and scope using the '
+    'exact cited words. Keep purpose separate from outcome. A deadline met does not verify later events. '
     'When asked for the hardest or most impressive example, a concrete example can stand on its own '
     'without a claim about personal ranking. Remove unverifiable rankings in repairs. '
     'Return an empty replacement if the evidence cannot answer the question as asked. An adjacent example does '
@@ -129,7 +95,9 @@ AUDIT = Step('check_apply_card', Review, GROUNDING +
     'pasted resume bullet. In a motivation repair keep only one short documented action from a single fact. '
     'Spend the remaining words on why the work matters and how you would approach a concrete tradeoff. '
     'Use first-person conditional language, avoiding assertions about how things currently work. '
-    'Keep the applicant’s voice conversational. Omit background details that do not answer the question. '
+    'Retain the concrete opening. Do not replace it with a job summary. Use IF for hypotheticals. '
+    'Never mention the posting. For motivation include just one short clause of autobiography copied from '
+    'a single cited fact. No employment dates, title, lessons, patterns, comparisons or unverified denials. '
     'Do not invent a pattern from a single incident. Preserve requested length. Do not rewrite passing units.', None, 2400,
     'writing_review', 'CAREER_COVER_MODEL')
 RECHECK = Step('recheck_apply_card', Audit, GROUNDING +
@@ -140,13 +108,17 @@ RECHECK = Step('recheck_apply_card', Audit, GROUNDING +
 
 
 RECHECK_ANSWERS = Step('recheck_apply_card', Audit,
+    'Verify each claim skeptically. A skill is not use on the job. A duty is not a project or an accomplishment. '
+    'Speaking in a meeting is not leading it. Check the noun modified by each qualifier. A goal is not a result. '
+    'Reject ungrounded historical opinions or preferences. Allow prospective first-person interest. '
     'Return supported_indices for answers that address the question directly and honestly. Use each unit’s '
     'index. Verify every biographical detail against that unit’s fact_ids, including scope, numbers, ownership '
     'and implied results. Verify statements about the employer against the posting. Reject irrelevant examples, '
     'invented details, stock praise, copied wording and missed instructions. Comparable experience is valid for '
     'motivation, never as a substitute for specific experience the question requires. A motivation answer should '
     'explain why this work matters to the candidate. Allow hypothetical examples, opinions, open questions, '
-    'and proposals without evidence unless they assert something factual.',
+    'and proposals without evidence unless they assert something factual. Reject unsupported lessons, habits, '
+    'frequency and preferences. Check adjective scope and ensure numbers from separate projects stay separate.',
     None, 400, 'writing_review', 'CAREER_COVER_MODEL')
 
 
@@ -175,7 +147,7 @@ PROJECT_NAME = re.compile(r'\b[A-Z][\w-]+(?: [A-Z][\w-]+)+\b')
 PERSONAL = re.compile(
     r"\b(?:i (?:like|love|enjoy|enjoyed|realized|noticed|know (?:firsthand|how much|what it)|learned (?:how much|that|why))"
     r"|i(?:['’]ve| have) (?:learned that|seen|found that)|(?:showed|taught) me"
-    r"|what i look forward to|my (?:favorite|favourite|proudest)|i['’]m used to|i(?:['’]ve| have) never)\b", re.I)
+    r"|i look forward to|i[’']m still learning|stands out most|my (?:favorite|favourite|proudest)|i['’]m used to|i(?:['’]ve| have) never)\b", re.I)
 
 
 def without_citation_markers(text, aliases):
@@ -210,8 +182,25 @@ def narrative_issue(question, text, quotes):
             r'\b(?:automation or (?:generative )?ai|(?:would|could|will) you (?:use|build))\b', question, re.I):
         if not AI_EVIDENCE.search(text) or not any(AI_EVIDENCE.search(q) for q in quotes):
             return 'Describe a documented use of AI. Automation alone does not establish AI use.'
+    if re.search(r"\b(?:this|that|the|these|those) (?:\w+ ){0,3}(?:is|are|feels?) familiar\b", text, re.I):
+        return 'Do not imply prior experience with the same situation.'
+    if re.search(r"\b(?:i['’]ve done most|usually (?:gets?|happens?|costs?|takes?))\b", text, re.I):
+        return 'Avoid ranking frequency and generalizing beyond this example. State a specific, conditional case.'
+    if re.search(r"\bat (?:freelance|self[- ]employed)\b", text, re.I):
+        return 'Describe the work arrangement in plain language. Name a client only if documented.'
+    if re.search(r"\b(?i:when i joined) [A-Z]", text) and not any(re.search(r'\bjoined\b', q, re.I) for q in quotes):
+        return 'Describe when the work happened without inferring when the applicant joined.'
+    if re.search(r'\bI (?:also |have |have also )?(?:used|trained|built|developed) (?:multiple )?AI '
+                 r'(?:agents|models|tools)\b', text, re.I):
+        mentions = re.findall(r'\bAI (?:agent|model|tool)s?\b', ' '.join(quotes), re.I)
+        if len(mentions) == 1 and not mentions[0].lower().endswith('s'):
+            return 'Describe one documented AI example without implying several.'
     if DENIAL.search(text) and not any(DENIAL.search(q) for q in quotes):
         return 'The cited facts do not confirm a lack of experience. Omit unsupported answers.'
+    if re.search(r'\b(?:favou?rite|proudest|most proud)\b', question, re.I) and not any(
+            re.search(r'\b(?:favou?rite|proud|proudest)\b', q, re.I) for q in quotes):
+        if not re.search(r"\b(?:example|highlight|worth mentioning|one project|one accomplishment)\b", text, re.I):
+            return 'Introduce one example explicitly without claiming a personal ranking.'
     if re.search(r'\blik(?:e|ed|es) and dislik(?:e|ed|es)\b', question, re.I):
         if not all(any(re.search(pattern, q, re.I) for q in quotes) for pattern in (
                 r'\b(?:like|liked|enjoyed|appreciated)\b', r"\b(?:disliked?|didn.t like|did not enjoy|frustrated)\b")):
@@ -235,6 +224,22 @@ def narrative_issue(question, text, quotes):
                     if named and not any(duration in t for t in named) and any(duration in t for t in timelines):
                         return 'Keep each project name and duration together. Describe one documented event.'
     return ''
+
+
+UNSOURCED_HISTORY = re.compile(
+    r"\b(?:i|we) (?:also |personally )?(?:(?!need\b|speed\b)[a-z]+ed|led|built|ran|made|wrote|saw|had|found|did|took)"
+    r"\b|\bi(?:['’]ve| have) (?:[a-z]+ed|been|done|built|led|seen)\b|\bmy (?:previous|current|last) (?:role|job)\b", re.I)
+
+
+def restore_bounds(text, quotes):
+    # A plus sign includes the boundary. Restore it only for the same measured object.
+    def original(match):
+        phrase = match[1] + '+ ' + match[2]
+        if any(re.search(r'(?<![\d,.])' + re.escape(phrase) + r'\b', q, re.I) for q in quotes):
+            return phrase
+        return match[0]
+
+    return re.sub(r'\b(?:more than|over) (\d[\d,]*) (\w+)', original, text, flags=re.I)
 
 
 def length_issue(question, text):
@@ -344,7 +349,9 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
         config = settings(store.app_path.parent)
         models = [config[key] for key in ('CAREER_MODEL_PROVIDER', 'CAREER_COVER_MODEL', 'CAREER_CHECK_MODEL',
                                            'CAREER_RECHECK_MODEL', 'CAREER_OPENAI_MODEL', 'CAREER_GEMINI_MODEL')]
-        inputs = [facts, voice_sample, models, WRITE_ANSWERS.prompt, REVISION, AUDIT.prompt, RECHECK_ANSWERS.prompt]
+        inputs = [facts, voice_sample, models, WRITE_ANSWERS.prompt, EDIT.prompt, VERIFY.prompt,
+                  INTEREST.prompt, POLISH.prompt, CHECK_INTEREST.prompt,
+                  REVISION, AUDIT.prompt, RECHECK_ANSWERS.prompt]
         profile = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
         for field in questions:
             if field.id in pending and field.id not in motivation_ids and reusable_question(field):
@@ -438,6 +445,9 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
                  and f['key'].endswith(('.start', '.end'))}
         selected = [f for f in selected if f['id'] not in dates]
         selected.extend(f for f in dates.values() if f['key'].rsplit('.', 1)[0] in roles)
+    ai_retry = revision and all(AI_USE.search(q) for q in safe_questions.values())
+    if ai_retry:
+        selected = [f for f in selected if AI_EVIDENCE.search(f['quote'])] or selected
     original_ids = {}
     if not include_letter:
         taken = {f['id'] for f in selected}
@@ -454,14 +464,34 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
     prompt_facts = [{k: f[k] for k in ('id', 'key', 'quote') if k in f} for f in evidence.values()]
     context = dict(posting=posting, questions=safe_questions, motivation_ids=sorted(motivations),
                    facts=prompt_facts)
+    prospective = revision and motivations == set(safe_questions) and not any(
+        re.search(r'\b(?:fit|qualified|your (?:experience|background)|know about|what have you)\b', label, re.I)
+        for label in safe_questions.values())
     if revision:
-        context['revision'] = REVISION
+        context['revision'] = 'Write a new answer.' if prospective else REVISION
+    if revision and motivations and not prospective:
+        context['revision'] = (
+            'Address every part. Describe the actual company product or service from the posting in one '
+            'sentence. Then give one directly relevant action from a single fact. Say what you would do '
+            'in this job. No claims about the employer’s customers beyond what the posting says.')
+    if ai_retry:
+        context['revision'] = (
+            'Describe ONE exact use of AI in the cited evidence. Give the specific problem, action and '
+            'documented result in three short sentences. Never add technical steps or verification details. '
+            'An agent trained for a task is not a model you built. Omit employer names, dates and numbers '
+            'unless requested. No separate projects, hypothetical improvements or closing pitch.')
     if include_letter:
         draft = WRITE.run(call, context)
     else:
-        draft = Materials(paragraphs=[], responses=WRITE_ANSWERS.run(
+        brief = posting.get('brief', {})
+        if brief.get('duties'):
+            context['posting'] = {**posting, 'description': posting['description'][:1800].rsplit(' ', 1)[0]}
+        writer = INTEREST if prospective else WRITE_ANSWERS
+        draft = Materials(paragraphs=[], responses=writer.run(
             call, {**context, 'field_order': list(safe_questions), 'voice_sample': voice_sample,
                    **({'voice_examples': examples} if examples else {})}, retry_invalid=True).responses)
+        if not revision:
+            edit_answers(call, draft, context)
     units = [(i, s) for i, p in enumerate(draft.paragraphs) for s in p.sentences]
     units += list({r.field_id: r.answer for r in draft.responses if r.field_id in safe_questions}.items())
     company, title = posting.get('company',''), posting.get('title','')
@@ -477,7 +507,14 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
             return 'No answer was drafted.'
         if target in examples and '…' in text:
             return 'Replace the voice sample placeholders with supported wording.'
-        if (isinstance(target, str) and not ids) or set(ids) - evidence.keys():
+        if plans_only and re.search(
+                r"\b(?:have|has|had) (?:never|always)\b|\b(?:many|most|few) [\w-]+ (?:have|had|lack|need)\b", text, re.I):
+            return 'Frame customer history and constraints as possibilities.'
+        if plans_only and re.search(r"\b(?:can['’]t|cannot|can not) (?:hire|afford|pay|spend|invest|staff|fund)\b", text, re.I):
+            return 'Do not assume a customer’s budget or staffing constraints.'
+        if plans_only and UNSOURCED_HISTORY.search(text):
+            return 'A proposal cannot introduce uncited personal history.'
+        if (isinstance(target, str) and not ids and not plans_only) or set(ids) - evidence.keys():
             return 'Missing or unknown profile citation.'
         if isinstance(target, str) and (issue := length_issue(safe_questions[target], text)):
             return issue
@@ -492,6 +529,13 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
         if not include_letter:
             question = safe_questions.get(target, '')
             quoted = [evidence[k]['quote'] for k in ids]
+            if re.search(r"\b(?:the|your) (?:job )?(?:posting|job description)\b", text, re.I):
+                return 'Speak to the hiring manager directly without referring to the job description.'
+            if target in motivations:
+                for line in sentence_texts(text):
+                    if (re.search(r'\b(?:is|are|makes? it) (?:easier|harder|cheaper|faster|slower|safer|more costly)\b', line, re.I)
+                            and not re.search(r'\b(?:if|could|may|might|would)\b', line, re.I)):
+                        return 'Make the comparison conditional and explain the assumption.'
             if issue := narrative_issue(question, text, quoted):
                 if issue == PROJECT_SCOPE:
                     repairable.add(target)
@@ -539,6 +583,12 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
     employer_text = ' '.join((description, company, title))
     def grounded(target, text, ids):
         if not isinstance(target, int):
+            if AI_USE.search(safe_questions[target]) and re.search(
+                    r'\b(?:link|url)\b.*\b(?:optional|if (?:possible|you can|available))\b', safe_questions[target], re.I):
+                # An organization homepage is not evidence of the tool itself.
+                text = re.sub(r'\s+Link: *(?:https?://)?[\w.-]+\.\w+/?\s*$', '', text, flags=re.I)
+            if revision:
+                text = restore_bounds(text, [evidence[k]['quote'] for k in ids if k in evidence])
             return without_citation_markers(text, original_ids.keys() & set(ids))
         return grounded_letter_text(text, [evidence[k]['quote'] for k in ids if k in evidence],
                                     employer_text, draft.paragraphs[target].purpose)
@@ -554,14 +604,17 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
             repairable.add(target)
         rows.append(dict(index=len(rows), target=target, text='', fact_ids=[], question=safe_questions[target],
                          purpose='answer'))
+    plans_only = prospective and all(not r['fact_ids'] for r in rows)
     issues = {r['index']: local_issue(r['target'], r['text'], r['fact_ids']) for r in rows}
-    if not include_letter:
+    if plans_only:
+        check_plans(call, draft, context, posting, rows, issues, local_issue)
+    elif not include_letter:
         valid = [r for r in rows if not issues[r['index']]]
         issues.update(answer_claim_issues(call, valid, posting, evidence, selected, motivations, repairable))
     drop = set()
     context = dict(posting=posting, facts=prompt_facts)
     # Combine the first audit and targeted rewrite. The third call independently checks only changed units.
-    if rows:
+    if rows and not plans_only:
         try:
             review = AUDIT.run(call, {**context, 'units':[dict(r, local_issue=issues[r['index']]) for r in rows]})
         except Exception as exc:
@@ -621,6 +674,11 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
                 else:
                     issues[i] = 'Rewritten wording still needs evidence review. ' + issues[i]
 
+    if not include_letter and not plans_only:
+        verify_details(call, rows, posting, prompt_facts, issues, repairable)
+        if not revision and any(AI_EVIDENCE.search(f['quote']) for f in prompt_facts):
+            repairable.update(k for k, label in safe_questions.items() if AI_USE.search(label))
+
     paragraphs = [[] for _ in draft.paragraphs]
     flags = []
     for row in rows:
@@ -635,7 +693,12 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
                 action = 'omitted' if omitted else 'needs review'
                 flags.append(f'Cover letter sentence {i+1} {action}. {issue} “{text}”')
         elif not issue or (include_letter and target in motivations):
-            reason = issue or 'Checked against the cited profile facts and posting.'
+            reason = issue or ('Proposed interest checked against the posting.' if plans_only
+                               else 'Checked against the cited profile facts and posting.')
+            if not include_letter and (lines := re.search(r'\b(\d+)\s*[-–]\s*(\d+) lines\b', safe_questions[target], re.I)):
+                sentences = list(sentence_texts(text))
+                if int(lines[1]) <= len(sentences) <= int(lines[2]) and ' '.join(sentences) == text:
+                    text = '\n'.join(sentences)
             answers[target] = Answer(value=text or None, evidence=refs, source='model draft', needs_review=True,
                                      reason='Review this draft. ' + reason)
             if issue:
