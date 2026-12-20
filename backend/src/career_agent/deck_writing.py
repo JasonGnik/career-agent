@@ -83,6 +83,7 @@ WRITE_ANSWERS = Step('draft_apply_answers', Responses,
     'specific incident from a single cited fact. State it plainly without adding context, dates or outcomes. '
     'Do not paste the whole bullet. Then turn to this particular product or company. Explain why the work '
     'matters through a question you would explore or a decision you would make. Write that part prospectively. '
+    'Never combine details from separate projects at one employer. '
     'Avoid assumptions about either side, buzzwords, copied phrases and lists of duties. Use short paragraphs. '
     'For judgment questions, propose a specific action and explain the tradeoff in conditional language. '
     'For stories, say what you did and give the result only when documented. Cite the fact IDs that support '
@@ -160,6 +161,26 @@ AI_TOOLS_QUESTION = re.compile(r'\b(?:what|which) (?:generative )?ai (?:developm
 AI_TOOL = re.compile(
     r'\b(?:chatgpt|codex|claude|copilot|gemini|cursor|gpt[ -]\d|openai|anthropic|'
     r'(?:generative ai|large language model|llm)(?:-powered)?)\b', re.I)
+
+
+DURATION = re.compile(r'\b(\d+)[ -](day|week|month|year)s?\b', re.I)
+PROJECT_NAME = re.compile(r'\b[A-Z][\w-]+(?: [A-Z][\w-]+)+\b')
+
+
+def narrative_issue(question, text, quotes):
+    if re.search(r'\blik(?:e|ed|es) and dislik(?:e|ed|es)\b', question, re.I):
+        if not all(any(re.search(pattern, q, re.I) for q in quotes) for pattern in (
+                r'\b(?:like|liked|enjoyed|appreciated)\b', r"\b(?:disliked?|didn.t like|did not enjoy|frustrated)\b")):
+            return 'The applicant needs to describe what they liked and disliked.'
+    timelines = [set(DURATION.findall(q.lower())) for q in quotes]
+    if sum(bool(t) for t in timelines) > 1:
+        for sentence in sentence_texts(text):
+            for duration in DURATION.findall(sentence.lower()):
+                for name in PROJECT_NAME.findall(sentence):
+                    named = [t for q, t in zip(quotes, timelines) if t and name in q]
+                    if named and not any(duration in t for t in named) and any(duration in t for t in timelines):
+                        return 'Keep each project name and duration together. Describe one documented event.'
+    return ''
 
 
 def length_issue(question, text):
@@ -408,6 +429,8 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
         if not include_letter:
             question = safe_questions.get(target, '')
             quoted = [evidence[k]['quote'] for k in ids]
+            if issue := narrative_issue(question, text, quoted):
+                return issue
             if market := re.search(r'\b(?:selling|sales) (?:in)?to (?:the )?([^.,?!\n]+)', question, re.I):
                 terms = {w.rstrip('s') for w in re.findall(r'\w+', market[1].casefold())
                          if w not in ('and', 'or', 'a', 'an', 'the', 'clients', 'customers', 'market', 'sector')}

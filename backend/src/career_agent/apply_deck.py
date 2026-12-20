@@ -50,7 +50,7 @@ from .finder.levels import posting_level
 from .finder.seen import WeeklyHistory
 from .finder.snapshot import apply_posting_details
 from .finder.dossier import dossier
-from .deck_writing import letter_pdf, write_materials
+from .deck_writing import letter_pdf, narrative_issue, write_materials
 from .ats_locations import label_country
 from .deck_workday import fill_workday, workday_draft_only_enabled
 from .workday_accounts import WorkdayAccount
@@ -945,6 +945,12 @@ def prepared_review_form(card, job, candidate, memories, *, drafting=None):
     profile = candidate()
     evidence = profile[2] if profile else {}
     ai = bool(evidence.get('sheet') and not card.get('offline') and not job.get('posting_flag'))
+    for field in form.fields:
+        answer = card['answers'][field.id]
+        if answer.get('source') == 'model draft' and answer.get('needs_review') and answer.get('value'):
+            issue = narrative_issue(field.label, answer['value'], [r.get('quote', '') for r in answer.get('evidence', [])])
+            if issue:
+                card['answers'][field.id] = Answer(reason=issue).model_dump()
     stored = {f.id: f for f in form.fields if card['answers'][f.id]['source'] == 'profile.ai'}
     if stored:
         targets = {uid: field for uid, field in stored.items() if ai and factual(field, job)}
@@ -1596,7 +1602,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
     def shared_inputs():
         profile = candidate()
         supplied = profile[1].model_dump(exclude_unset=True) if profile else None
-        return digest('review-ai-facts-v5', ANSWER_DRAFT_VERSION, date.today(), profile, supplied, memories(), template(), criteria.locations, drafting, submit_enabled())
+        return digest('review-ai-facts-v6', ANSWER_DRAFT_VERSION, date.today(), profile, supplied, memories(), template(), criteria.locations, drafting, submit_enabled())
 
     with store.db() as db:
         history = company_applications(db, scope)
