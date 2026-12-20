@@ -186,7 +186,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
   }
   return <main className="graphite">
     <ReviewBar position={position} total={cards.length} selected={selected} filter={filter} searchId={searchId}
-      counts={{All:all.length, Ready:prepared, 'Missing facts':questions.length}}
+      counts={{All:all.length, Ready:prepared, 'Needs you':questions.length}}
       next={cards.length > 1 ? next : undefined}/>
       {!!pauses.length && <div className="graphite-pauses">
         {pauses.map(item => <p key={item.id ?? item.finder_id} role="alert">

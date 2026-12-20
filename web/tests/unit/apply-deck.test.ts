@@ -130,3 +130,16 @@ test('a reverted history proposal still needs confirmation before an ordinary bl
   assert.equal(review('Designer').sensitiveMissing, false);
   assert.deepEqual(review('Engineer', ['title']).summary.missing, [fields[1]]);
 });
+
+
+test('a populated salary awaiting confirmation is not a missing fact', () => {
+  const card: Card = {finder_id:1, version:1, status:'needs_you', reason:'',
+    job:{title:'Analyst', company:'Example', location:'Denver', url:'https://example.org'},
+    form:{fields:[{id:'pay', label:'Expected base', required:true, options:[], type:'text'}]},
+    answers:{pay:{value:'70000', reason:'Check salary.', source:'salary proposal', needs_review:true}},
+    review_question_ids:['pay'], confirmation_ids:['pay']};
+  const html = renderToStaticMarkup(createElement(ApplyCard, {
+    card, live:false, saveDecision:async () => {}, refresh:async () => {}}));
+  assert.match(html, /Confirm answers · 1/);
+  assert.doesNotMatch(html, /Missing facts/);
+});
