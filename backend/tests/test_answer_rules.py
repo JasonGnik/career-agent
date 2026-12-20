@@ -248,3 +248,24 @@ def test_compensation_formats_are_proposals():
     assert combined.needs_review and 'base of USD 55,000' in combined.value
     assert 'incentive plan' in combined.value
     assert answer(control('Desired salary range', kind='number')).value == '55000'
+
+
+@pytest.mark.parametrize(('city', 'expected'), [
+    ('New York', 'opt0'), ('San Francisco', 'opt0'), ('Chicago', 'opt1'), ('York', 'opt1')])
+def test_local_option_takes_precedence_over_relocation(city, expected):
+    field = control('Are you currently based in SF or NYC? If not, are you open to relocating?', [
+        'Yes, I am based in SF or NYC', 'Yes, I am open to relocating', 'No, I am not based in SF or NYC'])
+    result = answer(field, city=city)
+    assert result.value == expected and result.needs_review
+
+
+def test_local_option_does_not_imply_extra_commitments():
+    field = control('Are you open to relocating?', [
+        'I am based in Denver and own a car', 'I am willing to relocate', 'I live in Denver'])
+    assert answer(field, city='Denver').value == 'opt2'
+
+
+def test_negative_hometown_option_does_not_match_its_last_city():
+    field = control('Are you open to relocating?', [
+        'No, I live outside Seattle or Boston', 'I am open to relocating'])
+    assert answer(field, city='Boston').value == 'opt1'

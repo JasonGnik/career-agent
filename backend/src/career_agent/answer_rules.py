@@ -4,11 +4,11 @@ from dataclasses import dataclass
 from datetime import date
 
 from .application_judgment import normalize
-from .ats_drafting import Answer, DECLINE_OPTIONS, _choice, outside_applicant_section
+from .ats_drafting import Answer, DECLINE_OPTIONS, _choice, outside_applicant_section, residence_conflict
 from .career_interview import parsed_edit
 from .posting_guard import clean_posting
 from .deck_age import age_answer, age_requirement
-from .deck_answers import discovery_answer, salary_answer
+from .deck_answers import NYC, SF, discovery_answer, salary_answer
 from .employment_history import NEVER, company_name, employment_targets, uncertain_match
 from .intake_claims import linkedin_question
 from .profile_import import is_linkedin_profile
@@ -252,8 +252,20 @@ def location_choice(field, question, profile, job):
         sites = [normalize(site).split(',')[0].removesuffix(' city') for site in (job.get('location') or '').split(';')]
         if value := unique_option(field, lambda label: label.removesuffix(' city') in sites):
             return value
-    if city and (value := unique_option(field, lambda label: label == city)):
-        return value
+    if city and not residence_conflict(('city',), profile):
+        place = next((pattern for pattern in (NYC, SF) if re.fullmatch(pattern, city)), re.escape(city))
+
+        def local(label):
+            if re.fullmatch(place, label):
+                return True
+            match = re.fullmatch(r"(?:yes,? )?(?:i (?:currently )?live|(?:i am|i['’]m) (?:currently )?"
+                                 r"(?:based|located|living)) in (.+)", label)
+            if not match or re.search(r'\b(?:and|not|must|will|can|need)\b', match[1]):
+                return False
+            return any(re.fullmatch(place, part.strip()) for part in re.split(r'\bor\b|/', match[1]))
+
+        if value := unique_option(field, local):
+            return value
     return unique_option(field, lambda label: (
         re.search(r'\b(?:willing to|would|open to) (?:relocat(?:e|ing)|mov(?:e|ing))\b', label)
         and not re.search(r'\b(?:not willing|not open|would not|expense|assistance|already)\b', label)))
