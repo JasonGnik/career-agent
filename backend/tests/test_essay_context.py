@@ -258,3 +258,18 @@ def test_silence_does_not_establish_missing_experience():
     text = 'I have not yet sold to schools.'
     assert narrative_issue('Why us?', text, ['I sold tools to hospitals.'])
     assert not narrative_issue('Why us?', text, [text])
+
+
+def test_automation_is_not_proof_of_using_ai():
+    from career_agent.deck_writing import narrative_issue
+
+    script = 'I scheduled exports with a timer.'
+    agent = 'I trained an AI agent to label exports.'
+    for prompt in ('What have you built with AI?', 'How have you used AI?', 'Show how you use AI at work.'):
+        assert narrative_issue(prompt, script, [script])
+        assert narrative_issue(prompt, script, [agent])
+        assert narrative_issue(prompt, agent, [script])
+        assert not narrative_issue(prompt, agent, [agent])
+    assert not narrative_issue('How have you used AI or automation?', script, [script])
+    assert not narrative_issue('Why apply to an AI company?', script, [script])
+    assert not narrative_issue('How would you use AI?', 'I would draft labels with AI.', [script])
