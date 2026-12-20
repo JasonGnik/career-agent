@@ -153,7 +153,8 @@ RECHECK_ANSWERS = Step('recheck_apply_card', Audit,
 CLAIM_POSTING_LIMIT = 4000
 DENIAL = re.compile(
     r"\bi (?:(?:have no|do not have|don['’]t have|lack) (?:\w+ ){0,3}experience"
-    r"|(?:have never|have not|haven['’]t|never) (?:worked|used|been|served|held))\b", re.I)
+    r"|(?:have never|have not|haven['’]t|never) (?:yet |previously )?"
+    r"(?:worked|used|been|served|held|sold|built|managed|led|had|done|implemented|deployed))\b", re.I)
 TEACHING_RESULT = re.compile(r'\b(?:teach|taught|train|coach|mentor)\w*\b.*\b(?:click\w*|underst\w*|learn\w*)\b', re.I)
 TEACHING = re.compile(r'\b(?:taught|trained|coached|mentored|showed .+ how|walked .+ through)\b', re.I)
 ORDERING = re.compile(r'\b(?:earlier|previously|subsequently|before joining|after leaving|later in my career)\b', re.I)
@@ -173,7 +174,16 @@ PERSONAL = re.compile(
     r"|what i look forward to|my (?:favorite|favourite|proudest)|i['’]m used to|i(?:['’]ve| have) never)\b", re.I)
 
 
+def without_citation_markers(text, aliases):
+    def strip_marker(match):
+        return '' if set(re.findall(r'F\d+', match[0])) <= aliases else match[0]
+
+    return re.sub(r' +(?:\(F\d+(?:, *F\d+)*\)|\[F\d+(?:, *F\d+)*\])(?=[.,!?]|$)', strip_marker, text)
+
+
 def narrative_issue(question, text, quotes):
+    if DENIAL.search(text) and not any(DENIAL.search(q) for q in quotes):
+        return 'The cited facts do not confirm a lack of experience. Omit unsupported answers.'
     if re.search(r'\blik(?:e|ed|es) and dislik(?:e|ed|es)\b', question, re.I):
         if not all(any(re.search(pattern, q, re.I) for q in quotes) for pattern in (
                 r'\b(?:like|liked|enjoyed|appreciated)\b', r"\b(?:disliked?|didn.t like|did not enjoy|frustrated)\b")):
@@ -479,8 +489,6 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
                               if evidence[k].get('key', '').endswith(('.start', '.end'))}
                 if len(role_dates) < 2:
                     return 'The cited facts do not establish the order of the examples.'
-            if DENIAL.search(text) and not any(DENIAL.search(evidence[k]['quote']) for k in ids):
-                return 'The cited facts do not confirm a lack of experience. Omit unsupported answers.'
             if re.search(r"\b(?:supplied (?:facts|materials)|materials i have|i can.t speak to)\b", text, re.I):
                 return 'Answer the question directly using the posting and facts, or omit the answer.'
             if target in motivations and re.search(
@@ -499,7 +507,7 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
     employer_text = ' '.join((description, company, title))
     def grounded(target, text, ids):
         if not isinstance(target, int):
-            return text
+            return without_citation_markers(text, original_ids.keys() & set(ids))
         return grounded_letter_text(text, [evidence[k]['quote'] for k in ids if k in evidence],
                                     employer_text, draft.paragraphs[target].purpose)
     for target, sentence in units:
