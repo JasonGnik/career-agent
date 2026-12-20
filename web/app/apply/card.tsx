@@ -139,6 +139,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const dirty = letter !== (card.letter ?? '') || Object.keys(edits).length > 0;
   useImperativeHandle(canLeave, () => () => !busy && (!dirty || window.confirm('Discard unsaved edits to this card?')));
   const missing = new Set(summary.missing.map(f => f.alternative_group || f.id)).size;
+  const toConfirm = new Set(summary.missing.filter(f => pending.has(f.id) && values[f.id]?.length)
+    .map(f => f.alternative_group || f.id)).size;
   const preparation = useAnswerPreparation(card.draft_pending && !dirty ? card.finder_id : undefined);
   const preparingAnswers = !!card.draft_pending && !dirty && preparation !== 'complete' && preparation !== 'failed';
   useEffect(() => {
@@ -298,7 +300,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
         </span>
       </Button>
       <Button className={missing ? 'missing-facts' : undefined} aria-pressed={panel === 'missing'} disabled={!missing} onClick={showMissing}>
-        Missing facts · {missing} <kbd aria-hidden="true">M</kbd>
+        {toConfirm === missing && toConfirm > 0 ? 'Confirm answers' : 'Missing facts'} · {toConfirm === missing ? missing : missing - toConfirm}
+        {toConfirm > 0 && toConfirm < missing && <small>{toConfirm} to confirm</small>} <kbd aria-hidden="true">M</kbd>
       </Button>
       <Button aria-pressed={panel === 'posting'} onClick={() => toggle('posting')}>Job posting <kbd aria-hidden="true">J</kbd></Button>
     </div>

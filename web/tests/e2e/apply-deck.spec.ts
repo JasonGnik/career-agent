@@ -167,7 +167,7 @@ test('CAPTCHA alert follows the paused application while another card stays open
   await expect(alert).toHaveCount(0);
   await expect(city).toHaveValue('Chicago');
   page.once('dialog', dialog => dialog.dismiss());
-  await page.getByRole('button',{name:'Missing facts (0)'}).click();
+  await page.getByRole('button',{name:'Needs you (0)'}).click();
   await expect(city).toHaveValue('Chicago');
 });
 
@@ -194,7 +194,7 @@ test('open questions filters review navigation and updates counts as answers are
   const all = page.getByRole('button',{name:'All (3)', exact:true});
   await expect(all).toHaveAttribute('aria-pressed','true');
   await expect(page.getByRole('button',{name:'Ready (1)'})).toBeVisible();
-  await page.getByRole('button',{name:'Missing facts (2)'}).click();
+  await page.getByRole('button',{name:'Needs you (2)'}).click();
   await expect(page.getByText('1 of 2')).toBeInViewport();
   await expect(page.getByRole('article')).toContainText('Role 2');
   await page.getByRole('button',{name:'Next card'}).click();
@@ -203,7 +203,7 @@ test('open questions filters review navigation and updates counts as answers are
     await page.getByRole('button',{name:'Application answers',exact:true}).click();
     await page.getByRole('article').getByLabel('City').fill('Chicago');
     await page.getByRole('button',{name:'Save edits'}).click();
-    await expect(page.getByRole('button',{name:`Missing facts (${remaining})`})).toHaveAttribute('aria-pressed','true');
+    await expect(page.getByRole('button',{name:`Needs you (${remaining})`})).toHaveAttribute('aria-pressed','true');
   }
   await expect(page.getByRole('heading',{name:'No open questions.'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Ready (3)'})).toBeVisible();
@@ -679,7 +679,7 @@ test('dossier toggles details, keeps shortcuts out of drafts and sends the chose
     await expect(chips.filter({hasText:skill})).toHaveCSS('color', 'rgb(130, 227, 168)');
   }
   await expect(chips.filter({hasText:'Python'})).toHaveCSS('border-style', 'dashed');
-  for (const name of ['Missing facts (1)', 'Missing facts · 1']) {
+  for (const name of ['Needs you (1)', 'Missing facts · 1']) {
     await expect(page.getByRole('button', {name})).toHaveCSS('color', 'rgb(255, 171, 92)');
   }
   await expect(page.getByRole('region',{name:'Required'})).toContainText('1/2');
