@@ -142,3 +142,14 @@ def test_failed_motivation_gets_one_audited_revision_without_repeating_passing_a
     assert seen == [['q', 'other'], ['q']]
     assert set(answers) == {'q', 'other'}
     assert len(refs) == 2 and all(not r['review_issue'] for r in refs)
+
+
+def test_narrative_evidence_does_not_mix_projects_or_infer_opinions():
+    from career_agent.deck_writing import narrative_issue
+
+    facts = ['Led the 3-month North Harbour launch.', 'Joined a 7-month migration.']
+    assert narrative_issue('Why us?', 'I led the 7-month North Harbour launch.', facts)
+    assert not narrative_issue('Why us?', 'I led the 3-month North Harbour launch. I joined a 7-month migration.', facts)
+    prompt = 'What did you like and dislike about your job?'
+    assert narrative_issue(prompt, 'I managed a launch.', facts)
+    assert not narrative_issue(prompt, 'I liked my team but disliked travel.', ['I liked my team but disliked travel.'])
