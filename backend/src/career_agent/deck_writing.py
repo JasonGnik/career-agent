@@ -493,7 +493,7 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
             question = safe_questions.get(target, '')
             quoted = [evidence[k]['quote'] for k in ids]
             if issue := narrative_issue(question, text, quoted):
-                if issue in (AUTHORSHIP, PROJECT_SCOPE):
+                if issue == PROJECT_SCOPE:
                     repairable.add(target)
                 return issue
             if market := re.search(r'\b(?:selling|sales) (?:in)?to (?:the )?([^.,?!\n]+)', question, re.I):
