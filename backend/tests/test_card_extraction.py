@@ -120,3 +120,17 @@ def test_background_summaries_preserve_complete_sentences_and_skip_offline(queue
         result = json.loads(db.execute('SELECT assessment FROM finder_jobs').fetchone()[0])
     assert result['company_summary'] == company
     assert result['role_summary'] == role
+
+
+def test_invalid_extraction_gets_one_bounded_retry(monkeypatch):
+    prompts = []
+    def generate(*args):
+        prompts.append(args[6])
+        return dict(company_summary='Sample makes tools.', role_summary='Lead deployments.',
+                    required_skills=[] if len(prompts) > 1 else [dict(fact='unknown')], preferred_skills=[])
+
+    monkeypatch.setattr(card_extract, 'create_provider', lambda *args, **kwargs: object())
+    monkeypatch.setattr(card_extract, 'structured_result', generate)
+    result = card_extract.extract_card(None, SCOPE, 'run', POSTING, [])
+    assert result.role_summary == 'Lead deployments.'
+    assert len(prompts) == 2 and prompts[0] != prompts[1]

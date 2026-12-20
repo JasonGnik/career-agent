@@ -2,12 +2,12 @@
 import json
 from datetime import datetime, timedelta, timezone
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from ..config import API_KEYS, readiness, settings
 from ..providers import create_provider
 from ..store import ident, now
-from ..writing_structured import structured_result
+from ..writing_structured import IncompleteStructuredResponse, structured_result
 from .fit import evidence, grade, normalize
 from .pool import active_ids
 from .queue import engine_criteria, saved_settings
@@ -47,8 +47,15 @@ def extract_card(store, scope, run_id, posting, facts):
     context['facts'] = dict(enumerate(facts, 1))
     tool = dict(name='extract_card', description='Return posting facts and evidence references.',
                 input_schema=Extraction.model_json_schema())
-    raw = structured_result(store, scope, run_id, provider, tool, context, PROMPT, 'card_extract', 1500)
-    return Extraction.model_validate(raw)
+    def extract(prompt):
+        raw = structured_result(store, scope, run_id, provider, tool, context, prompt, 'card_extract', 1500)
+        return Extraction.model_validate(raw)
+
+    try:
+        return extract(PROMPT)
+    except (ValidationError, IncompleteStructuredResponse):
+        return extract(PROMPT + '\nReturn both summaries. Limit skills to three per list. Use an integer for '
+                       'each fact and an empty list if no skills qualify.')
 
 
 def grounded(result, posting, facts):
