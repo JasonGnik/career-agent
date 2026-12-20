@@ -73,3 +73,18 @@ def test_supersede_automatic_examples_but_never_user_edits():
         answer = Answer(source=source, value='I shipped a report.' if source != 'draft unavailable' else None)
         fields = draft_questions(form, dict(job=JOB, answers={'q': answer.model_dump()}))
         assert bool(fields) == (source in ('profile draft', 'review draft', 'draft unavailable'))
+
+
+def test_new_writer_retries_missing_essays_once_without_replacing_saved_answers():
+    from types import SimpleNamespace
+    from career_agent.apply_deck import ANSWER_DRAFT_VERSION
+
+    form = SimpleNamespace(fields=[prompt('Why Pine?')])
+    card = dict(job=JOB, answer_draft_version=4, answers={'q': Answer(source='draft unavailable').model_dump()})
+    assert draft_questions(form, card) == form.fields
+    card['answer_draft_version'] = ANSWER_DRAFT_VERSION
+    assert not draft_questions(form, card)
+    card['answer_draft_version'] = 4
+    for source in ('job_answer', 'model draft'):
+        card['answers']['q'] = Answer(source=source, value='I would like to build the maps.').model_dump()
+        assert not draft_questions(form, card)
