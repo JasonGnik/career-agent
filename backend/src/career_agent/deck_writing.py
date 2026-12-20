@@ -167,15 +167,29 @@ DURATION = re.compile(r'\b(\d+)[ -](day|week|month|year)s?\b', re.I)
 PROJECT_NAME = re.compile(r'\b[A-Z][\w-]+(?: [A-Z][\w-]+)+\b')
 
 
+PERSONAL = re.compile(
+    r"\b(?:i (?:like|love|enjoy|enjoyed|realized|noticed|learned (?:how much|that|why))"
+    r"|i(?:['’]ve| have) (?:learned that|seen|found that)|(?:showed|taught) me"
+    r"|what i look forward to|my (?:favorite|favourite|proudest)|i['’]m used to|i(?:['’]ve| have) never)\b", re.I)
+
+
 def narrative_issue(question, text, quotes):
     if re.search(r'\blik(?:e|ed|es) and dislik(?:e|ed|es)\b', question, re.I):
         if not all(any(re.search(pattern, q, re.I) for q in quotes) for pattern in (
                 r'\b(?:like|liked|enjoyed|appreciated)\b', r"\b(?:disliked?|didn.t like|did not enjoy|frustrated)\b")):
             return 'The applicant needs to describe what they liked and disliked.'
+    for sentence in sentence_texts(text):
+        if PERSONAL.search(sentence):
+            if not any(sentence.strip(' .').casefold() in q.casefold() for q in quotes):
+                return 'Remove inferred preferences, habits or lessons. Describe what you would look forward to.'
     timelines = [set(DURATION.findall(q.lower())) for q in quotes]
     if sum(bool(t) for t in timelines) > 1:
         for sentence in sentence_texts(text):
-            for duration in DURATION.findall(sentence.lower()):
+            durations = set(DURATION.findall(sentence.lower()))
+            if (len(durations) > 1 and durations <= set.union(*timelines)
+                    and not any(durations <= t for t in timelines)):
+                return 'These durations belong to separate examples. Describe each project separately.'
+            for duration in durations:
                 for name in PROJECT_NAME.findall(sentence):
                     named = [t for q, t in zip(quotes, timelines) if t and name in q]
                     if named and not any(duration in t for t in named) and any(duration in t for t in timelines):
