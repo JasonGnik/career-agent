@@ -247,6 +247,12 @@ def test_compensation_formats_are_proposals():
     combined = answer(control('Desired compensation including base salary and on-target earnings?'))
     assert combined.needs_review and 'base of USD 55,000' in combined.value
     assert 'incentive plan' in combined.value
+    assert 'OTE' in combined.value and combined.value.count('USD') == 1
+    ote = rule_answer(control('Desired base salary and OTE?'), {},
+                      dict(company='Example', salary='USD 80,000 - 90,000 OTE'), [], date(2026, 5, 6),
+                      False, cfg=ApplyProfile())
+    assert ote.needs_review and 'USD 85,000 in on-target earnings' in ote.value
+    assert 'base' in ote.value and ote.value.count('USD') == 1
     assert answer(control('Desired salary range', kind='number')).value == '55000'
 
 
