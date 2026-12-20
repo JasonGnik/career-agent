@@ -37,6 +37,8 @@ def residence_answer(field, q, profile, criteria, job):
     state = STATE_ABBREVIATIONS[name]
     city = profile.get('city') or ''
     reason = f'Based on your saved residence in {name}.'
+    if re.fullmatch(r'are you (?:currently )?(?:based|located) in (?:a |an )?u\.?s\.?(?: or equivalent)? time ?zone', q):
+        return supported(field, ['Yes'], reason)
     if re.fullmatch(r'(?:(?:what|which) time ?zone are you (?:currently )?in|(?:your |current )?time ?zone)', q):
         for zone, states in ZONES.items():
             if state in states.split():

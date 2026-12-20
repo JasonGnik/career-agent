@@ -54,6 +54,12 @@ def history_slot(field):
                         r'end-date-month|end-date-year)-(\d+)', field.name)
 
 
+def previous_interview(question, company):
+    return company and re.fullmatch(
+        rf'have you (?:ever |previously )?interviewed (?:at|with|for) (?:{re.escape(company)}|us|our company)(?: before)?',
+        question)
+
+
 def intake_key(field, job, response, *, canonical_interview=False):
     """Refine existing reuse boundaries. Share exact employer history and policy across its openings."""
     if not response or response == LINKEDIN_KEY or response.startswith(QUALIFICATION_PREFIX):
@@ -62,11 +68,11 @@ def intake_key(field, job, response, *, canonical_interview=False):
     company = normalize(job['company'])
     section = field.section
     scope = response
-    if (canonical_interview and company and not field.description and field.type in ('boolean', 'single_select')
-            and re.fullmatch(rf'have you (?:ever |previously )?interviewed (?:at|with|for) '
-                             rf'(?:{re.escape(company)}|us|our company)(?: before)?', q)):
+    description = field.description
+    if (canonical_interview and field.type in ('boolean', 'single_select') and previous_interview(q, company)
+            and normalize(description).rstrip(' .…') in ('', 'select', 'choose one')):
         scope = ('previous-interview', company)
-        section = ''
+        section = description = ''
     elif slot := history_slot(field):
         scope = ('employment', slot[0], q)
     elif re.fullmatch(r'(?:sat|act|gre) score|gpa \((?:undergraduate|graduate|doctorate)\)', q):
@@ -87,7 +93,7 @@ def intake_key(field, job, response, *, canonical_interview=False):
         scope = (job.get('url'), field.id, q)
     elif re.search(r'\b(?:our|us at|policy|attest|certify|confirm)\b', q):
         scope = (company, field.label)
-    identity = [scope, section, field.description, answer_format(field),
+    identity = [scope, section, description, answer_format(field),
                 sorted(normalize(o.label) for o in field.options if o.value) if field.options else
                 ['no', 'yes'] if field.type == 'boolean' else []]
     return 'application.response.intake-' + hashlib.sha256(json.dumps(identity).encode()).hexdigest()

@@ -521,6 +521,9 @@ def test_interviewed_before_is_one_fact_per_employer(client):
         if i < 3:
             card = store.get(LOCAL_SCOPE, 'apply_card', f'finder-{i}')
             card['job']['company'] = 'Studio'
+            if i == 1:
+                card['form']['fields'][0].update(description='Select...', type='single_select',
+                                               options=[dict(value=v, label=v) for v in ('Yes', 'No')])
             store.put(LOCAL_SCOPE, 'apply_card', f'finder-{i}', card)
     q, = client.get(FACTS).json()['facts']
     combined, individual = q['parts']

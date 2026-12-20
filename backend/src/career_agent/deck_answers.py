@@ -40,7 +40,8 @@ from .deck_writing import prohibits_writing
 from .employment_history import previous_employer_answer
 from .finder.salary import AMOUNT, amount
 from .form_questions import field_key
-from .intake_claims import QUALIFICATION_PREFIX, LINKEDIN_KEY, OFFICE_KEY, intake_key, linkedin_question, office_preference, shared_key, valid_value
+from .intake_claims import (QUALIFICATION_PREFIX, LINKEDIN_KEY, OFFICE_KEY, intake_key, linkedin_question,
+                            office_preference, previous_interview, shared_key, valid_value)
 from .memory_maintenance import maintained_answers, maintained_evidence
 from .models import StrictModel
 from .posting_guard import clean_posting
@@ -232,7 +233,11 @@ def writable_letter(field):
 
 
 def question_context(field):
-    return normalize(html.unescape(re.sub(r'<[^>]*>', ' ', field.description)))
+    context = normalize(html.unescape(re.sub(r'<[^>]*>', ' ', field.description)))
+    if normalize(field.label) in ('time zone', 'timezone') and re.fullmatch(
+            r'what is your (?:current )?time ?zone[?]?', context):
+        return ''
+    return context
 
 
 def screening_key(field, company):
@@ -271,9 +276,10 @@ def screening_key(field, company):
             and description.rstrip('.') == "like a bachelor's, master's, or phd program"):
         key = FULL_TIME_DEGREE_ENROLLMENT
         description = description.rstrip('.')
-    elif employer and re.fullmatch(
-            rf'have you (?:ever |previously )?interviewed (?:at|with|for) (?:{re.escape(employer)}|us|our company)(?: before)?', q):
+    elif previous_interview(q, employer):
         key = 'previous-interview:' + employer
+        if description.rstrip(' .…') in ('select', 'choose one'):
+            description = ''
     elif employer and previous_employment_question(field, q, employer):
         key = 'previous-employment:' + employer
     elif employer and re.fullmatch(
@@ -1235,6 +1241,7 @@ def confirmed_criteria(store, scope):
     criteria = confirmed['criteria']
     return {
         'degree.held': criteria['degree']['held'],
+        'employment_types': criteria.get('employment_types', []),
         'clearance.held': criteria['clearance']['held'],
         'clearance.will_obtain': criteria['clearance']['will_obtain'],
         'years.experience': criteria['years']['experience'],
@@ -1536,6 +1543,14 @@ def confirmed_interview_answer(field, question, values):
     if (not values or question_context(field).rstrip('. …') not in ('', 'select', 'choose one')
             or field.survey or human_only(field) or field.file_upload or outside_applicant_section(field)):
         return None
+    if (field.type in ('single_select', 'multi_select') and values.get('employment_types')
+            and re.fullmatch(r'(?:which|what) (?:types? of employment|employment types?) are you '
+                             r'(?:seeking|looking for|interested in)', question)):
+        wanted = set(values['employment_types'])
+        labels = [o.label for o in field.options if normalize(o.label).replace('-', '_').replace(' ', '_') in wanted]
+        if labels and (answer := _choice(field, '\n'.join(labels))):
+            return standard(answer, 'Matched the employment types you selected.', 'profile.interview.employment_types')
+        return None
     if re.fullmatch(rf'are you (?:currently )?a (?:citizen of (?:the )?{US}|{US} citizen)', question):
         question = 'are you a us citizen'
     if re.fullmatch(r'do you (?:currently )?(?:hold|have|possess) (?:an? )?(?:active |current )?'
@@ -1595,6 +1610,8 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
     q = normalize(field.label).rstrip('?.: ')
     if saved := interview_draft(field, job, evidence, memories):
         return saved
+    if ai and not job.get('posting_flag') and (answer := confirmed_interview_answer(field, q, evidence.get('interview'))):
+        return answer
     if target := _salary(q, field, profile):
         source, value = target
         if (picked := _choice(field, value)) is not None:
