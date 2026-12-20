@@ -884,7 +884,7 @@ def attachment(store, job_id, field_id, content):
     return digest
 
 
-ANSWER_DRAFT_VERSION = 3
+ANSWER_DRAFT_VERSION = 4
 
 
 def draft_questions(form, card):
@@ -1596,7 +1596,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
     def shared_inputs():
         profile = candidate()
         supplied = profile[1].model_dump(exclude_unset=True) if profile else None
-        return digest('review-ai-facts-v4', ANSWER_DRAFT_VERSION, date.today(), profile, supplied, memories(), template(), criteria.locations, drafting, submit_enabled())
+        return digest('review-ai-facts-v5', ANSWER_DRAFT_VERSION, date.today(), profile, supplied, memories(), template(), criteria.locations, drafting, submit_enabled())
 
     with store.db() as db:
         history = company_applications(db, scope)
