@@ -1088,7 +1088,7 @@ def motivation_question(field, company):
         r'|what (?:excites|interests|attracts|draws) you\b|what made you (?:want to )?(?:apply|join|work)\b'
         r'|what about .+\b(?:appealing|excited|excites|interests)\b|what .+ makes (?:you|it) (?:excited|an appealing)\b'
         r'|what makes you (?:interested in|excited about)\b|which .+ value resonates\b'
-        r'|what motivated you to (?:apply|join)\b', q))
+        r'|what (?:are the )?most interesting aspects of|what motivated you to (?:apply|join)\b', q))
 
 
 def qualification_key(field, job):
@@ -1303,7 +1303,7 @@ def narrative_question(field, company, *, from_notes=False):
         return False
     q = normalize(field.label).rstrip('?.: ')
     if (profile_label(q) or outside_applicant_section(field) or re.search(
-                r"^(?:link to|if (?:yes|so)\b)|\b(?:hear (?:about|of)|referr(?:al|ed|er)|post-government employment|"
+                r"^(?:if (?:yes|so)\b)|\b(?:url|link to|hear (?:about|of)|referr(?:al|ed|er)|post-government employment|"
                 r"you['’]re an ai tool|pronouns?|gender|ethnicity|race|disability|visa|sponsorship|work authorization|"
                 r"citizenship|work permit|background check|salary|compensation|accommodations?|accessibility needs)\b", q)):
         return False
@@ -1317,15 +1317,18 @@ def narrative_question(field, company, *, from_notes=False):
             r'\b(?:tell (?:us|me) (?:about|why|how)|describe your (?:work|experience|approach)|'
             r'what interests you|(?:share|give|provide) an example|how are you using them|'
             r'walk (?:us|me) through|(?:about|describe) a time you|(?:sentences?|words?) about your|'
-            r'what (?:exceptional work|makes you (?:a |the )?(?:strong|ideal|best|great|right) (?:candidate|fit))|'
+            r'what (?:exceptional work|makes you (?:stand out|(?:a |the )?(?:strong|ideal|best|great|right) (?:candidate|fit)))|'
+            r'why (?:should we hire you|(?:are|would) you (?:be )?(?:a |the )?(?:fit|right for))|'
+            r'(?:favou?rite|proudest) (?:project|achievement|accomplishment|moment)|'
+            r'how do you (?:use|approach|prioritize|handle|balance)|'
+            r"(?:what|which).*? (?:problem|workflow|project|product) (?:have you|(?:that )?you(?:['’]ve| have))|"
             r'how (?:have|would|did) you|what (?:do|would|did) you (?:do|build|change|improve|try|choose)|'
             r'(?:hardest|most challenging|most complex|most difficult) (?:thing|project|problem|task)|'
             r'think of a (?:tool|project|time)|please list the specific .+ you have implemented)\b', q):
         return True
     if field.type == 'textarea' and re.search(
             r"\b(?:describe|explain|elaborate|give us an overview|share (?:your|a|an)|what would you"
-            r"|why (?:do you want to|are you interested)|you['’]d (?:change|improve)|how you use"
-            r"|(?:what|which).+ (?:problem|workflow|project|product) .+you(?:['’]ve| have))\b", q):
+            r"|why (?:do you want to|are you interested)|you['’]d (?:change|improve)|how you use)\b", q):
         return True
     return normalize(field.label) == PROJECT_OUTCOME_QUESTION or bool(re.search(
         r'^(?:any questions or comments$|anything else$|what motivates you\b|in your own words\b'
