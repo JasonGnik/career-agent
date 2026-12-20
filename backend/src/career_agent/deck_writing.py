@@ -22,6 +22,7 @@ from .finder.snapshot import apply_posting_details
 from .models import StrictModel
 from .posting_guard import clean_posting
 from .profile_prose import profile_prose
+from .providers import BudgetStop, ProviderLimit
 from .quantities import quantities
 from .writing import check_numbers
 
@@ -127,7 +128,8 @@ AUDIT = Step('check_apply_card', Review, GROUNDING +
     'pasted resume bullet. In a motivation repair keep only one short documented action from a single fact. '
     'Spend the remaining words on why the work matters and how you would approach a concrete tradeoff. '
     'Use first-person conditional language, avoiding assertions about how things currently work. '
-    'Preserve requested length. Do not rewrite passing units.', None, 2400,
+    'Keep the applicant’s voice conversational. Omit background details that do not answer the question. '
+    'Do not invent a pattern from a single incident. Preserve requested length. Do not rewrite passing units.', None, 2400,
     'writing_review', 'CAREER_COVER_MODEL')
 RECHECK = Step('recheck_apply_card', Audit, GROUNDING +
     ' Inspect each personal claim against only the fact_ids for that answer. Veto even one invented detail. '
@@ -214,6 +216,13 @@ def prohibits_writing(description, questions):
             ' '.join([description, *questions]), re.I)
 
 
+REVISION = (
+    'Take a different approach. Start with one specific part of this employer’s work and why '
+    'you want to do it. Paraphrase just one relevant past action in one short sentence. '
+    'Avoid metrics and personal history beyond that action. Explain a practical decision you '
+    'would make, using conditional language. Respect the requested length.')
+
+
 def write_materials(call, job, facts, questions, applicant_name='', *, include_letter=True, voice_sample='',
                     motivation_ids=(), cache=None, examples=None):
     posting = posting_context(job)
@@ -231,9 +240,12 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
 
     examples = examples or {}
 
-    def batch(labels, source, text):
+    repairable = set()
+
+    def batch(labels, source, text, *, revision=False):
         return _write_batch(call, job, facts, questions, applicant_name, include_letter, voice_sample,
-                            motivation_ids, source, text, labels, {k: examples[k] for k in labels if k in examples})
+                            motivation_ids, source, text, labels, {k: examples[k] for k in labels if k in examples},
+                            repairable, revision)
 
     if include_letter:
         return batch(safe_questions, posting, description)
@@ -248,7 +260,7 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
         config = settings(store.app_path.parent)
         models = [config[key] for key in ('CAREER_MODEL_PROVIDER', 'CAREER_COVER_MODEL', 'CAREER_CHECK_MODEL',
                                            'CAREER_RECHECK_MODEL', 'CAREER_OPENAI_MODEL', 'CAREER_GEMINI_MODEL')]
-        inputs = [facts, voice_sample, models, WRITE_ANSWERS.prompt, AUDIT.prompt, RECHECK_ANSWERS.prompt]
+        inputs = [facts, voice_sample, models, WRITE_ANSWERS.prompt, REVISION, AUDIT.prompt, RECHECK_ANSWERS.prompt]
         profile = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
         for field in questions:
             if field.id in pending and field.id not in motivation_ids and reusable_question(field):
@@ -290,6 +302,19 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
                               review_issue='' if answer.value else answer.reason))
     if pending and call is not None:
         _, proposals, refs, _ = batch(pending, posting, description)
+        retry = {row['target']: pending[row['target']] for row in refs
+                 if row['target'] in repairable and row['review_issue']}
+        if retry:
+            try:
+                _, revised, checked, _ = batch(retry, posting, description, revision=True)
+            except (ProviderLimit, BudgetStop):
+                raise
+            except Exception:
+                if not proposals and not answers:
+                    raise
+            else:
+                proposals.update(revised)
+                refs = [r for r in refs if r['target'] not in revised] + [r for r in checked if r['target'] in revised]
         if batch_key and proposals.keys() == pending.keys():
             store.put(scope, 'application_essays', batch_key,
                       {'answers': {k: a.model_dump() for k, a in proposals.items()}})
@@ -310,7 +335,7 @@ def reusable_question(field):
 
 
 def _write_batch(call, job, facts, questions, applicant_name, include_letter, voice_sample,
-                 motivation_ids, posting, description, safe_questions, examples):
+                 motivation_ids, posting, description, safe_questions, examples, repairable, revision):
     answers, citations = {}, []
     # Only a truncated claim-check prompt needs extra excerpts from the full posting.
     if not include_letter and len(description) > CLAIM_POSTING_LIMIT:
@@ -345,6 +370,8 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
     prompt_facts = [{k: f[k] for k in ('id', 'key', 'quote') if k in f} for f in evidence.values()]
     context = dict(posting=posting, questions=safe_questions, motivation_ids=sorted(motivations),
                    facts=prompt_facts)
+    if revision:
+        context['revision'] = REVISION
     if include_letter:
         draft = WRITE.run(call, context)
     else:
@@ -396,6 +423,11 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
                 return 'The cited implementations do not establish that these products were SaaS.'
             if re.search(r'\bi brought in during\b', text, re.I):
                 return 'Describe when the applicant was brought in with a complete sentence.'
+            if recurring := re.search(
+                    r"\bi (?:keep (?:seeing|running into|encountering|coming (?:back|across)|returning to)|"
+                    r"(?:have )?(?:often|regularly|repeatedly) (?:saw|seen|found|faced|encountered))\b", text, re.I):
+                if not any(recurring[0].casefold() in q.casefold() for q in quoted):
+                    return 'One example cannot establish a pattern. Describe the specific event instead.'
             if ORDERING.search(text) and not any(ORDERING.search(q) for q in quoted):
                 role_dates = {evidence[k].get('key', '').rsplit('.', 1)[0] for k in ids
                               if evidence[k].get('key', '').endswith(('.start', '.end'))}
@@ -462,6 +494,8 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
                 issues[fix.index] = fix.reason or issues[fix.index]
                 drop.add(fix.index)
                 continue
+            if row['target'] in motivations and row['text']:
+                repairable.add(row['target'])
             replacement = grounded(row['target'],fix.text,fix.fact_ids)
             issue = local_issue(row['target'], replacement, fix.fact_ids)
             if not issue:

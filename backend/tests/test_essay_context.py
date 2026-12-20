@@ -102,3 +102,43 @@ def test_cannot_substitute_an_unrelated_customer_for_requested_sales_experience(
 
     field = question('Describe your experience selling into airlines.')
     assert not write_materials(call, job, [fact], [field], include_letter=False)[1]
+
+
+def test_one_incident_does_not_support_an_invented_pattern():
+    fact = dict(id='a', quote='I fixed a duplicate import.')
+    job = dict(company='Pine', title='Engineer', description='Validate incoming data feeds.')
+
+    def call(step, context):
+        if step.name == 'draft_apply_answers':
+            return dict(responses=[dict(field_id='q', answer=dict(
+                text='I keep seeing duplicates in client imports. I would like to fix that.', fact_ids=['a']))])
+        assert step.name == 'check_apply_card'
+        assert 'pattern' in context['units'][0]['local_issue']
+        return dict(supported_indices=[0])
+
+    assert not write_materials(call, job, [fact], [question('Why this role?')], include_letter=False)[1]
+
+
+def test_failed_motivation_gets_one_audited_revision_without_repeating_passing_answers():
+    fact = dict(id='f', key='experience.qa.bullet', quote='I tested incoming orders.')
+    job = dict(company='Pine', title='Engineer', description='Catch duplicate orders.')
+    fields = [question('Why Pine?'), question('Why this role?').model_copy(update={'id': 'other'})]
+    seen = []
+
+    def call(step, context):
+        if step.name == 'draft_apply_answers':
+            seen.append(list(context['questions']))
+            assert 'revision' not in context['posting']
+            return dict(responses=[dict(field_id=k, answer=dict(
+                text='I keep seeing duplicates.' if k == 'q' and 'revision' not in context
+                else 'I want to catch duplicates. I tested incoming orders.', fact_ids=['f']))
+                for k in context['questions']])
+        assert step.name == 'check_apply_card'
+        return dict(supported_indices=[u['index'] for u in context['units'] if not u['local_issue']],
+                    repairs=[dict(index=u['index'], text='I keep seeing new errors.', fact_ids=['f'],
+                                  reason='Remove the generalization.') for u in context['units'] if u['local_issue']])
+
+    _, answers, refs, _ = write_materials(call, job, [fact], fields, include_letter=False, motivation_ids=['q', 'other'])
+    assert seen == [['q', 'other'], ['q']]
+    assert set(answers) == {'q', 'other'}
+    assert len(refs) == 2 and all(not r['review_issue'] for r in refs)
