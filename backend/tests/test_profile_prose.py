@@ -29,7 +29,7 @@ def test_profile_examples_and_gaps_resolve_offline():
 
     def writer(step, context):
         if step.name == 'draft_apply_answers':
-            assert set(context['questions']) == {'why', 'skill', 'gap'}
+            assert set(context['questions']) == ({'why'} if 'revision' in context else {'why', 'skill', 'gap'})
             return {'responses': []}
         return {'supported_indices': []}
 

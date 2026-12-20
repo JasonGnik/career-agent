@@ -195,7 +195,7 @@ def length_issue(question, text):
     return ''
 
 
-def answer_claim_issues(call, rows, posting, evidence, selected, motivations):
+def answer_claim_issues(call, rows, posting, evidence, selected, motivations, repairable):
     facts = {f['id']: dict(evidence[f['id']], key=f.get('key', ''), value=evidence[f['id']]['quote']) for f in selected}
     facts['posting'] = posting_fact({**posting, 'description': posting['description'][:CLAIM_POSTING_LIMIT]})
     originals = {f['id']: f['quote'].strip() for f in selected if f.get('key', '').startswith('experience.')}
@@ -219,11 +219,18 @@ def answer_claim_issues(call, rows, posting, evidence, selected, motivations):
                 sentences.setdefault((sentence.strip(), ids), []).append(row['index'])
     units = {i: dict(line=sentence, cited_ids=list(ids), allowed_ids=[*ids, 'posting'])
              for i, (sentence, ids) in enumerate(sentences)}
-    targets = list(sentences.values())
+    targets = list(sentences.items())
+    fields = {row['index']: row['target'] for row in rows}
     issues = {}
     for i, checked in check_document(call, units, facts, cover_letter=True).items():
         if checked['verdict'] != 'supported':
-            for index in targets[i]:
+            (line, ids), indices = targets[i]
+            retry = checked['verdict'] == 'incomplete' or any(
+                q.value == source.value and q.head == source.head and q.bound != source.bound
+                for q in quantities(line) for fid in ids for source in quantities(evidence[fid]['quote']))
+            for index in indices:
+                if retry:
+                    repairable.add(fields[index])
                 issues[index] = (checked['reason'] or 'A claim could not be verified against the cited evidence.')[:500]
     return issues
 
@@ -238,10 +245,12 @@ def prohibits_writing(description, questions):
 
 
 REVISION = (
-    'Take a different approach. Start with one specific part of this employer’s work and why '
-    'you want to do it. Paraphrase just one relevant past action in one short sentence. '
-    'Avoid metrics and personal history beyond that action. Explain a practical decision you '
-    'would make, using conditional language. Respect the requested length.')
+    'Use one plainly stated action from one cited fact. Keep each claim in its own sentence. '
+    'Omit optional numbers. Keep required quantities, units and bounds exactly as documented. '
+    'Leave the answer empty if the facts do not support the requested experience. '
+    'For motivation, new interest is fine. Start with one specific part of this employer’s work and why '
+    'you want to do it. Explain a practical decision you would make, using conditional language. '
+    'Respect the requested length.')
 
 
 def write_materials(call, job, facts, questions, applicant_name='', *, include_letter=True, voice_sample='',
@@ -487,11 +496,14 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
                              purpose=draft.paragraphs[target].purpose if isinstance(target, int) else 'answer'))
     expected = motivations if include_letter else set(safe_questions)
     for target in sorted(expected - {row['target'] for row in rows}):
+        if target in motivations:
+            repairable.add(target)
         rows.append(dict(index=len(rows), target=target, text='', fact_ids=[], question=safe_questions[target],
                          purpose='answer'))
     issues = {r['index']: local_issue(r['target'], r['text'], r['fact_ids']) for r in rows}
     if not include_letter:
-        issues.update(answer_claim_issues(call, [r for r in rows if not issues[r['index']]], posting, evidence, selected, motivations))
+        valid = [r for r in rows if not issues[r['index']]]
+        issues.update(answer_claim_issues(call, valid, posting, evidence, selected, motivations, repairable))
     drop = set()
     context = dict(posting=posting, facts=prompt_facts)
     # Combine the first audit and targeted rewrite. The third call independently checks only changed units.
@@ -513,12 +525,12 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
             if not issues.get(fix.index) or any(r['index'] == fix.index for r in changed):
                 continue
             row = rows[fix.index]
+            if row['target'] in motivations:
+                repairable.add(row['target'])
             if not fix.text:
                 issues[fix.index] = fix.reason or issues[fix.index]
                 drop.add(fix.index)
                 continue
-            if row['target'] in motivations and row['text']:
-                repairable.add(row['target'])
             replacement = grounded(row['target'],fix.text,fix.fact_ids)
             issue = local_issue(row['target'], replacement, fix.fact_ids)
             if not issue:
@@ -528,7 +540,7 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
             # A motivation rewrite mixes intentions and past work. Check the full
             # response against its own citations so the reviewer sees that distinction.
             factual = [r for r in changed if r['target'] not in motivations]
-            repaired_issues = answer_claim_issues(call, factual, posting, evidence, selected, motivations)
+            repaired_issues = answer_claim_issues(call, factual, posting, evidence, selected, motivations, repairable)
             followups = [r for r in changed if r['index'] not in repaired_issues]
             cited = {key for row in followups for key in row['fact_ids']}
             review_input = dict(posting=posting, facts=[f for f in prompt_facts if f['id'] in cited], units=followups)
