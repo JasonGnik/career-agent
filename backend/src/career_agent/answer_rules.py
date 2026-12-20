@@ -326,9 +326,19 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
         return age_answer(field, cfg.date_of_birth if cfg else None, today=today)
     elif key == 'attention':
         match = re.search(ATTENTION, field.label, re.I)
+        if match and re.search(r'\b(?:if|unless|otherwise|when)\b', question):
+            if (not prefs.get(LOCATION) or not prefs.get(DRAFT) or not profile.get('city')
+                    or normalize(profile['city']) in normalize(job.get('location') or '')
+                    or not job.get('location') or 'remote' in normalize(job['location'])
+                    or job.get('remote_status') == 'remote'
+                    or not re.search(r'\bif you (?:would )?need to relocate,? (?:please )?(?:type|enter) ', question)
+                    or normalize(match[1]) != 'relocating'):
+                return None
+            source, reason = 'review draft', 'Confirm you would need to move for this work location.'
         if match:
             value = _choice(field, match[1])
-            reason = 'Followed the explicit instruction in this question.'
+            if source == 'standing rule':
+                reason = 'Followed the explicit instruction in this question.'
     elif key == 'address_type':
         saved = prefs.get(key) or 'Home'
         value = _choice(field, saved)
