@@ -273,3 +273,13 @@ def test_automation_is_not_proof_of_using_ai():
     assert not narrative_issue('How have you used AI or automation?', script, [script])
     assert not narrative_issue('Why apply to an AI company?', script, [script])
     assert not narrative_issue('How would you use AI?', 'I would draft labels with AI.', [script])
+
+
+def test_project_description_stays_with_the_duration_and_the_documented_action():
+    from career_agent.deck_writing import narrative_issue
+
+    facts = ['Trained a classifier during a 4-month retail pilot to detect payment errors.']
+    assert not narrative_issue('What did you do?', 'I trained a classifier during a 4-month retail pilot.', facts)
+    for text in ('I trained a classifier on a 4-month payment pilot.',
+                 'I worked on a 4-month payment retail pilot.', 'I designed the classifier.'):
+        assert narrative_issue('What did you do?', text, facts)

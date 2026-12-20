@@ -157,7 +157,7 @@ DENIAL = re.compile(
     r"(?:worked|used|been|served|held|sold|built|managed|led|had|done|implemented|deployed))\b", re.I)
 TEACHING_RESULT = re.compile(r'\b(?:teach|taught|train|coach|mentor)\w*\b.*\b(?:click\w*|underst\w*|learn\w*)\b', re.I)
 TEACHING = re.compile(r'\b(?:taught|trained|coached|mentored|showed .+ how|walked .+ through)\b', re.I)
-ORDERING = re.compile(r'\b(?:earlier|previously|subsequently|before joining|after leaving|later in my career)\b', re.I)
+ORDERING = re.compile(r'\b(?:earlier|previously|subsequently|before that|before joining|after leaving|later in my career)\b', re.I)
 AI_TOOLS_QUESTION = re.compile(r'\b(?:what|which) (?:generative )?ai (?:development )?tools\b', re.I)
 AI_USE = re.compile(
     r"\b(?:you (?:use|used|have used)|you['’]ve used|(?:built|automated|created|developed) (?:with|using)) "
@@ -173,7 +173,7 @@ PROJECT_NAME = re.compile(r'\b[A-Z][\w-]+(?: [A-Z][\w-]+)+\b')
 
 
 PERSONAL = re.compile(
-    r"\b(?:i (?:like|love|enjoy|enjoyed|realized|noticed|learned (?:how much|that|why))"
+    r"\b(?:i (?:like|love|enjoy|enjoyed|realized|noticed|know (?:firsthand|how much|what it)|learned (?:how much|that|why))"
     r"|i(?:['’]ve| have) (?:learned that|seen|found that)|(?:showed|taught) me"
     r"|what i look forward to|my (?:favorite|favourite|proudest)|i['’]m used to|i(?:['’]ve| have) never)\b", re.I)
 
@@ -183,6 +183,26 @@ def without_citation_markers(text, aliases):
         return '' if set(re.findall(r'F\d+', match[0])) <= aliases else match[0]
 
     return re.sub(r' +(?:\(F\d+(?:, *F\d+)*\)|\[F\d+(?:, *F\d+)*\])(?=[.,!?]|$)', strip_marker, text)
+
+
+AUTHORSHIP = 'Describe the exact action in the source without claiming authorship.'
+PROJECT_SCOPE = 'Keep the duration and the description of the project together exactly as cited.'
+
+
+def project_issue(text, quotes):
+    if quotes and re.search(r"\b(?:i|we) (?:also |personally )?(?:built|created|invented|designed|developed)\b", text, re.I):
+        if not any(re.search(r'\b(?:built|created|invented|designed|developed|authored|wrote|constructed|implemented)\b',
+                             q, re.I) for q in quotes):
+            return AUTHORSHIP
+    for match in re.finditer(r'\b(\d+)[ -](day|week|month|year) (\w+) (\w+)(?: (\w+))?', text.casefold()):
+        count, unit, modifier, noun, following = match.groups()
+        pattern = rf'\b{count}[ -]{unit} (\w+) (\w+)'
+        descriptions = [m.groups() for quote in quotes for m in re.finditer(pattern, quote.casefold())]
+        if (modifier, noun) in descriptions:
+            continue
+        if any(end == noun or (first, end) == (noun, following) for first, end in descriptions):
+            return PROJECT_SCOPE
+    return ''
 
 
 def narrative_issue(question, text, quotes):
@@ -200,6 +220,8 @@ def narrative_issue(question, text, quotes):
         if PERSONAL.search(sentence):
             if not any(sentence.strip(' .').casefold() in q.casefold() for q in quotes):
                 return 'Remove inferred preferences, habits or lessons. Describe what you would look forward to.'
+    if issue := project_issue(text, quotes):
+        return issue
     timelines = [set(DURATION.findall(q.lower())) for q in quotes]
     if sum(bool(t) for t in timelines) > 1:
         for sentence in sentence_texts(text):
@@ -471,6 +493,8 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
             question = safe_questions.get(target, '')
             quoted = [evidence[k]['quote'] for k in ids]
             if issue := narrative_issue(question, text, quoted):
+                if issue in (AUTHORSHIP, PROJECT_SCOPE):
+                    repairable.add(target)
                 return issue
             if market := re.search(r'\b(?:selling|sales) (?:in)?to (?:the )?([^.,?!\n]+)', question, re.I):
                 terms = {w.rstrip('s') for w in re.findall(r'\w+', market[1].casefold())
