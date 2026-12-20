@@ -884,7 +884,7 @@ def attachment(store, job_id, field_id, content):
     return digest
 
 
-ANSWER_DRAFT_VERSION = 4
+ANSWER_DRAFT_VERSION = 5
 
 
 def draft_questions(form, card):
