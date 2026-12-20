@@ -42,7 +42,7 @@ LABELS = {
     'what is your current job title': 'current_title', 'most recent company': 'recent_company', 'most recent title': 'current_title',
     'what is the name of your current employer': 'current_company', 'who is your current employer': 'current_company',
     'what is your home zip code': 'postal_code', "what's your postal code": 'postal_code',
-    'what is your postal code': 'postal_code', 'what is your zip code': 'postal_code',
+    'what country are you based in': 'country', 'what is your postal code': 'postal_code', 'what is your zip code': 'postal_code',
     'first name': 'first_name', 'legal first name': 'first_name',
     'last name': 'last_name', 'legal last name': 'last_name', 'email': 'email', 'email address': 'email',
     'phone': 'phone', 'phone number': 'phone', 'location': 'location', 'current location': 'location',
@@ -168,7 +168,9 @@ def eligibility_wording(question):
 
 def sponsorship_scope(question, employer, country):
     """Return the timeframe, work country and whether a positive answer needs detail."""
-    question = eligibility_wording(question)
+    question = eligibility_wording(question).removeprefix('sponsorship: ')
+    question = question.replace('do you require sponsorship or will you require sponsorship in the future',
+                                'do you now or will you in the future require sponsorship')
     question = question.replace('e.g..', 'e.g.').replace('you’re', "you're")
     question = question.replace('h-1b visa work permit', 'h-1b visa')
     question = re.sub(r'^(?:visa )?sponsorship: ', '', question)
@@ -529,7 +531,8 @@ def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
         return link
     key = profile_label(q)
     if residence_key(q) and (field.type not in ('text', 'textarea', 'location', 'single_select')
-                             or normalize(field.description).rstrip(' .…') not in ('', 'select', 'choose one')):
+                             or normalize(re.sub('<[^>]*>', '', field.description)).rstrip(' .…') not in (
+                                 '', 'select', 'choose one', 'include all that apply: city, state, country')):
         return None
     if field.type in ('text', 'textarea') and re.fullmatch(
             r'(?:current home address(?: \(this is required in order for your application to be considered\))?'

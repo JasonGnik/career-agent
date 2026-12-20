@@ -51,7 +51,7 @@ def employment_targets(field, company, negative):
     if negative and 'employment history' in question:
         target = negative[1]
     else:
-        if tail.strip() and not re.match(r'\s*(?:if yes|this (?:could )?include|current .+ employees)', tail):
+        if tail.strip() and not re.match(r'\s*(?:if yes|this (?:could )?include|\(?current (?:.+ )?employees|\(check all that apply\))', tail):
             return set()
         question = re.sub(r'^(?:are|do) you (?:currently(?: work for)?|now),? or have you ', 'have you ', question)
         question = re.sub(r'^are you (?:currently|now) or (?:were you )?', 'are you ', question)
@@ -66,7 +66,8 @@ def employment_targets(field, company, negative):
             return set()
         target = match['target'] or 'here'
         target = re.split(r',? (?:before|as (?:an? |full)|including|in (?:any capacity|the past)|'
-                          r'at any other time|\(including)\b', target, maxsplit=1)[0]
+                          r'in the following capacities|at any other time|\(including)\b', target, maxsplit=1)[0]
+        target = target.removesuffix(' or contracted to provide services to ' + normalize(company))
         if target in THIS_EMPLOYER:
             target = company
         elif company_name(target) != company_name(company) and not RELATED.search(target) and (

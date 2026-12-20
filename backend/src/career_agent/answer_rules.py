@@ -9,8 +9,9 @@ from .career_interview import parsed_edit
 from .posting_guard import clean_posting
 from .deck_age import age_answer, age_requirement
 from .deck_answers import discovery_answer, salary_answer
-from .employment_history import company_name, employment_targets
-from .intake_claims import linkedin_question, valid_value
+from .employment_history import NEVER, company_name, employment_targets, uncertain_match
+from .intake_claims import linkedin_question
+from .profile_import import is_linkedin_profile
 
 
 @dataclass(frozen=True)
@@ -43,35 +44,37 @@ CATALOG = {
     'attention': Rule('rule', ATTENTION),
     'sponsorship': Rule('verified', r'sponsor|immigration support'),
     'authorization': Rule('verified', r'authori[sz].*work|work authori[sz]|(?:eligible|permitted) to work|work permit|right to work'),
-    'job_board': Rule('rule', r'^(?:where|how) did you (?:first )?(?:hear|find|learn)|^source of application'),
-    'consent': Rule('yes', r'\bconsent\b|privacy (?:policy|notice)|(?:can|may) we contact|can contact me|'
-                    r'\b(?:sms|text messages?)\b|(?:willing|agree|submit|undergo|authorize).*(?:background check|drug (?:test|screen))', AGREE),
+    'job_board': Rule('rule', r'^(?:where|how) did you (?:first )?(?:hear|find|learn)|^source of application|^where have you seen .* prior to applying|^(?:please )?tell us how you heard about'),
+    'consent': Rule('yes', r'\bconsent\b|^point of data transfer$|privacy (?:policy|notice)|(?:can|may) we contact|can contact me|'
+                    r'\b(?:sms|whatsapp messages?|text messages?)\b|(?:willing|agree|submit|undergo|authorize).*(?:background check|drug (?:test|screen))', AGREE),
     **{key: Rule('interview', pattern) for key, pattern in DISCLOSURES.items()},
     'date_of_birth': Rule('interview', r'^(?:(?:what is |please enter )?your )?(?:date of birth|birth ?date|dob)$'),
     'age': Rule('verified', r'\b(?:at least|over|under) \d{2} years old'),
     'gpa': Rule('interview', r'\bgpa\b|grade point average'),
-    'preferred_name': Rule('interview', r'^(?:what is your )?preferred (?:first )?name$'),
+    'preferred_name': Rule('interview', r'^(?:what is your )?preferred (?:first )?name(?: \| what would you like us to call you)?$'),
     'address_type': Rule('rule', r'^(?:address type|type of address)$'),
     'linkedin_url': Rule('interview', r'^linked ?in(?: profile)?(?: url| link)?$'),
     'criminal_history': Rule('interview', r'criminal (?:record|history|conviction)|convicted|felon(?:y|ies)'),
     'languages': Rule('interview', r'^(?:what |which )?languages?(?: spoken| do you speak| are you fluent in| skills?| skill\(s\))?(?: \(check all that apply\))?$'),
     'compensation': Rule('yes', r'^(?=.*\b(?:compensation|salary|pay|wage)\b).*(?:comfortable|accept|agree|align|'
-                         r'works? for you|within your|non.negotiable|willing)', 'accept_compensation'),
+                         r'works? for you|within your|non.negotiable|willing|ok(?:ay)? with)', 'accept_compensation'),
     'salary': Rule('rule', r'\b(?:salary|compensation|pay range|wages?|hourly rate)\b', 'accept_compensation'),
-    'noncompete': Rule('draft', r'non[ -]?(?:compet|solicitation)|restrictive (?:agreement|covenant)|contractual obligations?', 'no_conflicts'),
+    'noncompete': Rule('draft', r'non[ -]?(?:compet|solicitation)|agreements? that may restrict|restrictive (?:agreement|covenant)|contractual obligations?', 'no_conflicts'),
     'clearance_willing': Rule('yes', r'(?:willing|agree|open to).*(?:obtain|pursue|apply for).*clearance', AGREE),
     'clearance': Rule('no', r'security clearance|(?:hold|have|active).*clearance', 'no_conflicts'),
     'conflict': Rule('no', r'government (?:official|employee|agency)|(?:worked|employed).*(?:government|public sector)|conflict of interest', 'no_conflicts'),
     'referral': Rule('no', r'\b(?:referred|referrals?|referrer)\b|if .*employee.*name', 'no_referrals'),
-    'family': Rule('no', r'\b(?:related to|relatives?|family member|personal relationship|family relationship)\b', 'no_referrals'),
+    'family': Rule('no', r'\b(?:related to|relatives?|family member|personal relationship|family relationship|personal and professional connections)\b', 'no_referrals'),
     'applied': Rule('rule', r'\b(?:previously applied|applied (?:to|at|here|for|before))\b'),
-    'prior_employment': Rule('draft', r'\b(?:worked (?:for|at|here)|been employed|been an employee|former employee|'
+    'prior_employment': Rule('draft', r'\b(?:worked (?:for|at|here)|been employed|been an employee|former (?:.+ )?employee|employment history|'
                              r'previous employee|current or previous .+ employee|previously employed|ever been,? an employee)\b', DRAFT),
     'future_workplace': Rule('draft', r'(?:which|what) city and state .*work(?:ing)? from|where will you (?:be )?work(?:ing)? from', DRAFT),
     'travel': Rule('yes', r'\btravel(?:ling|ing)?\b', LOCATION),
-    'schedule': Rule('yes', r'\b(?:weekends?|on[ -]call|overtime|shifts?|flexible schedule|work nights)\b', LOCATION),
-    'workplace': Rule('yes', r'\b(?:commut\w*|relocat\w*|(?<!microsoft )office|on[ -]?site|hybrid|flexwork|work remotely|work at any location)\b', LOCATION),
-    'acknowledgement': Rule('yes', r'\b(?:acknowledg\w*|agree|attest|certify|i (?:confirm|understand|accept|affirm)|'
+    'schedule': Rule('yes', r'\b(?:weekends?|on[ -]call|overtime|shifts?|schedule|work nights|'
+                     r'(?:work(?:ing)?|core|office|business) hours|work (?:during|outside).*(?:hours|time zone)|'
+                     r'work(?:ing)? (?:in |on )?(?:[epcm][ds]?t|utc|gmt|cet|(?:pacific|central|eastern|mountain) time))\b', LOCATION),
+    'workplace': Rule('yes', r'\b(?:commut\w*|relocat\w*|(?<!microsoft )offices?|on[ -]?site|in[ -]person|approved location|hybrid|flexwork|work remotely|work at any location)\b', LOCATION),
+    'acknowledgement': Rule('yes', r'\b(?:acknowledg\w*|agree|arbitration agreement|indicate your agreement|attest|certify|i (?:confirm|understand|accept|affirm)|'
                             r'essential functions|provide documentation|signature|applicant declaration)\b', AGREE),
     'start_date': Rule('verified', r'^availability$|\bstart date|\b(?:can|could|able to|available to) (?:you )?start\b'),
     'notice_period': Rule('verified', r'notice period|how much notice'),
@@ -222,14 +225,38 @@ def gpa_choice(field, saved):
 
 
 def previous_company(field, profile, cfg, rows, company):
-    targets = employment_targets(field, company, None) or {company_name(company)}
+    negative = next((m for o in field.options if (m := NEVER.fullmatch(normalize(o.label).rstrip('.')))), None)
+    targets = employment_targets(field, company, negative)
+    if not targets and company and re.fullmatch(
+            rf'are you a (?:former|previous) {re.escape(normalize(company))} employee', normalize(field.label).rstrip('?')):
+        targets = {company_name(company)}
+    if not targets:
+        return None
     names = {company_name(row['value']) for row in rows if row['key'].startswith('experience.')
              and row['key'].endswith('.company') and isinstance(row['value'], str)}
     names.update(company_name(name) for name in [profile.get('current_company'), profile.get('recent_company'),
                                                 *(cfg.previous_employers if cfg else [])] if name)
     if names & targets:
         return _choice(field, 'Yes') or unique_option(field, lambda label: company_name(label) in names)
-    return _choice(field, 'No') or unique_option(field, lambda label: label in ('none', 'none of the above', 'never'))
+    if uncertain_match(names, targets):
+        return None
+    return _choice(field, 'No') or unique_option(field, lambda label: (
+        label in ('none', 'none of the above', 'never') or NEVER.fullmatch(label)))
+
+
+def location_choice(field, question, profile, job):
+    if not field.options:
+        return None
+    city = normalize(profile.get('city') or '')
+    if re.search(r'which office|which of our offices', question):
+        sites = [normalize(site).split(',')[0].removesuffix(' city') for site in (job.get('location') or '').split(';')]
+        if value := unique_option(field, lambda label: label.removesuffix(' city') in sites):
+            return value
+    if city and (value := unique_option(field, lambda label: label == city)):
+        return value
+    return unique_option(field, lambda label: (
+        re.search(r'\b(?:willing to|would|open to) (?:relocat(?:e|ing)|mov(?:e|ing))\b', label)
+        and not re.search(r'\b(?:not willing|not open|would not|expense|assistance|already)\b', label)))
 
 
 def reusable_edit(field, value, job):
@@ -298,7 +325,7 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
             value = disclosure(field, key, profile.get('eeo', {}).get(key))
         elif key == 'linkedin_url':
             link = profile.get(key) or profile.get('website')
-            if field.type in ('url', 'text', 'textarea') and link and valid_value(field.model_copy(update={'label': 'LinkedIn URL'}), link):
+            if field.type in ('url', 'text', 'textarea') and link and is_linkedin_profile(link):
                 value = link
         elif key == 'date_of_birth' and cfg and cfg.date_of_birth and field.type in ('text', 'date'):
             try:
@@ -316,11 +343,14 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
             value = language_choice(field, prefs.get(key), question)
         elif key == 'preferred_name' and (saved := prefs.get(key)):
             value = _choice(field, saved)
+        elif key == 'preferred_name' and field.required and profile.get('first_name'):
+            source, reason = 'review draft', 'Confirm whether you use your first name.'
+            value = _choice(field, profile['first_name'])
     elif key == 'website' and field.type in ('url', 'text', 'textarea') and re.fullmatch(
             r'(?:personal |linkedin(?: profile)? or )?website(?: url)?', question):
         source, reason = 'profile.interview', 'Used your website or public professional profile.'
         value = profile.get('website')
-        if not value and (link := profile.get('linkedin_url')) and valid_value(field.model_copy(update={'label': 'LinkedIn URL'}), link):
+        if not value and (link := profile.get('linkedin_url')) and is_linkedin_profile(link):
             value = link
     elif key == 'age':
         return age_answer(field, cfg.date_of_birth if cfg else None, today=today)
@@ -349,7 +379,13 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
         if result and result.value:
             return result.model_copy(update={'source': source, 'needs_review': False})
         value = unique_option(field, lambda label: label in ('other job board', 'online job board', 'job board'))
-        reason = 'Used the job board category for this posting.'
+        if not value:
+            for board in ('LinkedIn', 'Indeed', 'Glassdoor', 'Built In', 'ZipRecruiter'):
+                if value := _choice(field, board):
+                    break
+        if not value:
+            value = unique_option(field, lambda label: re.search(r'\b(?:job board|third-party career site)\b', label))
+        source, reason = 'review draft', 'Confirm the job board where you found this position.'
     elif key == 'applied':
         value = _choice(field, 'Yes' if applied else 'No')
         reason = 'Checked your application history for this employer.'
@@ -369,19 +405,40 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
         source, reason = 'review draft', 'Your current location may differ from where you plan to work.'
         location = ', '.join(filter(None, (profile.get('city'), profile.get('state'))))
         if location:
-            value = _choice(field, location)
+            value = _choice(field, location) or location_choice(field, question, profile, job)
+    elif question in ('how should we communicate with you', 'preferred method of contact') and profile.get('email'):
+        value = _choice(field, 'Email')
+        source, reason = 'review draft', 'Proposed the email address in your application. Confirm your preferred channel.'
+    elif key == 'notice_period' and profile.get('notice_period') and field.type in ('text', 'textarea'):
+        value = profile['notice_period']
+        source, reason = 'profile.interview', 'Used your saved notice period.'
     elif rule.policy == 'no':
-        reply = 'N/A' if key == 'referral' and re.search(r'who (?:referred|were you referred)|their name|referrer name', question) else 'No'
-        value = _choice(field, reply)
+        if key == 'clearance' and re.search(r'eligible|able to obtain|qualified', question):
+            return None
+        details = key in ('referral', 'family') and re.search(
+            r'who (?:referred|were you referred)|their name|referrer name|specify (?:name|who)|list all', question)
+        if details and not field.required:
+            return None
+        value = _choice(field, 'N/A' if details else 'No')
     elif rule.policy == 'yes':
+        if key == 'consent':
+            question = re.sub(r'\breply [“"\']?stop[”"\']? to opt out\b', '', question)
         if re.search(r"\b(?:cannot|unable|unwilling|disagree|decline|do not (?:agree|consent)|opt out)\b", question):
             return None
         if key in ('workplace', 'schedule', 'travel') and re.search(
+                r'\b(?:citizen\w*|clearance|years?|sign|non[ -]?compete|contract|license|using|proof|over 18)\b', question):
+            return None
+        if key == 'workplace' and (value := location_choice(field, question, profile, job)):
+            return Answer(value=value, source='review draft', needs_review=True,
+                          reason='Confirm this site or relocation option against your work preferences.')
+        if key in ('workplace', 'schedule', 'travel') and re.search(
                 r'\b(?:do you (?:currently )?(?:live|reside)|are you (?:currently )?(?:located|based))\b', question
-        ) and not re.search(r'\bor (?:are (?:you )?)?(?:willing|open|able) to relocate\b', question):
+        ) and not re.search(r'\bor (?:are (?:you )?)?(?:willing|open|able) to (?:relocate|move)\b', question):
             return None
         if key in ('workplace', 'schedule', 'travel') and not re.search(
-                r'\b(?:willing|can you|able to|open to|comfortable|would you|acknowledge|does this|work for you|are you ok)\b', question):
+                r'\b(?:willing|can you|able(?: and willing)? to|available (?:for|to)|open to|comfortable|'
+                r'would you|acknowledge|does this|work for you|you can accommodate|are you ok(?:ay)?|'
+                r'(?:is (?:it|this|that) )?(?:do-?able|feasible)|excited to work|able to accommodate)\b', question):
             return None
         if key == 'acknowledgement' and re.search(r'full name|signature', question):
             if profile.get('first_name') and profile.get('last_name'):
@@ -389,7 +446,8 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
         elif key == 'travel' and field.type == 'number':
             value = '100'
         else:
-            value = _choice(field, 'Yes') or unique_option(field, lambda label: re.match(AFFIRMATIVE, label))
+            value = _choice(field, 'Yes') or unique_option(field, lambda label: (
+                re.match(AFFIRMATIVE, label) or key == 'acknowledgement' and label.startswith('i will read ')))
 
     if value:
         return Answer(value=value, source=source, reason=reason, needs_review=source == 'review draft')

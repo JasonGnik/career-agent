@@ -5,7 +5,7 @@ from datetime import date, datetime
 
 from .application_judgment import normalize
 from .ats_drafting import Answer, _choice, outside_applicant_section, profile_label
-from .ats_education import ashby_education_part, main_label, words
+from .ats_education import ashby_education_part, education_match, main_label, words
 from .profile_projection import usable
 
 
@@ -121,6 +121,8 @@ def reconcile_ashby_education(form, answers, rows, *, edits=(), previous_school=
 
 
 def education_answer(field, question, rows):
+    if re.match(r'which (?:university|college|school) are you currently attending or did you last attend\?', question):
+        question = 'school'
     key = next((key for key, pattern in EDUCATION_PROMPTS.items() if re.fullmatch(pattern, question)), None)
     if not key:
         return None
@@ -167,7 +169,8 @@ def education_answer(field, question, rows):
     if picked is None and field.options:
         aliases = [value]
         if key == 'school':
-            aliases.append(re.sub(r', [A-Z]{2,4}$', '', value.partition('|')[0].strip()))
+            if school_label := education_match(value, [o.label for o in field.options if o.value]):
+                aliases.append(school_label)
         if key == 'major' and re.fullmatch(r'(?:business )?(?:management(?: information systems)?|administration|finance|accounting|marketing)', normalize(major)):
             aliases += ['Business & Management', 'Business']
         if key == 'degree' and level == 2:

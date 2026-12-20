@@ -1644,6 +1644,11 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
         source, value = target
         if (picked := _choice(field, value)) is not None:
             return standard(picked, 'Based on your expected salary.', source)
+    if cfg and (prior := previous_employer_answer(field, job['company'], profile, cfg, evidence.get('work_history', []))):
+        return prior
+    if ai and not field.survey and not human_only(field) and not outside_applicant_section(field):
+        if school := education_answer(field, q, evidence.get('education', [])):
+            return school
     if (ai and field.type == 'single_select' and 'available to start' in q
             and question_context(field).rstrip('. …') in ('', 'select', 'choose one')):
         return start_date_answer(field, q, profile)
@@ -1658,8 +1663,6 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
         if question_category(q) == 'salary' or question_category(question_context(field)) == 'salary':
             return salary_answer(field, q, job, cfg, approved=authorized and ats == 'workday')
         return None
-    if cfg and (prior := previous_employer_answer(field, job['company'], profile, cfg, evidence.get('work_history', []))):
-        return prior
     field = applicant_prompt(field)
     q = normalize(field.label).rstrip('?.: ')
     if not job.get('posting_flag') and (answer := candidate_answer(field, profile, evidence)):
