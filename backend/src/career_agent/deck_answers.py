@@ -1520,9 +1520,11 @@ def salary_answer(f, q, job, cfg, *, approved=False):
         proposed = None
         if re.search(r'\bbase\b', q) and re.search(r'\b(?:ote|on.target earnings)\b', q):
             if re.search(r'\b(?:ote|on.target earnings)\b', salary, re.I):
-                proposed = f'I’m targeting {currency} {value:,} in total earnings, with the base depending on the incentive plan.'
+                proposed = (f'I’m targeting {currency} {value:,} in on-target earnings. '
+                            'I’d like to discuss the base once I understand the split between fixed and variable pay.')
             else:
-                proposed = f'I’m targeting a base of {currency} {value:,}. My total earnings target depends on the incentive plan.'
+                proposed = (f'I’m targeting a base of {currency} {value:,}. Before I put a number on OTE, '
+                            'I’d like to understand how the incentive plan works and how often the team meets its goals.')
         elif bounds and re.search(r'\brange\b', q):
             proposed = f'{currency} {bounds[0]:,}–{bounds[1]:,}'
         if proposed:
