@@ -587,6 +587,13 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
                     r'\b(?:link|url)\b.*\b(?:optional|if (?:possible|you can|available))\b', safe_questions[target], re.I):
                 # An organization homepage is not evidence of the tool itself.
                 text = re.sub(r'\s+Link: *(?:https?://)?[\w.-]+\.\w+/?\s*$', '', text, flags=re.I)
+            if target in motivations:
+                # Drop an unsupported extra example before auditing the remaining answer.
+                sentences = list(sentence_texts(text))
+                if len(sentences) >= 3 and re.match(r"I (?:have )?also\b", sentences[-1], re.I):
+                    quotes = [evidence[k]['quote'] for k in ids if k in evidence]
+                    if narrative_issue(safe_questions[target], sentences[-1], quotes):
+                        text = text.removesuffix(sentences[-1]).rstrip()
             if revision:
                 text = restore_bounds(text, [evidence[k]['quote'] for k in ids if k in evidence])
             return without_citation_markers(text, original_ids.keys() & set(ids))
