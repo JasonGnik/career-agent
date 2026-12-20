@@ -111,7 +111,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const drafts = new Set(questions.filter(f => {
     const answer = card.answers?.[f.id];
     return answer?.source === 'review draft' || (['text', 'textarea'].includes(f.type) && answer?.value &&
-      ['model draft', 'profile draft', 'experience draft', 'profile.response'].includes(answer.source));
+      ['model draft', 'profile draft', 'experience draft', 'salary proposal', 'profile.response'].includes(answer.source));
   }));
   const orderedQuestions = [...drafts, ...questions.filter(f => !drafts.has(f))];
   function skip() {

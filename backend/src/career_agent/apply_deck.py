@@ -904,21 +904,40 @@ def draft_questions(form, card):
     return questions
 
 
+def answered_fields(form, card, candidate):
+    # Only presence matters here. The final review resolves actual application history.
+    answers = dict(card['answers'])
+    apply_answer_rules(form, card['job'], answers, candidate, applied=False)
+    return {key for key, answer in answers.items() if answer.get('value')}
+
+
 def answer_fact_inputs(form, card, candidate):
     evidence = candidate[2] if candidate else {}
     job = card['job']
     if card.get('offline') or job.get('posting_flag') or not evidence.get('sheet'):
         return [], '', {}
     questions = form_questions(form, job)
-    fingerprint = digest('answers-v3', evidence['provider'], evidence['sheet'], questions, card['finder_id'], chicago_today())
+    fingerprint = digest('answers-v4', evidence['provider'], evidence['sheet'], questions, card['finder_id'],
+                         candidate[0].get('answer_preferences'), chicago_today())
     targets = {}
     if card.get('answer_fact_inputs') != fingerprint:
+        answered = answered_fields(form, card, candidate)
         for field in form.fields:
             answer = card['answers'][field.id]
-            if (not answer.get('value') and answer['source'] in ('', 'draft unavailable', 'personal decision')
+            if (field.id not in answered and answer['source'] in ('', 'draft unavailable', 'personal decision')
                     and factual(field, job)):
                 targets[field.id] = field
-    return questions, fingerprint, targets
+    pending = []
+    for index, question in enumerate(questions):
+        if question['id'] not in targets:
+            continue
+        if index and re.search(r'\b(?:if (?:yes|no|so|you)|previous (?:response|answer)|above|this location)\b',
+                               question['label'], re.I):
+            previous = questions[index - 1]
+            context = dict(label=previous['label'], description=previous['description'])
+            question = dict(question, previous_question=context)
+        pending.append(question)
+    return pending, fingerprint, targets
 
 
 def prepared_review_form(card, job, candidate, memories, *, drafting=None):
@@ -1577,7 +1596,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
     def shared_inputs():
         profile = candidate()
         supplied = profile[1].model_dump(exclude_unset=True) if profile else None
-        return digest('review-ai-facts-v3', ANSWER_DRAFT_VERSION, date.today(), profile, supplied, memories(), template(), criteria.locations, drafting, submit_enabled())
+        return digest('review-ai-facts-v4', ANSWER_DRAFT_VERSION, date.today(), profile, supplied, memories(), template(), criteria.locations, drafting, submit_enabled())
 
     with store.db() as db:
         history = company_applications(db, scope)

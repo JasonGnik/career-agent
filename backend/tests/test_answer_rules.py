@@ -190,3 +190,12 @@ def test_professional_site_is_a_valid_linkedin_profile_only():
         assert not answer(field, website='https://linkedin.com.example.org/in/other')
     assert answer(control('Website'), linkedin_url=url).value == url
     assert not answer(control('Company website'), linkedin_url=url)
+
+
+def test_compensation_formats_are_proposals():
+    band = answer(control('Please provide a range of your compensation expectations.'))
+    assert band.value == 'USD 52,000–58,000' and band.needs_review
+    combined = answer(control('Desired compensation including base salary and on-target earnings?'))
+    assert combined.needs_review and 'base of USD 55,000' in combined.value
+    assert 'incentive plan' in combined.value
+    assert answer(control('Desired salary range', kind='number')).value == '55000'

@@ -19,13 +19,13 @@ from .applications import ApplicationProfile, _original, _write
 from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement,
                          hispanic_or_latino_question, human_only, policy_read_confirmation, pronouns_decline_text)
 from .ats_drafting import (Answer, DECLINE_OPTIONS, FORM_SOURCE, LABELS, US, _choice, _country_answer, _eligibility_scope, _profile_choice,
-                           _salary, draft_evidence, draft_form, memory_question, outside_applicant_section, profile_label,
-                           required_hispanic_disclosure, sponsorship_scope)
+                           WORK_COUNTRY_QUESTIONS, _refers_to_selection, _salary, draft_evidence, draft_form, memory_question,
+                           outside_applicant_section, profile_label, required_hispanic_disclosure, sponsorship_scope)
 from .ats_locations import label_country, posting_country, work_site_label
 from .ats_education import ashby_education_part, education_list
 from .ats_schema import ApplicationForm
 from .candidate_memory import candidate_answer, private_evidence
-from .confirmed_memory import question_family
+from .confirmed_memory import RESIDENCE_COMPONENTS, question_family
 from .config import answer_provider, settings as provider_settings
 from .deck_greenhouse import hosted_answer
 from .deck_choices import CHOICE_PROPOSAL, REVIEW_REQUIRED, automatic_salary
@@ -45,8 +45,9 @@ from .memory_maintenance import maintained_answers, maintained_evidence
 from .models import StrictModel
 from .posting_guard import clean_posting
 from .profile_facts import _replace, profile_facts, response_origin
-from .profile_projection import country_name, project_application, usable
+from .profile_projection import CONTACT_FIELDS, country_name, project_application, usable
 
+CONTACT_SOURCES = {'profile.' + key for key in CONTACT_FIELDS | RESIDENCE_COMPONENTS.keys() | {'full_name', 'home_address'}}
 CONFIRMED_MEMORY_VERSION = 6
 CONTRACTUAL_OBLIGATIONS = 'contractual-obligations-interfere-with-joining'
 EXPORT_ELIGIBILITY = 'deemed-export-license-eligibility'
@@ -1433,6 +1434,7 @@ def salary_answer(f, q, job, cfg, *, approved=False):
     hourly = r'\b(?:hourly|hour|hr)\b'
     if re.search(r'\b(?:month(?:ly)?|week(?:ly)?|daily|per day)\b', context, re.I):
         return blank
+    bounds = None
     if band:
         low, high = (amount(v) for v in band.groups())
         if low <= 0 or high < low or re.search(r'\b(?:month(?:ly)?|week(?:ly)?)\b', salary, re.I):
@@ -1447,6 +1449,7 @@ def salary_answer(f, q, job, cfg, *, approved=False):
         value = round((low + high) / 2)
         if not low <= value <= high:
             return blank
+        bounds = tuple(int(v) if v == int(v) else v for v in (low, high))
         reason = 'Used the advertised pay range: ' + salary
         source = 'standard answer'
     else:
@@ -1454,6 +1457,7 @@ def salary_answer(f, q, job, cfg, *, approved=False):
             return blank
         if cfg and cfg._private_salary_range and (saved := estimated_salary(cfg)):
             value, currency = round(sum(saved) / 2), 'USD'
+            bounds = saved
             reason = 'Used your saved fallback salary range because the posting listed no pay range.'
         elif estimate := market_salary(job):
             value, currency = estimate
@@ -1468,6 +1472,17 @@ def salary_answer(f, q, job, cfg, *, approved=False):
         source = 'salary estimate'
     if currency == 'ambiguous' or pay_currency(context) not in (None, currency):
         return blank
+    if f.type in ('text', 'textarea') and not re.search(r'number only|numeric|digits only', context):
+        proposed = None
+        if re.search(r'\bbase\b', q) and re.search(r'\b(?:ote|on.target earnings)\b', q):
+            if re.search(r'\b(?:ote|on.target earnings)\b', salary, re.I):
+                proposed = f'I’m targeting {currency} {value:,} in total earnings, with the base depending on the incentive plan.'
+            else:
+                proposed = f'I’m targeting a base of {currency} {value:,}. My total earnings target depends on the incentive plan.'
+        elif bounds and re.search(r'\brange\b', q):
+            proposed = f'{currency} {bounds[0]:,}–{bounds[1]:,}'
+        if proposed:
+            return Answer(value=proposed, source='salary proposal', reason=reason, needs_review=True)
     return Answer(value=str(value), source=source, reason=f'{reason} ({currency})',
                   needs_review=not approved and not band)
 
@@ -1575,6 +1590,9 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
         source, value = target
         if (picked := _choice(field, value)) is not None:
             return standard(picked, 'Based on your expected salary.', source)
+    if (ai and field.type == 'single_select' and 'available to start' in q
+            and question_context(field).rstrip('. …') in ('', 'select', 'choose one')):
+        return start_date_answer(field, q, profile)
     if ai:
         if (not field.survey and not outside_applicant_section(field) and not human_only(field)
                 and question_context(field).rstrip(' .…') in ('', 'choose one', 'select')
@@ -1725,7 +1743,11 @@ def selected_sponsorship_fields(form):
 
 def selected_country_label(field, answers):
     chosen = (answers.get(field.id) or {}).get('value')
-    return next((option.label for option in field.options if option.value == chosen), chosen)
+    if isinstance(chosen, list):
+        if len(chosen) != 1:
+            return ''
+        chosen, = chosen
+    return next((option.label for option in field.options if option.value == chosen), '' if field.options else chosen)
 
 
 def selected_sponsorship_country(form, field, answers):
@@ -1737,26 +1759,42 @@ def selected_sponsorship_country(form, field, answers):
 
 def resolve_selected_sponsorship(form, job, answers, profile, memories, *, edits=(), prior_countries=None):
     bound = selected_sponsorship_fields(form)
+    # Several consecutive questions may point to the same country selection.
+    # Bind them to what is on the card, including edits, on every refresh.
+    selection = None
     for field in form.fields:
+        if (field.type in ('single_select', 'multi_select') and not field.survey
+                and normalize(field.label).rstrip('?.: ') in WORK_COUNTRY_QUESTIONS):
+            selection = field
+            continue
+        reference = selection and _refers_to_selection(field.label, normalize(job['company']))
+        if selection and selection.section == field.section and reference:
+            bound[field.id] = selection
+            field = field.model_copy(update={'label': reference.replace('_', ' ')})
+        else:
+            selection = None
         if not (country_field := bound.get(field.id)) or field.id in edits:
             continue
         country = selected_sponsorship_country(form, country_field, answers)
         selected = selected_country_label(country_field, answers)
+        if (reference and not form.locations and not form.country
+                and answers[country_field.id]['source'] == 'profile.work_countries'):
+            country = label_country(selected)
         if (country and country_field.id not in edits and not answers[country_field.id]['needs_review']
                 and answers[field.id]['source'] == 'profile.application.response.' + field_key(form, field, selected)):
             continue
         if (answers[field.id]['source'] == 'job_answer' and country_field.id not in edits
-                and (prior_countries is None or prior_countries.get(field.id) == country)):
+                and (prior_countries is None or prior_countries.get(field.id, country) == country)):
             continue
         if country_field.id in edits:
-            answers[field.id] = Answer(reason='Confirm sponsorship after changing your selected country.').model_dump()
+            answers[field.id] = Answer(reason='Confirm work eligibility after changing your selected country.').model_dump()
             continue
         answer = (resolve_screening_answer(field, job, memories, ats=form.ats, country=country, profile=profile,
                                            scoped_only=True) if country else None)
         if answer and answer.value and not answer.needs_review and answers[country_field.id]['needs_review']:
             answer = answer.model_copy(update={'source': 'eligibility proposal', 'needs_review': True,
                 'reason': f'Proposed for the selected work country ({country}). Confirm both answers.'})
-        answers[field.id] = (answer or Answer(reason='Confirm sponsorship for your selected work country.')).model_dump()
+        answers[field.id] = (answer or Answer(reason='Confirm work eligibility for your selected work country.')).model_dump()
 
 
 def visa_details_inapplicable(form, previous, answers, job, cfg):
@@ -1949,6 +1987,9 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
         stored = answers.get(field.id) or {}
         if stored.get('source') in ('job_answer', 'profile.ai'):
             continue
+        if (candidate and stored.get('source') in CONTACT_SOURCES
+                and (stored.get('evidence') or profile.get(stored['source'].removeprefix('profile.')))):
+            stored = answers[field.id] = Answer().model_dump()
         if stored.get('source') == 'profile draft' and not any(
                 current['id'] == cited['id'] and current['quote'] == cited['quote']
                 for current in evidence.get('experience', []) for cited in stored.get('evidence', [])):
