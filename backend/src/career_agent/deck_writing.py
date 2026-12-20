@@ -159,11 +159,15 @@ TEACHING_RESULT = re.compile(r'\b(?:teach|taught|train|coach|mentor)\w*\b.*\b(?:
 TEACHING = re.compile(r'\b(?:taught|trained|coached|mentored|showed .+ how|walked .+ through)\b', re.I)
 ORDERING = re.compile(r'\b(?:earlier|previously|subsequently|before joining|after leaving|later in my career)\b', re.I)
 AI_TOOLS_QUESTION = re.compile(r'\b(?:what|which) (?:generative )?ai (?:development )?tools\b', re.I)
+AI_USE = re.compile(
+    r"\b(?:you (?:use|used|have used)|you['’]ve used|(?:built|automated|created|developed) (?:with|using)) "
+    r"(?:(?:generative|an?) )?ai\b(?! (?:or|and/or) )", re.I)
 AI_TOOL = re.compile(
     r'\b(?:chatgpt|codex|claude|copilot|gemini|cursor|gpt[ -]\d|openai|anthropic|'
     r'(?:generative ai|large language model|llm)(?:-powered)?)\b', re.I)
 
 
+AI_EVIDENCE = re.compile(AI_TOOL.pattern + r'|\bai\b', re.I)
 DURATION = re.compile(r'\b(\d+)[ -](day|week|month|year)s?\b', re.I)
 PROJECT_NAME = re.compile(r'\b[A-Z][\w-]+(?: [A-Z][\w-]+)+\b')
 
@@ -182,6 +186,10 @@ def without_citation_markers(text, aliases):
 
 
 def narrative_issue(question, text, quotes):
+    if AI_USE.search(question) and not re.search(
+            r'\b(?:automation or (?:generative )?ai|(?:would|could|will) you (?:use|build))\b', question, re.I):
+        if not AI_EVIDENCE.search(text) or not any(AI_EVIDENCE.search(q) for q in quotes):
+            return 'Describe a documented use of AI. Automation alone does not establish AI use.'
     if DENIAL.search(text) and not any(DENIAL.search(q) for q in quotes):
         return 'The cited facts do not confirm a lack of experience. Omit unsupported answers.'
     if re.search(r'\blik(?:e|ed|es) and dislik(?:e|ed|es)\b', question, re.I):
