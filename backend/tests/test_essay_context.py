@@ -242,3 +242,19 @@ def test_unnamed_project_timelines_cannot_be_combined_into_a_single_event():
     facts = ['I led a 9-month implementation.', 'During a 6-month launch, I closed tickets in 4 weeks.']
     assert narrative_issue('What did you do?', 'I closed tickets in 4 weeks on a 9-month project.', facts)
     assert not narrative_issue('What did you do?', 'I closed tickets in 4 weeks on a 6-month launch.', facts)
+
+
+def test_remove_only_generated_citation_markers_before_review():
+    from career_agent.deck_writing import without_citation_markers
+
+    text = 'I mapped routes (F1, F2). I checked schedules [F2].'
+    assert without_citation_markers(text, {'F1', 'F2'}) == 'I mapped routes. I checked schedules.'
+    assert without_citation_markers('I use a shortcut (F9).', {'F1'}) == 'I use a shortcut (F9).'
+
+
+def test_silence_does_not_establish_missing_experience():
+    from career_agent.deck_writing import narrative_issue
+
+    text = 'I have not yet sold to schools.'
+    assert narrative_issue('Why us?', text, ['I sold tools to hospitals.'])
+    assert not narrative_issue('Why us?', text, [text])
