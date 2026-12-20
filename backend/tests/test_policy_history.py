@@ -236,3 +236,81 @@ def test_sponsorship_option_cannot_assert_permanent_residency():
     profile = dict(visa_sponsorship={'United States': False})
     field = question('Do you require visa sponsorship?', 'No, I am a legal permanent resident', 'Yes')
     assert not resolve_screening_answer(field, JOB, {}, ats='ashby', country='United States', profile=profile)
+
+
+@pytest.mark.parametrize('needed', [False, True])
+def test_repeated_sponsorship_request_has_one_scope(needed):
+    from career_agent.deck_answers import eligibility_key, resolve_screening_answer
+    field = question('Sponsorship: Do you require sponsorship, or will you require sponsorship in the future '
+                     'for employment authorization in the United States?', 'Select...', 'Yes', 'No')
+    profile = dict(visa_sponsorship={'United States': needed})
+    assert eligibility_key(field, 'Northwind', '') == 'visa_sponsorship:United States:both'
+    answer = resolve_screening_answer(field, JOB, {}, ats='lever', country='', profile=profile)
+    assert answer.value == ('1' if needed else '2')
+    indirect = question('Will you now, or in the future, require sponsorship for employment visa status '
+                        '(e.g. H-1B, TN visa status)?')
+    assert eligibility_key(indirect, 'Northwind', 'United States') == 'visa_sponsorship:United States:both'
+    assert not eligibility_key(indirect, 'Northwind', 'Japan')
+
+
+@pytest.mark.parametrize('ai', [False, True])
+@pytest.mark.parametrize('status,expected', [('us_citizen', '1'), ('us_permanent_resident', '0'), ('student_visa_opt', None)])
+def test_only_confirmed_status_unlocks_precise_eligibility_choices(ai, status, expected):
+    from career_agent.deck_answers import from_candidate_facts
+
+    evidence = {'interview': {'work_authorization.status': status}}
+    profile = dict(work_authorization={'United States': True}, visa_sponsorship={'United States': False})
+
+    def answer(field):
+        result = from_candidate_facts(field, JOB, profile, ApplyProfile(), evidence, {}, 'greenhouse', 'United States', ai=ai)
+        return result.value if result else None
+
+    assert answer(question('Citizenship Status', '(b) U.S. lawful permanent resident',
+                           '(a) U.S. citizen or national of the United States')) == expected
+    assert answer(question('Are you legally authorized to work in the United States?',
+                           'I am authorized to work in the United States for any employer',
+                           'I am authorized to work in the United States for my present employer only')) == (
+                               '0' if expected else None)
+    assert not answer(question('Citizenship Status', 'I am a U.S. citizen or permanent resident seeking W2 employment.'))
+    assert not answer(question('Citizenship Status', 'US Citizen', description='Are you also a permanent resident of Canada?'))
+    assert not answer(question('Are you authorized to work without restriction in Canada?'))
+    countries = question('In what countries do you have the unrestricted right to work?').model_copy(update={'type': 'text'})
+    result = from_candidate_facts(countries, JOB, profile, ApplyProfile(), evidence, {}, 'greenhouse', 'United States', ai=ai)
+    if expected:
+        assert result.value == 'United States' and result.needs_review
+    else:
+        assert not result or not result.value
+
+
+def test_opaque_option_codes_and_old_proposals_cannot_supply_status():
+    from career_agent.deck_answers import from_candidate_facts
+
+    field = question('Will you require visa sponsorship or work authorization to work in the United States '
+                     'now or at any point in the future?', 'No, I am a legal permanent resident', 'Yes')
+    field.options[0].value = 'no'
+    profile = dict(work_authorization={'United States': True}, visa_sponsorship={'United States': False})
+    assert not from_candidate_facts(field, JOB, profile, ApplyProfile(), {}, {}, 'ashby', 'United States')
+    evidence = {'interview': {'work_authorization.status': 'us_permanent_resident'}}
+    result = from_candidate_facts(field, JOB, profile, ApplyProfile(), evidence, {}, 'ashby', 'United States')
+    assert result.value == 'no' and result.source == 'profile.interview.work_authorization.status'
+
+    status = question('What is your current right to work status?', 'US Citizen', 'Other')
+    answers = {status.id: Answer(value='0', source='choice proposal', needs_review=True).model_dump()}
+    refresh_profile_answers(form(status), JOB, answers, lambda: (profile, ApplyProfile(), {}))
+    assert not answers[status.id]['value']
+
+
+@pytest.mark.parametrize('country,locations', [('GB', ['London, United Kingdom']), ('', []), ('', ['US', 'Canada'])])
+def test_us_visa_examples_cannot_establish_the_work_country(tmp_path, country, locations):
+    store = Store(tmp_path)
+    prompt = question('Will you now or in the future require sponsorship for employment visa status (e.g., H-1B, etc.)?',
+                      'Yes', 'No')
+    application = form(prompt).model_copy(update={'ats': 'lever', 'country': country, 'locations': locations})
+    job = {**JOB, 'ats': 'lever', 'location': '; '.join(locations)}
+    profile = dict(visa_sponsorship={'United States': False})
+    answers, _ = draft_answers(store, 'local', application, job, profile, {}, ApplyProfile())
+    assert not answers[prompt.id].value
+    stale = Answer(value='1', source='profile.visa_sponsorship.United States.both', needs_review=False)
+    stored = {prompt.id: stale.model_dump()}
+    refresh_profile_answers(application, job, stored, lambda: (profile, ApplyProfile(), {}))
+    assert not stored[prompt.id]['value']

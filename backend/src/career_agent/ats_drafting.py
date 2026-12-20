@@ -153,7 +153,7 @@ US = r'(?:u\.?s\.?(?:a\.?)?|united states(?: of america)?)'
 US_VISA_EXAMPLES = re.compile(
     r'(?:e\.?g\.?|i\.?e\.?|including but not limited to|for example) '
     r'(?:(?:an h-?1b|h1b1|j-?[12]|f1|cpt|opt/stem opt|h4|e3|or other visa type|h-?1b(?: (?:visa )?status| visa| transfer)?|h1-b|f-?1 (?:cpt/opt|opt/cpt|cpt|opt|stem[- ]opt)'
-    r'|opt/cpt|opt|e-3|tn|o-1|stem[- ]opt|visa) ?)+'
+    r'|opt/cpt|opt|e-3|tn(?: visa status)?|o-1|stem[- ]opt|visa) ?)+'
     r'(?:etc\.?|or other employment[- ]based immigration(?: case)?|or any immigration work authorization'
     r'(?: requiring a written submission from the company to a government agency(?: or educational institution)?)?)?')
 ABBREVIATED_US_VISA_EXAMPLES = re.compile(r' \((?P<examples>h-?1b(?: (?:visa|opt|j-?1|f-?1|etc\.?))*)\)')
@@ -171,6 +171,9 @@ def sponsorship_scope(question, employer, country):
     question = eligibility_wording(question)
     question = question.replace('e.g..', 'e.g.').replace('you’re', "you're")
     question = question.replace('h-1b visa work permit', 'h-1b visa')
+    question = re.sub(r'^(?:visa )?sponsorship: ', '', question)
+    question = re.sub(r'^do you (?P<action>(?:require|need) (?:visa )?sponsorship) or will you (?P=action) in the future\b',
+                      r'do you now or will you in the future \g<action>', question)
     question = question.replace('either now or in the future', 'now or in the future')
     question = question.replace('now or at any point in the future', 'now or in the future')
     question = re.sub(r'\? note: responding "yes" to this question will not preclude you from consideration for employment$', '', question)
@@ -248,10 +251,11 @@ def sponsorship_scope(question, employer, country):
         if named and country and country_name(country) != 'United States':
             return None
         country = 'United States'
+    # Global forms reuse US visa examples even for jobs abroad. An example
+    # cannot establish the work country when the posting leaves it unclear.
     if abbreviated or any(example != 'e.g. visa sponsorship' for example in examples):
         if country and country_name(country) != 'United States':
             return None
-        country = 'United States'
     return when, country, explain
 
 

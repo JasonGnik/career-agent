@@ -785,7 +785,7 @@ def test_export_and_unrestricted_work_questions_use_confirmed_profile_facts(stor
     path.write_text(json.dumps(profile))
 
     card, = deck(store, SCOPE)['cards']
-    assert card['answers'][status.id]['value'] == 'us' and status.id in card['review_question_ids']
+    assert all(not card['answers'][f.id]['value'] for f in (status, unrestricted, full_time))
     path.write_text(json.dumps(dict(profile, standard_answers=[dict(match=['^are you a us citizen$'], answer='Yes')])))
     card, = deck(store, SCOPE)['cards']
     assert [card['answers'][f.id]['value'] for f in (primary, additional, first, full_time, unrestricted, status, attest)] == [
