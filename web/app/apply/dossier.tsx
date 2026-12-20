@@ -85,7 +85,7 @@ function Skills({label, skills = []}: {label:string; skills?: Skill[]}) {
 
 export function Dossier({job}: {job: Card['job']}) {
   const snapshot = job.snapshot;
-  const brief = job.role_summary || job.brief || snapshot?.role_overview || snapshot?.duties[0] || job.description;
+  const brief = job.role_summary || job.brief || snapshot?.role_overview || snapshot?.duties[0];
   const fallback = /listed on behalf of/i.test(brief ?? '') && job.description?.split(/\n\s*\n/).find(line =>
     !/listed on behalf of/i.test(line) && line.trim());
   return <>

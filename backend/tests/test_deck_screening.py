@@ -154,3 +154,16 @@ def test_section_country_is_stable_after_refresh():
     assert first['value'] == 'No'
     assert review(field, profile, previous=Answer.model_validate(first)) == first
     assert not review(field, {}, previous=Answer.model_validate(first))['value']
+
+
+def test_later_start_cohort_requires_review_even_with_a_verified_start_date():
+    field = prompt('When would you be available to start in this role?', ['April 2029'])
+    form = ApplicationForm(ats='lever', board='fixture', job_id='1', title='Test', apply_url='', source_url='',
+                           fields=[field])
+    for ai in (False, True):
+        answers = {'q': Answer().model_dump()}
+        refresh_profile_answers(form, {'company': 'Example'}, answers,
+                                lambda: ({'start_date': '2028-12-29'}, ApplyProfile(), {}), ai=ai)
+        assert answers['q']['value'] == '0'
+        assert answers['q']['needs_review']
+        assert '2028-12-29' in answers['q']['reason']

@@ -14,7 +14,7 @@ from .ats_locations import posting_country
 from .ats_schema import ApplicationForm, FormField, coverage
 from .confirmed_memory import RESIDENCE_COMPONENTS, question_family, confirmed_question, family_matches, residence_key
 from .form_questions import PREFIX, field_key, follows_country
-from .profile_import import STATE_ABBREVIATIONS
+from .profile_import import STATE_ABBREVIATIONS, is_linkedin_profile
 from .profile_projection import application_evidence, application_value, country_name, usable
 from .writing import check_numbers
 
@@ -449,6 +449,31 @@ WORK_COUNTRY_QUESTIONS = {
 }
 
 
+def professional_link(field, question, profile):
+    if 'website' not in question or field.type not in ('url', 'text', 'textarea') or outside_applicant_section(field):
+        return None
+    if normalize(re.sub(r'<[^>]*>', ' ', field.description)).rstrip('.') not in ('', 'optional'):
+        return None
+    parts = set(re.findall(r'[a-z]+', question))
+    if not parts <= {
+            'personal', 'professional', 'profile', 'website', 'or', 'url', 'links', 'to',
+            'samples', 'portfolio', 'porfolio', 'linkedin', 'github', 'etc'}:
+        return None
+    variants = parts & {'portfolio', 'porfolio', 'github', 'linkedin'}
+    if not variants:
+        return None
+    keys = ['website']
+    if variants & {'portfolio', 'porfolio'}:
+        keys.append('portfolio_url')
+    if 'github' in variants:
+        keys.append('github_url')
+    if is_linkedin_profile(profile.get('linkedin_url') or ''):
+        keys.append('linkedin_url')
+    for key in keys:
+        if (value := profile.get(key)) and compatible_answer('url', value):
+            return 'profile.' + key, value
+
+
 def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
           reference: str | None, employer: str, *, ats: str = '') -> tuple[str, str] | None:
     q = normalize(field.label).rstrip('?.: ')
@@ -496,6 +521,8 @@ def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
         if url.hostname == 'github.com' and re.fullmatch(r'/[a-z0-9-]+/?', url.path, re.I):
             return 'profile.github_url', url.path.strip('/')
         return None
+    if link := professional_link(field, q, profile):
+        return link
     key = profile_label(q)
     if residence_key(q) and (field.type not in ('text', 'textarea', 'location', 'single_select')
                              or normalize(field.description).rstrip(' .…') not in ('', 'select', 'choose one')):

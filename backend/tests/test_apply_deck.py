@@ -655,6 +655,28 @@ def test_other_web_profile_uses_github_only_when_the_employer_accepts_it(store):
     assert prepared[unrelated.id].value is None and saved[unrelated.id]['value'] is None
 
 
+def test_professional_site_choices_respect_scope_and_available_links(store):
+    labels = ['Website or Portfolio URL', 'Website/Portfolio/Github etc:',
+              'Professional Profile (LinkedIn, Github, Website, etc)', 'Website (Github, Portfolio, Etc.)']
+    fields = [field(label, 'text', required=False, section='Links') for label in labels]
+    portfolio = field('Portfolio', 'url', required=False)
+    samples = field('Website or portfolio', 'url', required=False, description='Provide your portfolio.')
+    employer = field('Employer website or portfolio', 'url', required=False)
+    fields.extend([portfolio, samples, employer])
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': fields})
+    job = {'company': 'Example Studio', 'title': 'Engineer'}
+    linkedin = 'https://www.linkedin.com/in/engineer'
+    profile, files, cfg = load_profile(store, SCOPE)
+    profile.update(website='', linkedin_url=linkedin, github_url='', portfolio_url='')
+    saved = {f.id: Answer(source='draft unavailable').model_dump() for f in fields}
+    refresh_profile_answers(form, job, saved, lambda: (profile, cfg, {}), ai=True)
+    assert [saved[f.id]['value'] for f in fields] == [linkedin] * len(labels) + [None] * 3
+    site = 'https://engineer.example.test'
+    profile.update(website=site)
+    drafts, _ = draft_answers(store, SCOPE, form, job, profile, files, cfg)
+    assert all(drafts[f.id].value == site for f in fields[:len(labels)])
+
+
 def test_other_follow_up_uses_only_a_confirmed_answer():
     source = field('How did you hear about this job?', 'single_select', options=[
         Option(value='board', label='Job board'), Option(value='other', label='Other (please specify)')])
@@ -1152,10 +1174,10 @@ def test_scoped_sponsorship_and_compensation(store, site, question):
     answers, _ = draft_answers(store,SCOPE,form,dict(company='Example Studio',salary='USD 240000–260000/year'),
                                profile,files,cfg)
     assert answers[question].value == '0'
-    assert answers[salary].value == '250000'
+    assert answers[salary].value == 'USD 240,000–260,000'
     answers, _ = draft_answers(store,SCOPE,form,dict(company='Example Studio',
                                description='Annual compensation: USD 240000–260000/year.'),profile,files,cfg)
-    assert answers[salary].value == '250000'
+    assert answers[salary].value == 'USD 240,000–260,000'
 
 
 def test_prepared_eligibility_uses_confirmed_country_and_meaningful_option_labels(store):
@@ -2065,7 +2087,7 @@ def test_salary_estimate_when_posting_has_no_range(store):
                        salary_estimate_low=85000, salary_estimate_high=95000)
     answers, _ = draft_answers(store, SCOPE, form, dict(company='Example Studio', location='Chicago, IL'),
                                {}, {}, cfg)
-    assert answers['Desired salary range'].value == '90000'
+    assert answers['Desired salary range'].value == 'USD 85,000–95,000'
     assert answers['Desired salary range'].needs_review and 'saved fallback' in answers['Desired salary range'].reason
     assert answers['Desired salary number'].value == '90000'
     assert answers['Desired salary number'].needs_review

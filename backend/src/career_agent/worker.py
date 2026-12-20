@@ -12,6 +12,7 @@ from pathlib import Path
 from .store import Store
 from .recruiter_lookup import run_worker as run_recruiter_worker
 from .provider_retry import draft, queue_existing_drafts
+from .finder.card_extract import prepare_summaries
 from .finder.queue import execute_finder, maintain_pools
 from .harness import execute
 from .research import execute_research
@@ -97,6 +98,7 @@ def main():
         except BlockingIOError:
             raise SystemExit('A local worker is already running')
         stop_background = Event()
+        Thread(target=prepare_summaries, args=(store, stop_background), name="card-summaries", daemon=True).start()
         Thread(target=run_recruiter_worker, args=(store, 'local-candidate', stop_background),
                name='recruiter-lookup', daemon=True).start()
         Thread(target=watch_receipts, args=(store, 'local-candidate', stop_background),

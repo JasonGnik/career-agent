@@ -54,7 +54,7 @@ CATALOG = {
     'address_type': Rule('rule', r'^(?:address type|type of address)$'),
     'linkedin_url': Rule('interview', r'^linked ?in(?: profile)?(?: url| link)?$'),
     'criminal_history': Rule('interview', r'criminal (?:record|history|conviction)|convicted|felon(?:y|ies)'),
-    'languages': Rule('interview', r'^(?:what |which )?languages?(?: spoken| do you speak| are you fluent in)?$'),
+    'languages': Rule('interview', r'^(?:what |which )?languages?(?: spoken| do you speak| are you fluent in| skills?| skill\(s\))?(?: \(check all that apply\))?$'),
     'compensation': Rule('yes', r'^(?=.*\b(?:compensation|salary|pay|wage)\b).*(?:comfortable|accept|agree|align|'
                          r'works? for you|within your|non.negotiable|willing)', 'accept_compensation'),
     'salary': Rule('rule', r'\b(?:salary|compensation|pay range|wages?|hourly rate)\b', 'accept_compensation'),
@@ -112,6 +112,12 @@ def category(field):
         return 'linkedin_url'
     if question == 'i identify as' and any(normalize(o.label) == 'transgender' for o in field.options):
         return 'transgender'
+    if field.type in ('text', 'textarea') and re.search(
+            r'(?:^|[.?!] )(?:how (?:would|do|will) you|why (?:would|do|did) you|describe (?:your|a))\b', question):
+        return 'narrative'
+    if re.search(r'\bare you (?:currently )?local to\b', question) and not re.search(
+            r'\bor (?:are you )?(?:willing|able|open) to (?:relocat|mov)', question):
+        return 'residence'
     for key, rule in CATALOG.items():
         if key == 'other' and any(re.match(r'^i (?:acknowledge|understand|agree|consent)\b', normalize(o.label))
                                   for o in field.options):
@@ -173,6 +179,30 @@ def disclosure(field, key, saved):
     return unique_option(field, lambda label: label == choice)
 
 
+def language_choice(field, saved, question):
+    if not saved:
+        return None
+    fluent = 'fluent' in question
+    if not fluent and field.type in ('text', 'textarea'):
+        return saved
+    entries = []
+    for part in re.split(r'[,;\n]+', saved):
+        part = normalize(part)
+        if not part:
+            continue
+        skill = re.search(r'[ (:\-]+(native|fluent|bilingual|basic|beginner|intermediate|advanced|conversational)\)?$', part)
+        if fluent and (not skill or skill[1] not in ('native', 'fluent', 'bilingual')):
+            return None
+        name = part[:skill.start()] if skill else part
+        if field.options:
+            choices = [o.label for o in field.options if re.sub(r' \([a-z]{2,4}\)$', '', normalize(o.label)) == name]
+            if len(choices) != 1:
+                return None
+            name = choices[0]
+        entries.append(name)
+    return _choice(field, '\n'.join(entries)) if entries else None
+
+
 def gpa_choice(field, saved):
     if not saved or not re.fullmatch(r'\d+(?:\.\d+)?', str(saved)):
         return None
@@ -209,6 +239,10 @@ def reusable_edit(field, value, job):
     key = category(field)
     if key not in DISCLOSURES and key not in ('date_of_birth', 'gpa', 'preferred_name', 'languages',
                                                'address_type', 'criminal_history'):
+        return None
+    if key == 'languages' and (field.options or 'fluent' in normalize(field.label)):
+        return None
+    if key == 'gpa' and normalize(field.label).rstrip(':? ') not in ('gpa', 'grade point average'):
         return None
     if isinstance(value, list):
         if len(value) != 1:
@@ -248,8 +282,16 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
     if rule.policy == 'draft' and not prefs.get(DRAFT, True):
         return None
     question = normalize(field.label).rstrip('?.: ')
+    if key == 'workplace':
+        question = re.sub(r'\s*/\s*(?=(?:willing|open|able) to (?:relocat|mov))', ' or ', question)
     source, reason = 'standing rule', 'Used your standing application preference.'
     value = None
+    if (key == 'residence' and prefs.get(LOCATION) and field.type in ('text', 'textarea')
+            and re.search(r'\bare you (?:currently )?local to\b', question) and 'willing to work' in question
+            and re.search(r'\b(?:on[ -]?site|office|in[ -]person)\b', question)
+            and profile.get('city')):
+        return Answer(value=f"I’m based in {profile['city']} and willing to relocate to work on site.",
+                      source='review draft', reason='Check your location and willingness to relocate.')
     if rule.policy == 'interview':
         source, reason = 'profile.interview', 'Matched your saved interview answer.'
         if key in DISCLOSURES:
@@ -265,12 +307,14 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
                 return None
             if born <= today:
                 value = born.isoformat()
-        elif key == 'gpa' and not re.search(r'\b(?:minimum|at least|above|below|requirement|on a .* scale)\b', question):
+        elif key == 'gpa' and not re.search(r'\b(?:undergraduate|graduate|doctorate|major|high school|minimum|at least|above|below|requirement|on a .* scale)\b', question):
             value = gpa_choice(field, prefs.get(key))
         elif key == 'criminal_history':
             if type(prefs.get(key)) is bool and re.fullmatch(CRIMINAL, question):
                 value = _choice(field, 'Yes' if prefs[key] else 'No')
-        elif key in ('languages', 'preferred_name') and (saved := prefs.get(key)):
+        elif key == 'languages':
+            value = language_choice(field, prefs.get(key), question)
+        elif key == 'preferred_name' and (saved := prefs.get(key)):
             value = _choice(field, saved)
     elif key == 'website' and field.type in ('url', 'text', 'textarea') and re.fullmatch(
             r'(?:personal |linkedin(?: profile)? or )?website(?: url)?', question):
@@ -301,6 +345,8 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
         reason = 'Checked your application history for this employer.'
     elif key == 'salary':
         result = salary_answer(field, question, job, cfg)
+        if result.source == 'salary proposal':
+            return result
         if result.value:
             return result.model_copy(update={'source': source, 'needs_review': False})
     elif key == 'noncompete':

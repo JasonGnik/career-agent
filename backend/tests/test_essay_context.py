@@ -68,3 +68,22 @@ def test_auditor_cannot_release_a_draft_above_the_character_limit():
         return dict(supported_indices=[0])
 
     assert not write_materials(call, job, [fact], [field], include_letter=False, motivation_ids=['q'])[1]
+
+
+def test_short_citations_return_to_the_original_profile_id():
+    fact = dict(id='a' * 32, key='experience.qa.bullet', quote='I tested imports.')
+    job = dict(company='Pine', title='Engineer', description='Validate incoming data feeds.')
+    text = 'I want to help prevent missing reports. I tested imports.'
+
+    def call(step, context):
+        if step.name == 'draft_apply_answers':
+            ref = context['facts'][0]['id']
+            assert len(ref) < 12
+            return dict(responses=[dict(field_id='q', answer=dict(text=text, fact_ids=[ref]))])
+        assert step.name == 'check_apply_card'
+        return dict(supported_indices=[0])
+
+    _, answers, refs, _ = write_materials(call, job, [fact], [question('Why Pine?')],
+                                         include_letter=False, motivation_ids=['q'])
+    assert answers['q'].evidence == [fact]
+    assert refs[0]['fact_ids'] == [fact['id']]
