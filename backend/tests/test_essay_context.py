@@ -223,3 +223,22 @@ def test_retry_strengthened_bound_with_simpler_cited_example(monkeypatch):
     _, answers, refs, _ = write_materials(call, job, [fact], [question('What did you test?')], include_letter=False)
     assert answers['q'].value == 'I tested imports.' and answers['q'].needs_review
     assert refs == [dict(target='q', text='I tested imports.', fact_ids=['f'], review_issue='')]
+
+
+def test_interest_can_be_proposed_but_history_and_rankings_need_evidence():
+    from career_agent.deck_writing import narrative_issue
+
+    facts = ['I arranged deliveries and logged repairs.']
+    for text in ('I enjoy repairing vehicles.', 'My proudest accomplishment is this delivery.',
+                 'I’ve never driven a van.', 'That taught me how much the route matters.'):
+        assert narrative_issue('What motivates you?', text, facts)
+        assert not narrative_issue('What motivates you?', text, [text])
+    assert not narrative_issue('What motivates you?', 'I’d look forward to planning routes.', facts)
+
+
+def test_unnamed_project_timelines_cannot_be_combined_into_a_single_event():
+    from career_agent.deck_writing import narrative_issue
+
+    facts = ['I led a 9-month implementation.', 'During a 6-month launch, I closed tickets in 4 weeks.']
+    assert narrative_issue('What did you do?', 'I closed tickets in 4 weeks on a 9-month project.', facts)
+    assert not narrative_issue('What did you do?', 'I closed tickets in 4 weeks on a 6-month launch.', facts)
