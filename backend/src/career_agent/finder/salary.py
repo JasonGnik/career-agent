@@ -10,6 +10,11 @@ LABELS = re.compile(r'\b(?:for this (?:role|position)|the|is|of|a|an|at|per|base
                     r'|US\$|[$/:]', re.I)
 
 
+def normalize_pay_ranges(text):
+    return re.sub(rf'\bbetween\s+((?:(?:USD|CAD|EUR|GBP|US)\s*)?[$€£]?\s*{AMOUNT})\s+and\s+(?=[$€£]?\s*\d)',
+                  r'\1–', text, flags=re.I)
+
+
 def amount(value):
     number = float(value.lower().removesuffix('k').replace(',', ''))
     return number * 1000 if value.lower().endswith('k') else number

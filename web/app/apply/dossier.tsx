@@ -51,7 +51,7 @@ export function DossierHeader({job}: {job: Card['job']}) {
       </Detail> : <span>{locations[0] || 'Location unlisted'}{arrangement}</span>}
       <span><b>{pay}</b></span>
       {age && <span>{age}</span>}
-      {job.posting_level && job.posting_level.level !== 'Unknown' && <span>{levelLabel(job.posting_level)}</span>}
+      {job.posting_level && (job.posting_level.level !== 'Unknown' || job.posting_level.evidence) && <span>{levelLabel(job.posting_level)}</span>}
       {job.company_history_tags?.map(tag => <span className="company-warning" key={tag}>{tag}</span>)}
       {job.saved_in_other_searches?.map(name => <span key={name}>Saved in {name}</span>)}
     </div>
