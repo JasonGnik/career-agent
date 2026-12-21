@@ -466,3 +466,14 @@ def test_role_specific_assertions_need_posting_support():
     assert not stakeholder_issue(plan, ['Worked in finance.'], 'Coordinate finance and education teams.')
     assert not stakeholder_issue('I worked with finance and education teams.', ['Worked in finance.'], posting)
     assert not stakeholder_issue('I would track errors and if teams report them.', ['Fixed errors.'], posting)
+
+
+def test_creation_claim_uses_cited_implementation_for_the_same_object():
+    from career_agent.deck_writing import restore_action
+
+    facts = ['Implemented a routing service for the warehouse.']
+    draft = 'I built a routing service that handled returns.'
+    assert restore_action(draft, facts) == 'I implemented a routing service that handled returns.'
+    assert restore_action(draft, facts + ['Designed a routing service.']) == draft
+    for unchanged in ('I built a routing service prototype.', 'I built an alert system.'):
+        assert restore_action(unchanged, facts) == unchanged
