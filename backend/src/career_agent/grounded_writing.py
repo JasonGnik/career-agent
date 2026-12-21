@@ -18,6 +18,11 @@ def grounded_run(store, scope, job, inputs, rid, *, result_type, summary):
         store.finish(scope, rid, 'running', {'error_type': None})
     else:
         with store.db() as db:
+            if result_type == 'answer_draft' and str(job.get('id')).startswith('finder-'):
+                db.execute('BEGIN IMMEDIATE')
+                if not db.execute("SELECT 1 FROM records WHERE scope=? AND kind='apply_card' AND id=?",
+                                  (scope, job['id'])).fetchone():
+                    raise ValueError('Review card cleared')
             db.execute('INSERT INTO runs VALUES (?,?,?,?,?)', (rid, scope, 'running', json.dumps(payload), now()))
 
     replies = (checkpoint or {}).get('replies', {}) if result_type == 'answer_draft' else None

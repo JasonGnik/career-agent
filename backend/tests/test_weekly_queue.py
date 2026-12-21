@@ -612,7 +612,7 @@ def test_review_releases_intermediary_picks_and_only_marks_prior_applications(st
 def test_clear_found_jobs_releases_slots_and_allows_rediscovery(store):
     from fastapi.testclient import TestClient
     from career_agent.api import create_app
-    from career_agent.apply_deck import chicago_today
+    from career_agent.apply_deck import chicago_today, execute_deck
     from career_agent.finder.criteria import JobRecord
 
     today = chicago_today()
@@ -624,7 +624,7 @@ def test_clear_found_jobs_releases_slots_and_allows_rediscovery(store):
         for i in range(10):
             url = f'https://job-boards.greenhouse.io/acme/jobs/{i+1}'
             job = JobRecord(f'Company {i}', 'Engineer', 'Chicago, IL', url, today.isoformat(), 'Build tools.', 'public', '')
-            ids.append(backlog.save('fresh', job, url, job.company))
+            ids.append(backlog.save('fresh', job, url, job.company, employer=dict(ats='greenhouse', employer_url=url)))
         return ids
 
     first = discover()
@@ -633,10 +633,21 @@ def test_clear_found_jobs_releases_slots_and_allows_rediscovery(store):
     assert client.delete('/finder/backlog').status_code == 422
     assert client.delete('/finder/backlog?confirmed_count=9').status_code == 409
     current = store.claim()
+    claimed = store.claim()
+    with store.db() as db:
+        db.execute("INSERT INTO runs VALUES ('search',?,'running',?,?)", (SCOPE, json.dumps({'agent':'finder'}), now()))
     assert client.delete('/finder/backlog?confirmed_count=10').status_code == 409
     assert len(client.get('/apply-deck').json()['cards']) == 10
-    store.finish(SCOPE, current['id'], 'interrupted', {})
-    assert client.delete('/finder/backlog?confirmed_count=10').json() == {'cleared': 10}
+    store.finish(SCOPE, 'search', 'completed', {})
+    results = []
+
+    def read_form(posting):
+        results.append(client.delete('/finder/backlog?confirmed_count=10').json())
+        raise TimeoutError
+
+    execute_deck(store, current, reader=read_form)
+    assert results == [{'cleared': 10}]
+    execute_deck(store, claimed)
     store.recover()
     assert store.claim() is None
     deck = client.get('/apply-deck').json()
@@ -645,6 +656,39 @@ def test_clear_found_jobs_releases_slots_and_allows_rediscovery(store):
     second = discover()
     assert min(second) > max(first)
     assert sorted(queue_weekly_jobs(store, SCOPE, as_of=today, verify_live=lambda _: True)['picked']) == second
+
+
+def test_clear_cancels_drafts_and_releases_dry_runs_but_keeps_submissions(store):
+    from career_agent.apply_deck import clear_found_jobs, transition
+    from career_agent.finder.criteria import JobRecord
+
+    backlog = Backlog(store, SCOPE)
+    jobs = [JobRecord(f'Company {i}', 'Engineer', 'Chicago, IL', f'https://job-boards.greenhouse.io/acme/jobs/{i}',
+                      SUNDAY.isoformat(), '', 'public', '') for i in range(1, 6)]
+    for job, status in zip(jobs, ('ready', 'needs_you', 'needs_manual', 'dry_run_filled', 'submitted'), strict=True):
+        i = backlog.save('first', job, job.url, job.company)
+        with store.db() as db:
+            transition(db, SCOPE, dict(finder_id=i, job=vars(job)), status,
+                       accepted_at=now() if status not in ('ready', 'needs_you') else None,
+                       authorized_submit=status == 'submitted')
+    with store.db() as db:
+        for run_id, state, payload in [
+            ('draft', 'queued', dict(agent='draft_answers', finder_id=2, draft_run_id='retry')),
+            ('retry', 'queued', dict(agent='writing')),
+            ('writing', 'running', dict(agent='writing', job={'id': 'finder-3'})),
+            ('other', 'queued', dict(agent='writing', job={'id': 'independent'})),
+        ]:
+            db.execute('INSERT INTO runs VALUES (?,?,?,?,?)', (run_id, SCOPE, state, json.dumps(payload), now()))
+    history = store.all(SCOPE, 'application')
+    assert clear_found_jobs(store, SCOPE, 'default', 4) == 4
+    assert [card['status'] for card in store.all(SCOPE, 'apply_card')] == ['submitted']
+    assert store.all(SCOPE, 'application') == history
+    assert store.claim()['id'] == 'other'
+    assert store.claim() is None
+    assert store.get_run(SCOPE, 'writing')['status'] == 'interrupted'
+    for job in jobs[:-1]:
+        assert backlog.save('next', job, job.url, job.company) > 5
+    assert backlog.save('next', jobs[-1], jobs[-1].url, jobs[-1].company) is None
 
 
 def test_clear_preserves_history_other_searches_and_candidate_data(store):

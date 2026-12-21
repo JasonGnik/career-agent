@@ -143,6 +143,8 @@ class SubscriptionProvider:
             if not authenticated:
                 raise ValueError(CLI_SETUP[self.name][1])
             self.check_configuration()
+            if (self.store.get_run(self.scope, self.run_id) or {}).get('cleared_at'):
+                raise BudgetStop('Run cleared')
             self.store.event(self.scope, self.run_id, 'model_request', {**meta, 'tools': names})
             try:
                 reply, usage = self.invoke(prompt, schema, options)

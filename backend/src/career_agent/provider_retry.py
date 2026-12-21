@@ -5,7 +5,7 @@ from functools import cache
 
 from .config import settings
 from .providers import ProviderLimit
-from .store import ident, now
+from .store import ident, now, run_cleared
 
 
 def retry(store, scope, run_id, payload, error, provider):
@@ -20,6 +20,9 @@ def retry(store, scope, run_id, payload, error, provider):
     else:
         run_id = ident()
         with store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if run_cleared(db, scope, payload['draft_run_id']):
+                return
             db.execute('INSERT INTO runs VALUES (?,?,?,?,?)',
                        (run_id, scope, 'queued', json.dumps({**payload, **updates}), now()))
     store.event(scope, run_id, 'provider_limit', dict(retry_at=retry_at, delay_seconds=seconds))
@@ -34,13 +37,15 @@ def pending_draft(db, scope, job_id, provider):
 
 
 def request_after_prep(store, scope, card, *, priority=True):
-    from .apply_deck import can_draft
+    from .apply_deck import _find_card, can_draft
     if (card.get('offline') or not can_draft()
             or card['status'] not in ('preparing', 'ready', 'needs_you', 'awaiting_answer', 'needs_manual')):
         return
     provider = settings()['CAREER_MODEL_PROVIDER']
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
+        if not _find_card(db, scope, card['finder_id']):
+            return
         if not pending_draft(db, scope, card['finder_id'], provider):
             payload = dict(agent='draft_answers', finder_id=card['finder_id'], priority=priority,
                            draft_run_id=ident(), retry_provider=provider, depends_on=card.get('prep_run_id'))
