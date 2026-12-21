@@ -61,7 +61,6 @@ button:disabled { cursor: default; }
 
 .account-form { display: grid; width: min(380px, 100%); gap: 14px; overflow-wrap: anywhere; }
 .account-form > * { min-width: 0; }
-.account-links { display: flex; flex-wrap: wrap; justify-content: space-evenly; gap: 4px; }
 #password-help { margin-top: -10px; font-size: 14px; }
 .account-form h1 { margin-top: 16px; font-size: 40px; letter-spacing: -.04em; }
 .account-form input, .account-form select { width: 100%; display: block; margin-top: 6px; padding: 10px; }
