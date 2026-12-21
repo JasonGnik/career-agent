@@ -155,6 +155,8 @@ class JobRecord:
     department: str = ''
     source_location: str | None = None
     country_codes: tuple[str, ...] = ()
+    company_url: str = ''
+    company_linkedin_url: str = ''
 
     def __post_init__(self):
         if isinstance(self.skills, list):

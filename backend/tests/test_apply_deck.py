@@ -2234,7 +2234,7 @@ def test_review_queues_approved_edits_then_exposes_missing_labels(store, monkeyp
     assert reply.json() == {'status': 'filling'}
     assert client.post('/apply-deck/1/decision', json={**payload, 'anyway': True}).status_code == 409
     queued = client.get('/recruiters').json()
-    assert [(row['job_id'], row['company'], row['status']) for row in queued] == [('1', 'Example Studio', 'queued')]
+    assert [(row['job_id'], row['company'], row['status']) for row in queued] == [('1', 'Example Studio', 'needs_company')]
 
     def fill(_form, draft, _files, _hashes, _company, _shot, *, authorized, **_):
         assert not authorized
