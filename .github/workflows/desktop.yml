@@ -1,0 +1,143 @@
+name: Desktop builds
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/desktop.yml
+      - desktop/**
+      - scripts/desktop/**
+      - backend/pyproject.toml
+      - backend/uv.lock
+      - web/next.config.ts
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: mac
+            arch: arm64
+            executable: mac-arm64/Career Agent.app/Contents/MacOS/Career Agent
+          - runner: windows-2025
+            target: win
+            arch: x64
+            executable: win-unpacked/Career Agent.exe
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 65
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            desktop/package-lock.json
+            web/package-lock.json
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.13.8'
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Build the static UI and stage the native engine
+        env:
+          NEXT_PUBLIC_CAREER_DESKTOP: '1'
+        run: |
+          node -e "require('node:assert').equal(process.arch, '${{ matrix.arch }}')"
+          npm --prefix desktop ci
+          npm --prefix web ci
+          npm --prefix web run build
+          uv run --no-project --managed-python --python 3.12 python scripts/desktop/stage.py
+      - name: Set the tagged version
+        if: github.event_name == 'push'
+        run: |
+          [[ $GITHUB_REF_NAME =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          npm --prefix desktop pkg set "version=${GITHUB_REF_NAME#v}"
+      - name: Configure optional Developer ID signing
+        if: runner.os == 'macOS' && github.event_name == 'push'
+        env:
+          MAC_CERTIFICATE_BASE64: ${{ secrets.MAC_CERTIFICATE_BASE64 }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          if [[ -z $MAC_CERTIFICATE_BASE64 ]]; then
+            echo "No Developer ID certificate. Building an unsigned test artifact."
+            exit 0
+          fi
+          : "${MAC_CERTIFICATE_PASSWORD:?}" "${APPLE_ID:?}" "${APPLE_TEAM_ID:?}" "${APPLE_APP_SPECIFIC_PASSWORD:?}"
+          keychain="$RUNNER_TEMP/career.keychain-db"
+          password=$(openssl rand -hex 32)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 5400 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
+          echo "$MAC_CERTIFICATE_BASE64" | base64 -D > "$RUNNER_TEMP/career.p12"
+          security import "$RUNNER_TEMP/career.p12" -k "$keychain" -P "$MAC_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain"
+          xcrun notarytool store-credentials career-ci --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD"
+          echo CAREER_NOTARY_PROFILE=career-ci >> "$GITHUB_ENV"
+      - name: Build installer and update feed
+        run: npm --prefix desktop run dist -- --${{ matrix.target }} --${{ matrix.arch }}
+      - name: Smoke test packaged app
+        timeout-minutes: 5
+        run: |
+          node desktop/smoke.cjs "$PWD/desktop/dist/${{ matrix.executable }}" | tee smoke.txt
+          uv run --no-project --managed-python --python 3.12 python - <<'PY' | tee -a smoke.txt
+          from pathlib import Path
+          dist = Path("desktop/dist")
+          app = dist / "${{ matrix.executable }}".split("/")[0]
+          print("Installed bytes", sum(p.stat().st_size for p in app.rglob("*") if p.is_file() and not p.is_symlink()))
+          for suffix in (["dmg", "zip"] if "${{ matrix.target }}" == "mac" else ["exe"]):
+              package, = dist.glob("*." + suffix)
+              print(package.name, "download bytes", package.stat().st_size)
+          assert list(dist.glob("latest*.yml")), "Missing update metadata"
+          PY
+          cat smoke.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.target }}-${{ matrix.arch }}
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/*.dmg
+            desktop/dist/*.zip
+            desktop/dist/*.blockmap
+            desktop/dist/latest*.yml
+
+  draft:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: packages
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "Career Agent $GITHUB_REF_NAME (draft)" \
+            --notes "For testing only. Windows is unsigned. Verify Mac signing and notarization before distribution." \
+            packages/*
