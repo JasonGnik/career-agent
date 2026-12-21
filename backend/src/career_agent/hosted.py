@@ -198,7 +198,7 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
                 await cloud.request('POST', '/auth/v1/logout?scope=local', login.bearer)
             except (HTTPException, httpx.HTTPError):
                 logger.warning('Remote sign-out unavailable. Local session revoked.')
-            return {}
+            return {'checkpoint_pending': tenant.warning} if desktop else {}
         if desktop and action in ('start', 'backup'):
             return await workspace('start' if action == 'start' else 'save', request)
         actions = ('login', 'register', 'verify', 'recover', 'reset', 'resend', 'migrate') if desktop else ('login', 'register')

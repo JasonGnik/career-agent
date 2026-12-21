@@ -135,6 +135,7 @@ def test_offline_refresh_keeps_worker_and_logout_waits_for_active_request(tmp_pa
 
         async def save(self, *args):
             saves.append(closed.is_set())
+            raise HTTPException(503, "offline")
 
         async def request(self, *args):
             pass
@@ -162,3 +163,4 @@ def test_offline_refresh_keeps_worker_and_logout_waits_for_active_request(tmp_pa
         assert request.result().text == 'done'
         assert logout.result().is_success and closed.is_set()
         assert saves[-1]
+        assert logout.result().json()["checkpoint_pending"] is True

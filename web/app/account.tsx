@@ -13,8 +13,10 @@ export function AccountMenu() {
   if (!name) return null;
   return <>{error && <span role="alert">Could not sign out. Try again.</span>}
     <button className="account-menu" onClick={async () => {
+      let destination = signInPage;
       try {
-        await api('/account/logout', { method: 'POST' });
+        const result = await api<{ checkpoint_pending?: boolean }>('/account/logout', { method: 'POST' });
+        if (desktop && result.checkpoint_pending) destination += '&backup-pending';
       } catch {
         setError(true);
         return;
@@ -22,7 +24,7 @@ export function AccountMenu() {
       const tabs = new BroadcastChannel('career-account');
       tabs.postMessage('logout');
       tabs.close();
-      window.location.replace(signInPage);
+      window.location.replace(destination);
     }}>{name} · Sign out</button></>;
 }
 
@@ -56,7 +58,10 @@ export function AccountGate({ children }: { children: ReactNode }) {
   useEffect(() => {
     const tabs = new BroadcastChannel('career-account');
     tabs.onmessage = () => window.location.replace(signInPage);
-    if (desktop && location.search === '?sign-in') choose('login');
+    const query = new URLSearchParams(location.search);
+    if (desktop && query.has('sign-in')) choose('login', query.has('backup-pending')
+      ? 'Signed out. The latest changes are only on this computer. Sign in here and retry backup in Settings when searches finish.'
+      : '');
     api<Account>('/account').then(activate).catch(e => {
       if (!(e instanceof ApiError && e.status === 401)) setError('Cannot reach the account server. Try again.');
     }).finally(() => setBusy(false));
