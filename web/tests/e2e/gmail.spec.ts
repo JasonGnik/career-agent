@@ -52,6 +52,7 @@ test('Gmail switches to Composio only after verifying the new account during onb
     r.fulfill({ contentType: 'text/html', body: '<button>Allow read-only access</button>' }));
   await page.goto('/interview#provider');
   const gmail = page.getByRole('region', { name: 'Gmail' });
+  await gmail.getByRole('button', { name: 'Replace Gmail account' }).click();
   await gmail.getByText('Connection options').click();
   await gmail.getByRole('radio', { name: 'Composio' }).check();
   await expect(gmail.getByText(/Direct OAuth stays active/)).toBeVisible();
@@ -61,8 +62,26 @@ test('Gmail switches to Composio only after verifying the new account during onb
   ]);
   await consent.getByRole('button', { name: 'Allow read-only access' }).click();
   settings.gmail_provider = 'composio';
-  await expect(gmail.getByRole('button', { name: 'Reconnect Gmail' })).toBeVisible();
+  await expect(gmail.getByRole('button', { name: 'Replace Gmail account' })).toBeVisible();
   await page.goto('/settings#gmail');
+  await gmail.getByRole('button', { name: 'Replace Gmail account' }).click();
   await expect(gmail.getByRole('radio', { name: 'Composio' })).toBeChecked();
   await expect(gmail.getByText(/Messages and codes pass through Composio/)).toBeVisible();
+});
+
+test('Gmail keeps setup hidden until replacement, even without a setup file', async ({ page }) => {
+  await page.route('**/api/**', r => r.abort());
+  await page.route('**/api/settings', r => r.fulfill({ json: {
+    ...settingsDefaults, gmail_connected: true, gmail_configured: false,
+  } }));
+  await page.goto('/settings');
+  const gmail = page.getByRole('region', { name: 'Gmail' });
+  await expect(gmail.getByText('Connected', { exact: true })).toBeVisible();
+  const setup = gmail.getByLabel('Choose your Google setup file');
+  await expect(setup).toHaveCount(0);
+  await gmail.getByRole('button', { name: 'Replace Gmail account' }).click();
+  await expect(setup).toBeVisible();
+  await gmail.getByRole('button', { name: 'Cancel' }).click();
+  await expect(setup).toHaveCount(0);
+  await expect(gmail.getByText('Connected', { exact: true })).toBeVisible();
 });

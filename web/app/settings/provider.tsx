@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api } from '../api';
 
 const accounts = !!process.env.NEXT_PUBLIC_CAREER_ACCOUNTS;
@@ -8,6 +8,9 @@ const dashboards = {
   openai: { name: 'OpenAI Platform', url: 'https://platform.openai.com/api-keys', action: 'Create new secret key' },
   gemini: { name: 'Google AI Studio', url: 'https://aistudio.google.com/apikey', action: 'Create API key' },
 };
+
+const keyNames = { anthropic: providers.anthropic, openai: providers.openai, gemini: providers.gemini, meta_model: 'Meta Muse' };
+type KeyName = keyof typeof keyNames;
 
 export type Settings = {
   answer_provider?: 'anthropic' | 'meta';
@@ -61,7 +64,7 @@ function CliStatus() {
   }, []);
   if (!codes) return <p className="cli-loading" aria-hidden />;
   return <p>{(['codex', 'claude'] as const).map(name =>
-    <span key={name} style={{display:'block'}}>{providers[name]} · {
+    <span key={name} className={codes[name] === 'ok' ? 'connected' : ''} style={{display:'block'}}>{providers[name]} · {
       codes[name] === 'ok' ? 'Signed in' : codes[name] === 'missing_cli' ? 'Not installed' :
       codes[name] === 'unauthenticated_cli' ? 'Sign in required' : 'Check connection'
     }</span>)}</p>;
@@ -72,6 +75,80 @@ type Feedback = { ok: boolean; message: string };
 type BrowserProvider = 'anthropic' | 'codex';
 type SignIn = { provider: BrowserProvider; id: string; url: string };
 type SignInStart = { status: 'signed_in' } | ({ status: 'pending' } & Omit<SignIn, 'provider'>);
+
+function ApiKeys({ settings, provider, disabled, submit }: {
+  settings: Settings;
+  provider: Settings['model_provider'];
+  disabled: boolean;
+  submit: (key: KeyName, value: string, connect: boolean) => Promise<void>;
+}) {
+  const [editing, setEditing] = useState<KeyName>();
+  const [error, setError] = useState('');
+  const [savedMessage, setSavedMessage] = useState('');
+  const trigger = useRef<HTMLButtonElement | null>(null);
+
+  const connect = editing === provider && settings.live_enabled && !settings.locked.includes('model_provider');
+
+  function close() {
+    setEditing(undefined);
+    setError('');
+    requestAnimationFrame(() => trigger.current?.focus());
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const key = new FormData(event.currentTarget).get('key');
+    if (!editing || typeof key !== 'string' || !key.trim()) return;
+    setError('');
+    try {
+      await submit(editing, key.trim(), connect);
+      setSavedMessage(connect ? `${keyNames[editing]} connected.` : `${keyNames[editing]} key saved.`);
+      close();
+    } catch (cause) {
+      setError((cause as Error).message);
+    }
+  }
+
+  return <fieldset className="api-keys" disabled={disabled}>
+    <legend>API keys</legend>
+    {(Object.keys(keyNames) as KeyName[]).map(name => {
+      const saved = settings[`${name}_key_set`];
+      const managed = settings.locked.includes(`${name}_api_key`) || settings.read_only;
+      const label = keyNames[name];
+      const dashboard = name !== 'meta_model' && dashboards[name];
+      const action = saved ? 'Replace' : 'Add';
+      return <div className="api-key" role="group" aria-label={label + ' API key'} key={name}>
+        <span>{label}{name === 'meta_model' && <small>Ember 1.1</small>}</span>
+        <strong aria-live="polite" className={saved ? 'connected' : ''}>{saved ? 'Key set' : 'Not set'}</strong>
+        {managed ? <span className="managed">Managed</span> :
+          <button type="button" aria-label={`${action} ${label} key`} aria-expanded={editing === name}
+            onClick={event => {
+              if (editing === name) return close();
+              trigger.current = event.currentTarget;
+              setSavedMessage('');
+              setError('');
+              setEditing(name);
+            }}>{action}</button>}
+        {editing === name && <form className="settings-fields" onSubmit={save}
+          onKeyDown={e => { if (e.key === 'Escape' && !disabled) close(); }}>
+          {dashboard && <p><a href={dashboard.url} target="_blank" rel="noreferrer">Open {dashboard.name}</a> and choose <strong>{dashboard.action}</strong>.</p>}
+          {name === 'gemini' && <p>Use a project with active Google Cloud billing for résumé and profile data. <a href="https://aistudio.google.com/docs/terms#data-use-unpaid" target="_blank" rel="noreferrer">Google’s terms</a></p>}
+          {name === 'meta_model' && <p>Saving this key keeps your current Review answer provider.</p>}
+          {name === 'anthropic' && settings.anthropic_console_connected && <p>Saving an API key replaces your Claude Console sign-in.</p>}
+          <label>{name === 'meta_model' ? 'Meta API key' : label + ' connection code'}
+            <input name="key" type="password" autoFocus required pattern="\S+" autoComplete="new-password" spellCheck={false} placeholder="Paste API key" />
+          </label>
+          <div className="settings-actions">
+            <button type="submit">{connect ? `Connect ${label}` : 'Save key'}</button>
+            <button type="button" onClick={close}>Cancel</button>
+          </div>
+          {error && <p role="alert">{error}</p>}
+        </form>}
+      </div>;
+    })}
+    {savedMessage && <p role="status">{savedMessage}</p>}
+  </fieldset>;
+}
 
 export function ProviderForm({ settings, onSettings }: { settings: Settings; onSettings: (result: Settings) => void }) {
   const [answerProvider, setAnswerProvider] = useState(settings.answer_provider ?? 'anthropic');
@@ -124,6 +201,20 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
     };
   }, [signIn, provider, onSettings]);
 
+  async function saveKey(key: KeyName, value: string, connect: boolean) {
+    setFeedback(undefined);
+    setBusy(connect ? 'connect' : 'save');
+    try {
+      const result = await api<Settings>(connect ? '/settings/connect' : '/settings', {
+        method: connect ? 'POST' : 'PATCH',
+        body: JSON.stringify({ [`${key}_api_key`]: value, model_provider: connect ? key : undefined }),
+      });
+      onSettings(result);
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -136,7 +227,7 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
     const changes: Record<string, string | number> = {};
     for (const [key, value] of new FormData(form)) {
       if (typeof value !== 'string' || !value.trim()) continue;
-      if (action !== 'save' && key !== 'model_provider' && key !== apiProvider + '_api_key') continue;
+      if (action !== 'save' && key !== 'model_provider') continue;
       if (key === 'answer_provider' && value === (settings.answer_provider ?? 'anthropic')) continue;
       if (key === 'answer_effort' && value === (settings.answer_effort ?? 'low')) continue;
       changes[key] = key.endsWith('_usd') || key.endsWith('_rate') ? Number(value) : value.trim();
@@ -149,7 +240,6 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
         const result = await api<SignInStart>(`/settings/${browserProvider}/sign-in`, { method: 'POST' });
         if (result.status === 'pending') {
           if (popup && !popup.closed) popup.location.replace(result.url);
-          form.querySelectorAll<HTMLInputElement>('input[type=password]').forEach(input => { input.value = ''; });
           setSignIn({ ...result, provider: browserProvider });
           return;
         }
@@ -163,7 +253,6 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
         const result = action === 'save'
           ? await api<Settings>('/settings', { method: 'PATCH', body })
           : await api<Settings>('/settings/connect', { method: 'POST', body });
-        form.querySelectorAll<HTMLInputElement>('input[type=password]').forEach(input => { input.value = ''; });
         onSettings(result);
         setProvider(result.model_provider);
         setFeedback({ ok: true, message: action === 'save' ? 'Settings saved' : `${providers[provider!]} connected.` });
@@ -184,12 +273,14 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
     </label>;
   }
 
-  return <form id="models" className="settings-panel" onSubmit={submit} onChange={() => setFeedback(undefined)}>
+  return <section id="models" className="settings-panel">
     <h2>Models &amp; spending</h2>
     {settings.model_provider && <strong>Active provider · {providers[settings.model_provider]}</strong>}
+    {settings.anthropic_console_connected && <strong className="connected">Claude Console connected</strong>}
+    <ApiKeys key={`keys-${provider}`} settings={settings} provider={provider} disabled={!!busy || !!signIn} submit={saveKey} />
     {!accounts && <CliStatus key={settings.model_provider} />}
     {settings.locked.length > 0 && <p>Disabled fields are managed by your environment.</p>}
-    <fieldset className="settings-fields" disabled={!!busy}>
+    <form onSubmit={submit} onChange={() => setFeedback(undefined)}><fieldset className="settings-fields" disabled={!!busy}>
       <fieldset className="provider" disabled={locked('model_provider')}>
         <legend>Model provider</legend>
         {(Object.keys(providers) as (keyof typeof providers)[]).filter(value =>
@@ -222,22 +313,14 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
           <p><a href="https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart" target="_blank" rel="noreferrer">Install the Anthropic CLI</a> on this machine, then reload Settings.</p>
         </details>}
       </>}
-      {apiProvider && <>
-        <p>{activeConnection ? 'Connection saved on this machine. To replace it, paste a new code below.' : 'Open your provider’s dashboard to get a connection code.'}</p>
-        <p><a href={dashboards[apiProvider].url} target="_blank" rel="noreferrer">Open {dashboards[apiProvider].name}</a></p>
-        <p>Choose <strong>{dashboards[apiProvider].action}</strong>, copy the code shown, and paste it here.</p>
-        {apiProvider === 'gemini' && <p>Use a project with active Google Cloud billing for résumé and profile data. <a href="https://aistudio.google.com/docs/terms#data-use-unpaid" target="_blank" rel="noreferrer">Google’s terms</a></p>}
-        <label>{providers[apiProvider]} connection code
-          <input key={apiProvider} name={`${apiProvider}_api_key`} type="password" autoComplete="new-password"
-            disabled={locked(`${apiProvider}_api_key`)} placeholder={saved ? 'Set' : 'Paste code'} />
-        </label>
-      </>}
-      <div className="settings-actions">
-        <button type="submit" value="connect" formNoValidate disabled={!provider || settings.read_only || !!signIn}>
-          {busy === 'connect' ? 'Connecting…' : activeConnection ? 'Check and save connection' : `Connect ${provider ? providers[provider] : 'AI'}`}
-        </button>
-        {!apiProvider && <button type="submit" value="test" formNoValidate>{busy === 'test' ? 'Testing…' : 'Test connection'}</button>}
-      </div>
+      {apiProvider && !saved && !consoleConnected
+        ? <p>Add your {providers[apiProvider]} key above to connect.</p>
+        : <div className="settings-actions">
+          {!activeConnection && <button type="submit" value="connect" formNoValidate disabled={!provider || settings.read_only || !!signIn}>
+            {busy === 'connect' ? 'Connecting…' : apiProvider ? `Use ${providers[apiProvider]}` : `Connect ${provider ? providers[provider] : 'AI'}`}
+          </button>}
+          {(!apiProvider || activeConnection) && <button type="submit" value="test" formNoValidate>{busy === 'test' ? 'Testing…' : 'Test connection'}</button>}
+        </div>}
       {signIn && <p role="status">Complete sign-in in your browser. <a href={signIn.url} target="_blank" rel="noreferrer">
         Continue to {signIn.provider === 'codex' ? 'ChatGPT' : 'Claude Console'}</a></p>}
       <details>
@@ -252,18 +335,14 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
             </select>
           </label>
           <p>Review sends your profile, saved facts, résumé, interview answers and form questions to this provider. Saved facts can include your birth date.</p>
-          {answerProvider === 'meta' ? <>
-            <label>Meta API key
-              <input name="meta_model_api_key" type="password" autoComplete="new-password"
-                disabled={locked('meta_model_api_key')} placeholder={settings.meta_model_key_set ? 'Set' : 'Paste key'} />
-            </label>
+          {answerProvider === 'meta' ?
             <label>Reasoning effort
               <select name="answer_effort" disabled={locked('answer_effort')} defaultValue={settings.answer_effort ?? 'low'}>
                 <option value="low">Low</option>
                 <option value="medium">Medium</option>
               </select>
             </label>
-          </> : <p>{settings.anthropic_key_set ? 'Uses your saved Anthropic API key.' :
+          : <p>{settings.anthropic_key_set ? 'Uses your saved Anthropic API key.' :
             'Save an Anthropic API key above to enable Haiku for Review.'}</p>}
         </div>
         <p>The app uses $1 per run and $10 total by default for API providers.</p>
@@ -286,6 +365,6 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
         ? 'Your provider can read your résumé and interview answers to prepare your profile and draft applications.'
         : 'Your environment has disabled provider calls.'}</p>
       {feedback && <p role={feedback.ok ? 'status' : 'alert'}>{feedback.message}</p>}
-    </fieldset>
-  </form>;
+    </fieldset></form>
+  </section>;
 }
