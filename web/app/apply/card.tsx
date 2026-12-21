@@ -219,7 +219,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
       const target = e.target;
       const bounds = article.current?.getBoundingClientRect();
       if (e.repeat || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || e.isComposing || factBusy ||
-          (target instanceof HTMLElement && target.closest('input,textarea,select,[contenteditable=true],dialog'))) return;
+          document.querySelector('dialog[open]') ||
+          (target instanceof HTMLElement && target.closest('input,textarea,select,[contenteditable=true]'))) return;
       if (e.key === 'Escape') {
         if (skipping) setSkipping(false);
         else if (panel) {setPanel(undefined); article.current?.focus();}

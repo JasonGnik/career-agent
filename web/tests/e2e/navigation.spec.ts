@@ -157,7 +157,14 @@ test('Find recruiter checks one saved job without approving it or enabling autom
   await dialog.getByRole('button', {name: 'Check employer'}).click();
   await expect(dialog).toContainText('couldn’t verify');
   await expect(dialog.getByRole('button', {name: 'Copy draft'})).toHaveCount(0);
+  // When Tab leaves the last modal control, Chromium routes shortcuts through the document body.
+  await dialog.getByRole('button', {name: 'Try again'}).focus();
+  await page.keyboard.press('Tab');
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+  await page.keyboard.press('y');
+  await page.keyboard.press('a');
   await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', {name: 'Application answers'})).toHaveAttribute('aria-pressed', 'false');
   await expect(page.getByRole('switch', {name: 'Auto recruiter outreach'})).not.toBeChecked();
   await expect(page.getByRole('article')).toContainText('Backend Engineer');
   expect(calls).toEqual(['', 'example.test']);
