@@ -23,6 +23,7 @@ from .review_drafts import review_draft
 from .profile_projection import project_application, usable
 from .answer_sheet import fact_sheet, form_questions
 from .application_judgment import normalize
+from .intake_claims import normalize_edit, valid_value
 from .applications import _write
 from .ats_drafting import Answer, Draft, outside_applicant_section
 from .ats_education import ashby_education_fields, ashby_education_part, prepare_education
@@ -1248,7 +1249,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             if isinstance(value, list) != (f.type == 'multi_select') and value is not None:
                 raise ValueError('Invalid answer type.')
             if isinstance(value, str):
-                value = value.strip()
+                value = normalize_edit(f, value)
             if value and f.file_upload:
                 if not re.fullmatch('[0-9a-f]{64}', value):
                     raise ValueError('Choose a local PDF for this field.')
@@ -1278,7 +1279,10 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             if prior['source'] == 'model draft' and prior['value']:
                 card.setdefault('original_drafts', {})[key] = prior['value']
             edits[key] = value
-            if not value and prior['source'] in SENSITIVE_PROPOSALS:
+            if value and f.type == 'date' and not valid_value(f, value):
+                answers[key] = Answer(value=value, source='job_answer',
+                                      reason='Saved your text. Enter a complete date before approving.').model_dump()
+            elif not value and prior['source'] in SENSITIVE_PROPOSALS:
                 answers[key] = Answer(source=prior['source'], reason='Choose your own answer for this question.').model_dump()
             else:
                 answers[key] = standard(value or None, 'Explicit answer for this job.', 'job_answer').model_dump()

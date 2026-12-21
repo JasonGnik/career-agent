@@ -116,7 +116,7 @@ def needs_confirmation(field, answer):
         return False
     # Drafting reuses confirmed source names for automatic declines and pay estimates.
     if source == 'job_answer' and answer.get('value'):
-        return answer.get('reason') == 'Required survey decline option.'
+        return answer.get('reason') == 'Required survey decline option.' or field.type == 'date' and answer.get('needs_review')
     if automatic_salary(answer):
         return True
     if (field.type in CHOICE_TYPES and (not answer.get('value') or source == CHOICE_PROPOSAL)

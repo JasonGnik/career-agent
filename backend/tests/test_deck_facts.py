@@ -831,3 +831,15 @@ def test_shared_tool_choices_are_mapped_by_label(client):
         i = card['finder_id']
         assert card['answers']['story']['value'] == [f'Editor-{i}', f'Terminal-{i}']
         assert not card['confirmation_ids']
+
+
+def test_partial_date_is_editable_until_the_candidate_supplies_a_day(client):
+    add_card(client.app.state.store, 1, 'What is your ideal start date?', 'date')
+    for version, typed, stored, incomplete in ((1, ' jnauary ', 'January', True),
+                                                (2, 'January 8, 2029', '2029-01-08', False)):
+        client.post('/apply-deck/1/decision', json={
+            'action': 'save', 'version': version, 'edits': {'story': typed}}).raise_for_status()
+        card = client.get('/apply-deck/1/detail').json()
+        assert card['answers']['story']['value'] == stored
+        assert card['answers']['story']['needs_review'] is incomplete
+        assert ('story' in card['confirmation_ids']) is incomplete

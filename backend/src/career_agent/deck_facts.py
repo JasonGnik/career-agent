@@ -8,12 +8,12 @@ from pydantic import Field
 
 from .answer_facts import FACT_PREFIX, fact_key
 from .application_judgment import normalize
-from .apply_deck import (KIND, _card, app_id, can_write_drafts, missing, prepared_review_form,
+from .apply_deck import (KIND, _card, app_id, can_write_drafts, decide, missing, prepared_review_form,
                          review_profile, transition, web_fill_supported)
 from .ats_schema import ApplicationForm, FormField
 from .claim_checker import Step, check_document, sentence_texts
 from .company_intake import is_company_prompt
-from .intake_claims import LINKEDIN_KEY, intake_key, shared_key, valid_value
+from .intake_claims import LINKEDIN_KEY, intake_key, normalize_edit, shared_key, valid_value
 from .deck_answers import (answer_memory, eligibility_country, memory_key, model_question, qualification_key, remembered_choice, requisition_key,
                            response_draft, response_key, response_storage_key, review_question_ids, scoped_response_key)
 from .deck_age import BIRTH_KEY, age_requirement
@@ -250,7 +250,7 @@ def save_fact(store, scope, finder_id, version, field_id, choice=None, raw_thoug
     job = card['job']
     key = intake_key(field, job, key)
     if edited_answer is not None:
-        if choice is not None or raw_thoughts is not None or not model_question(field, job, {}, from_notes=True):
+        if choice is not None or raw_thoughts is not None or options or not edited_answer.strip():
             raise FactError('Save a single answer to an open-ended question.')
         text = quote = edited_answer.strip()
     elif choice is not None:
@@ -261,7 +261,7 @@ def save_fact(store, scope, finder_id, version, field_id, choice=None, raw_thoug
         quote = (raw_thoughts or '').strip()
         if options or not quote:
             raise FactError('Choose an answer or add your thoughts.')
-        if key == LINKEDIN_KEY:
+        if key == LINKEDIN_KEY or not model_question(field, job, {}, from_notes=True):
             text = quote
         else:
             try:
@@ -272,8 +272,17 @@ def save_fact(store, scope, finder_id, version, field_id, choice=None, raw_thoug
                 raise FactError('Could not draft and check this answer. Check your provider in Settings and retry.') from exc
             card['answer_draft_run_id'] = run_id
             card['cost_usd'] = card.get('cost_usd', 0) + store.run_cost(scope, run_id)['estimated_usd']
+    if not options:
+        text = normalize_edit(field, text)
     if not valid_value(field, text):
-        raise FactError('Check the answer format in the interview.')
+        if key == LINKEDIN_KEY:
+            raise FactError('Enter a LinkedIn profile URL.')
+        # Keep free text on this card until it can safely become a reusable fact.
+        try:
+            decide(store, scope, finder_id, action='save', version=version, edits={field_id: text})
+        except ValueError as exc:
+            raise FactError('This card changed. Reload your applications.') from exc
+        return {'answer': text}
     key = response_storage_key(field, job, key, text, quote)
     if not key:
         raise FactError('Save this answer on the application card.')
