@@ -18,6 +18,11 @@ OTHER_URL = 'https://www.linkedin.com/in/recruiter-placeholder'
 FIXTURE = Path(__file__).parent / 'fixtures' / 'monid_people_contract.json'
 
 
+@pytest.fixture(autouse=True)
+def fixture_key(monkeypatch):
+    monkeypatch.setenv('MONID_API_KEY', 'fixture-only')
+
+
 def connected(tmp_path):
     store = Store(tmp_path)
     store.put(SCOPE, 'settings', 'recruiter_lookup', {'enabled': True})
@@ -56,7 +61,8 @@ def test_yes_enqueues_once_and_off_switch_pauses(tmp_path):
         enqueue(store, SCOPE, 1, JOB, db=db)
         enqueue(store, SCOPE, 1, {**JOB, 'title': 'Another role'}, db=db)
     assert list_lookups(store, SCOPE) == [{'job_id': '1', 'company': JOB['company'], 'job_title': JOB['title'],
-                                           'status': 'queued', 'contacts': [], 'shared_background': []}]
+                                           'status': 'queued', 'contacts': [], 'shared_background': [],
+                                           'calls': 0, 'cost_usd': 0}]
     assert list_lookups(store, 'another-workspace') == []
     store.put(SCOPE, 'settings', 'recruiter_lookup', {'enabled': False})
     assert lookup_view(store, SCOPE, 1)['status'] == 'paused'
@@ -65,6 +71,7 @@ def test_yes_enqueues_once_and_off_switch_pauses(tmp_path):
 
 def test_lookup_ranks_relevant_employer_checks_profile_and_reuses_queries(tmp_path):
     store = connected(tmp_path)
+    store.put(SCOPE, 'settings', 'recruiter_lookup', {'enabled': True, 'verify_work_email': True})
     recording = json.loads(FIXTURE.read_text())
     calls = Counter()
 
@@ -97,6 +104,7 @@ def test_lookup_ranks_relevant_employer_checks_profile_and_reuses_queries(tmp_pa
 
 def test_reroutes_from_stale_employer_to_hiring_manager(tmp_path):
     store = connected(tmp_path)
+    store.put(SCOPE, 'settings', 'recruiter_lookup', {'enabled': True, 'verify_work_email': True})
     enqueue(store, SCOPE, 1, JOB)
     manager_url = 'https://www.linkedin.com/in/manager-placeholder'
     attempted = []
@@ -173,19 +181,17 @@ def test_sticky_daily_and_rolling_rate_limits(tmp_path):
     stamp = datetime(2026, 12, 17, 23, 59, 45, tzinfo=UTC).timestamp()
     worker = RecruiterWorker(store, SCOPE, clock=lambda: stamp)
     for _ in range(30):
-        worker.reserve('jobs')
         worker.reserve(SEARCH)
     for _ in range(20):
         worker.reserve(PROFILE)
     for _ in range(3):
         worker.reserve(EMAIL)
     worker = RecruiterWorker(store, SCOPE, clock=lambda: stamp)
-    for tool, delay in [('jobs', 15), (SEARCH, 15), (PROFILE, 3600), (EMAIL, 60)]:
+    for tool, delay in [(SEARCH, 15), (PROFILE, 3600), (EMAIL, 60)]:
         with pytest.raises(WaitForBudget) as exc:
             worker.reserve(tool)
         assert exc.value.retry_at - stamp == delay
     stamp += 15
-    worker.reserve('jobs')
     with pytest.raises(WaitForBudget):
         worker.reserve(EMAIL)
     with pytest.raises(WaitForBudget):
@@ -274,7 +280,7 @@ def test_auth_failure_pauses_all_jobs_until_reconnect_without_dropping_them(tmp_
     assert [row['status'] for row in list_lookups(store, SCOPE)] == ['paused', 'paused']
     worker.connection_state(None)
     with api_for(lambda req: envelope(request_payload(req)[0], status=404)) as client:
-        for _ in range(6):
+        for _ in range(2):
             assert worker.tick(MonidPeople(client))
     assert [row['status'] for row in list_lookups(store, SCOPE)] == ['no_match', 'no_match']
 
@@ -295,3 +301,105 @@ def test_shared_employer_needs_evidence_that_work_ended():
     assert shared_evidence(profile, background, 'Example Studio') == ['Shared past employer: Prior Studio.']
     profile['experience'][0]['isCurrent'] = True
     assert shared_evidence(profile, background, 'Example Studio') == []
+
+
+def test_outreach_is_opt_in_and_disconnecting_prevents_queueing(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from career_agent.api import create_app
+
+    client = TestClient(create_app(tmp_path))
+    path = '/recruiters/preferences'
+    store = Store(tmp_path)
+    state = client.put(path, json={'enabled': True})
+    assert state.json()['connected'] and state.json()['enabled'] and 'fixture-only' not in state.text
+    monkeypatch.delenv('MONID_API_KEY')
+    assert not client.get(path).json()['enabled']
+    assert client.put(path, json={'enabled': True}).status_code == 409
+    enqueue(store, SCOPE, 1, JOB)
+    assert list_lookups(store, SCOPE) == []
+
+
+def test_search_once_per_company_across_restarts_draft_per_job(tmp_path):
+    from fastapi.testclient import TestClient
+    from career_agent.api import create_app
+
+    store = connected(tmp_path)
+    with store.db() as db:
+        for key, value in [('identity.first_name', 'Rae'), ('skills.python', 'Python')]:
+            db.execute("""INSERT INTO profile_facts VALUES (?,?,?,?,?,
+                'user_edit','synthetic',?,1,'active',?,?)""",
+                (key, SCOPE, key.split('.')[0], key, json.dumps(value), value, now(), now()))
+    calls = []
+    recording = json.loads(FIXTURE.read_text())['calls'][SEARCH]
+    def transport(request):
+        calls.append(request_payload(request))
+        return httpx.Response(200, json=recording['response'])
+
+    with api_for(transport) as client:
+        for i, job in enumerate([{**JOB, 'description': 'Python required.'},
+                                 {**JOB, 'title': 'Product Designer'}]):
+            enqueue(store, SCOPE, i, job)
+            worker = RecruiterWorker(store, SCOPE)
+            assert worker.tick(MonidPeople(client))
+            assert not worker.tick(MonidPeople(client))
+    assert calls == [(SEARCH, recording['input'])]
+    first, second = (lookup_view(store, SCOPE, key) for key in (0, 1))
+    assert first['cost_usd'] == second['cost_usd'] == 0
+    assert first['calls'] == 1 and second['calls'] == 0
+    assert first['contacts'][0]['linkedin_url'] == URL
+    assert second['contacts'][0]['linkedin_url'] == OTHER_URL
+    draft = first['contacts'][0]['draft']
+    assert draft.startswith('Hi Taylor,') and 'Backend Platform Engineer' in draft
+    assert 'Example Studio' in draft and 'Python' in draft and draft.endswith('Rae')
+    assert 'Product Designer' in second['contacts'][0]['draft']
+    assert 'Python' not in second['contacts'][0]['draft']
+    state = TestClient(create_app(tmp_path)).get('/recruiters/preferences').json()
+    assert state['searches_used'] == 1 and state['search_limit'] == 30
+
+
+def test_cap_blocks_new_searches_but_cached_contacts_still_work(tmp_path):
+    store = connected(tmp_path)
+    stamp = datetime(2026, 12, 17, 23, 59, 45, tzinfo=UTC).timestamp()
+    worker = RecruiterWorker(store, SCOPE, clock=lambda: stamp)
+    for _ in range(29):
+        worker.reserve(SEARCH)
+    calls = []
+    def transport(request):
+        calls.append(request_payload(request))
+        return envelope(SEARCH, {'people': [{'name': 'Quinn Fixture', 'title': 'Engineering Manager',
+                                            'company': JOB['company'], 'profile_url': URL}]})
+    with api_for(transport) as client:
+        for i, job in enumerate([JOB, JOB, {**JOB, 'company': 'Second Company'}]):
+            enqueue(store, SCOPE, i, job)
+            assert worker.tick(MonidPeople(client))
+        assert len(calls) == 1
+        assert lookup_view(store, SCOPE, 1)['contacts'][0]['kind'] == 'hiring_manager'
+        waiting = lookup_view(store, SCOPE, 2)
+        assert waiting['status'] == 'waiting' and 'midnight UTC' in waiting['message']
+        assert not worker.tick(MonidPeople(client))
+        stamp += 15
+        assert worker.tick(MonidPeople(client))
+        assert len(calls) == 2
+
+
+@pytest.mark.parametrize('field', ['cost', 'actualCost', 'reportedCost'])
+def test_nonzero_reported_cost_is_recorded_and_stops_further_calls(tmp_path, field):
+    store = connected(tmp_path)
+    recording = json.loads(FIXTURE.read_text())['calls'][SEARCH]['response']
+    if field == 'cost':
+        recording['cost']['value'] = 0.0005
+    else:
+        recording['billing'][field] = {'currency': 'USD', 'unit': 'MICRO_DOLLAR', 'value': 500}
+    calls = []
+    def transport(request):
+        calls.append(request_payload(request))
+        return httpx.Response(200, json=recording)
+    worker = RecruiterWorker(store, SCOPE)
+    with api_for(transport) as client:
+        for i, job in enumerate([JOB, {**JOB, 'company': 'Second Company'}]):
+            enqueue(store, SCOPE, i, job)
+            assert worker.tick(MonidPeople(client))
+    assert len(calls) == 1
+    first = lookup_view(store, SCOPE, 0)
+    assert first['status'] == 'error' and first['cost_usd'] == 0.0005
+    assert lookup_view(store, SCOPE, 1)['calls'] == 0

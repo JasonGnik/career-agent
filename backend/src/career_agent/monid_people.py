@@ -14,12 +14,13 @@ FREE_ENDPOINTS = frozenset({SEARCH, PROFILE, EMAIL})
 
 
 class MonidError(Exception):
-    def __init__(self, message, *, retry_at=None, rate_limited=False, stop=False, reconnect=False):
+    def __init__(self, message, *, retry_at=None, rate_limited=False, stop=False, reconnect=False, cost_usd=0):
         super().__init__(message)
         self.retry_at = retry_at
         self.rate_limited = rate_limited
         self.stop = stop
         self.reconnect = reconnect
+        self.cost_usd = cost_usd
 
 
 def retry_after(response):
@@ -60,12 +61,21 @@ class MonidPeople:
             raise MonidError('Monid stopped this call at the free spending limit.', stop=True)
         if run.get('status') != 'COMPLETED' or run.get('provider') != 'sft' or run.get('endpoint') != endpoint:
             raise MonidError('Monid did not complete this contact search.')
-        charge = run.get('billing', {})
-        if not isinstance(charge, dict) or any(
-            isinstance(cost, dict) and cost.get('value') != 0
-            for name, cost in charge.items() if name in {'actualCost', 'reportedCost'}
+        billing = run.get('billing', {})
+        charges = [run['cost']] if 'cost' in run else []
+        if isinstance(billing, dict):
+            charges.extend(billing[key] for key in ('actualCost', 'reportedCost') if key in billing)
+        if not charges or not isinstance(billing, dict) or any(
+            not isinstance(c, dict) or c.get('currency') != 'USD' or type(c.get('value')) not in (int, float)
+            for c in charges
         ):
-            raise MonidError('Monid returned unexpected billing information. Contact lookup has stopped.', stop=True)
+            raise MonidError('Monid returned unreadable billing information. Contact lookup has stopped.',
+                             stop=True, cost_usd=None)
+        for charge in charges:
+            if charge['value'] != 0:
+                divisor = {'MICRO_DOLLAR': 1_000_000, 'CENT': 100, 'DOLLAR': 1}.get(charge.get('unit', 'DOLLAR'))
+                raise MonidError('Monid reported a charge. Contact lookup has stopped.', stop=True,
+                                 cost_usd=charge['value'] / divisor if divisor else None)
         metadata = run.get('providerResponse')
         status = metadata.get('httpStatus') if isinstance(metadata, dict) else None
         if status == 404:

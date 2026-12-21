@@ -65,9 +65,10 @@ test('Tracker lets me edit and copy outreach without sending it', async ({ page,
   await page.route('**/api/recruiters', route => {
     expect(route.request().method()).toBe('GET');
     return route.fulfill({ json: [{
-      job_id: '42', company: 'Example Studio', job_title: 'Engineer', status: 'found', shared_background: [],
+      job_id: '42', company: 'Example Studio', job_title: 'Engineer', status: 'found', shared_background: [], calls: 1, cost_usd: 0,
       contacts: [{
         name: 'Taylor Fixture', title: 'Engineering Manager', kind: 'hiring_manager', confidence: 'possible',
+        draft: 'Hi Taylor, I’m interested in the Engineer role at Example Studio. What would I tackle first?',
         linkedin_url: 'https://www.linkedin.com/in/fixture', evidence: ['Leads the engineering team.'],
       }],
     }] });
@@ -76,9 +77,11 @@ test('Tracker lets me edit and copy outreach without sending it', async ({ page,
   await page.getByText('Example Studio · Engineer').click();
   await expect(page.getByText('Possible hiring manager match')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Copy work email' })).toHaveCount(0);
-  await page.getByText('Draft outreach').click();
+  await expect(page.getByText('Monid · 1 call · $0.00')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Taylor Fixture on LinkedIn' }))
+    .toHaveAttribute('href', 'https://www.linkedin.com/in/fixture');
   const draft = page.getByLabel('Draft for Taylor Fixture');
-  await expect(draft).toHaveValue(/Hi Taylor Fixture,\s+.*Engineer role at Example Studio.*first few months/);
+  await expect(draft).toHaveValue(/Hi Taylor,\s+.*Engineer role at Example Studio.*tackle first/);
   const edited = 'Hi Taylor, what would my first project be?';
   await draft.fill(edited);
   await page.getByRole('button', { name: 'Copy draft' }).click();
@@ -86,4 +89,37 @@ test('Tracker lets me edit and copy outreach without sending it', async ({ page,
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(edited);
   await expect(page.getByRole('link', { name: /View in Review/ })).toHaveAttribute('href', '/apply?recruiter=42');
   expect(writes).toEqual([]);
+});
+
+test('Review and Finder share opt-in outreach with a clear setup path and search limit', async ({ page }) => {
+  await mockWorkspace(page);
+  const prefs = {enabled: false, available: true, connected: false, shared_background: false,
+    verify_work_email: false, search_limit: 30, searches_used: 0};
+  const writes: boolean[] = [];
+  await page.route('**/api/recruiters/preferences', route => {
+    if (route.request().method() === 'PUT') {
+      const changes = route.request().postDataJSON();
+      expect(changes).toEqual({ enabled: true, shared_background: false, verify_work_email: false });
+      prefs.enabled = changes.enabled;
+      writes.push(changes.enabled);
+    }
+    return route.fulfill({json: prefs});
+  });
+  await page.goto('/apply');
+  const toggle = page.getByRole('switch', {name: 'Recruiter outreach'});
+  await expect(toggle).toBeDisabled();
+  await toggle.focus();
+  await expect(page.getByText(/MONID_API_KEY/)).toBeVisible();
+  await toggle.press('Space');
+  expect(writes).toEqual([]);
+  prefs.connected = true;
+  await page.goto('/finder');
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await page.goto('/apply');
+  await expect(toggle).toBeChecked();
+  prefs.searches_used = 30;
+  await toggle.hover();
+  await expect(page.getByText(/30 of 30 free Monid searches used today/)).toBeVisible();
+  expect(writes).toEqual([true]);
 });
