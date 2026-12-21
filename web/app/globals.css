@@ -59,13 +59,17 @@ button:disabled { cursor: default; }
   .command-bar .brand { order: -2; }
 }
 
-.account-form { display: grid; width: min(360px, 100%); gap: 18px; }
+.account-form { display: grid; width: min(380px, 100%); gap: 14px; overflow-wrap: anywhere; }
+.account-form > * { min-width: 0; }
+.account-links { display: flex; flex-wrap: wrap; justify-content: space-evenly; gap: 4px; }
+#password-help { margin-top: -10px; font-size: 14px; }
 .account-form h1 { margin-top: 16px; font-size: 40px; letter-spacing: -.04em; }
-.account-form input { width: 100%; display: block; margin-top: 6px; padding: 10px; }
+.account-form input, .account-form select { width: 100%; display: block; margin-top: 6px; padding: 10px; }
 .account-form p { color: var(--color-muted); }
 .account-form [role=alert] { color: var(--color-danger); }
 .account-menu, .account-form button[type=button] { background: none; border: none; color: var(--color-copy); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
 .account-menu { margin-left: auto; }
+.landing > .account-menu { margin: 0; }
 
 .flow-label, .plan-criteria dt {
   font: 500 12px/1.5 var(--font-mono), monospace;
