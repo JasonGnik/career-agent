@@ -91,8 +91,9 @@ def example_answer(question, posting, text):
         if 'how you evaluated' in q and re.search(r'\b(?:data|records)\b', text, re.I):
             if 'related work' not in q:
                 return None
-            return ("The closest example I can give is a data cleanup project. " + first
-                    + " To check the agent’s decisions, I’d compare a sample with a person’s labels and look at the disagreements.")
+            return (first + " The part I can speak to is training the agent. To test whether it could "
+                    "work on its own, I’d have someone label a separate sample, compare the decisions, "
+                    "and look for patterns in the mistakes before letting it handle those cases.")
         if 'changed' in q and 'work' in q:
             if 'records' in text.casefold():
                 return first + " That frees me up to review ambiguous records and decide which groupings are useful."
@@ -121,8 +122,9 @@ def example_answer(question, posting, text):
         return first
     if 'interest in ai' in q and ai:
         if re.search(r'\b(?:law|legal)\b', q):
-            return (first + " In legal work, I’d want a reviewer to be able to trace each suggestion "
-                    "back to the exact passage it came from before relying on it.")
+            return (first + " I’m interested in how people check a model’s decisions. "
+                    "In law, I’d like to build tools that let a lawyer see exactly which passage "
+                    "supports a suggestion and where the model may have missed an exception.")
         return first
     if 'how would you' in q and 'security task' in q and ai:
         return ("I’d start with duplicate alerts. I’d group them by account, device and time, and have AI "

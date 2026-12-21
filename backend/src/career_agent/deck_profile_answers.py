@@ -61,6 +61,13 @@ def education_records(rows):
     return schools
 
 
+def school_name(raw):
+    institution, separator, _ = raw.partition('|')
+    if separator:
+        institution = re.sub(r', [A-Z]{2,4}$', '', institution.strip())
+    return institution.strip()
+
+
 def ashby_education_answer(field, rows):
     part = ashby_education_part(field)
     if not part:
@@ -79,7 +86,7 @@ def ashby_education_answer(field, rows):
     start = education_month(dates[0]) if len(dates) == 2 else None
     end = education_month(dates[-1])
     values = {
-        'school': data['school'].partition('|')[0].strip().removesuffix(', UP'),
+        'school': school_name(data['school']),
         'degree': level if separator else degree,
         'major': data.get('discipline') or (main_label(degree) if separator else ''),
         'startDate-month': str(start.month) if start else '',
@@ -154,7 +161,7 @@ def education_answer(field, question, rows):
     minor = data.get('minor') or (minor_match[1] if minor_match else '')
     graduated = data.get('dates', '')
     separate = completed_date(graduated)
-    school = data.get('school', '').partition('|')[0].strip().removesuffix(', UP')
+    school = data.get('school', '').partition('|')[0].strip() if field.options else school_name(data.get('school', ''))
     values = {
         'degree_held': 'Yes' if degree and separate and (not bachelor_required or level == 2) else '',
         'school': school, 'degree': degree, 'major': major, 'minor': minor,

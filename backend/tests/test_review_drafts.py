@@ -7,6 +7,7 @@ from career_agent.ats_drafting import draft_form
 from career_agent.ats_schema import FormField, parse_posting
 from career_agent.deck_answers import ApplyProfile, from_candidate_facts
 from career_agent.deck_offline import fixture_schema
+from career_agent.deck_profile_answers import education_answer
 from career_agent.deck_greenhouse import hosted_answer
 from career_agent.review_examples import review_examples
 from career_agent.review_drafts import review_draft
@@ -169,3 +170,13 @@ def test_undergraduate_gpa_respects_graduation_cutoff_and_ambiguous_degrees():
     assert not draft(question, 'gpa', 'text', rows=[*rows, extra], gpa='3.5')
     rows[1] = fact('education.a.dates', 'June 2021')
     assert not draft(question, 'gpa', 'text', rows=rows, gpa='3.5')
+
+
+def test_school_menu_preserves_campus_code_while_text_omits_imported_department():
+    rows = [fact('education.a.school', 'Example University, NC | School of Engineering')]
+    school = field('school', 'School')
+    assert education_answer(school, 'school', rows).value == 'Example University'
+    menu = FormField(id='school', name='school', label='School', type='single_select', raw_type='select',
+                     required=True, options=[dict(value=side, label=f'Example University - {side} Campus')
+                                             for side in ('North', 'South')])
+    assert education_answer(menu, 'school', rows).value == 'North'
