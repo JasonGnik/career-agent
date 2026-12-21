@@ -29,5 +29,5 @@ def posting_level(job):
     if years:
         low, high = years
         band = str(low) if low == high else f'{low}–{high}'
-        evidence.append(f'{band} years required')
+        evidence.append('1 year required' if band == '1' else f'{band} years required')
     return PostingLevel(level, ', '.join(evidence), False, years[0] if years else None)

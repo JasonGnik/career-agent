@@ -201,7 +201,7 @@ def _kind(controls: Locator) -> str:
     return kinds[0]
 
 
-def _options(controls: Locator) -> list[dict]:
+def _options(controls: Locator, field: FormField | None) -> list[dict]:
     options = controls.evaluate_all("""els=>els.map(e=>({value:e.dataset.option ?? e.value,
         checked:e.checked || e.getAttribute('aria-pressed')==='true',
         label:(e.tagName==='BUTTON'?e.innerText:Array.from(e.labels||[],l=>l.innerText).join(' ')).trim()}))""")
@@ -210,6 +210,10 @@ def _options(controls: Locator) -> list[dict]:
     values = [o['value'] for o in options]
     for option in options:
         option['key'] = option['value'] if values.count(option['value']) == 1 else option['label']
+        if field and field.name.startswith('_systemfield_eeoc_') and option['value'] == 'on':
+            matches = [o.value for o in field.options if o.label == option['label']]
+            if len(matches) == 1:
+                option['key'] = matches[0]
     if len({o['key'] for o in options}) != len(options):
         raise SelectorMissing('Option identities are ambiguous.')
     return options
@@ -313,7 +317,7 @@ def _read(controls: Locator, kind: str, field=None):
         if kind.startswith('select-'):
             selected = controls.evaluate("e=>Array.from(e.selectedOptions, o=>({key:o.value,label:o.label}))")
         else:
-            selected = [o for o in _options(controls) if o['checked']]
+            selected = [o for o in _options(controls, field) if o['checked']]
         if field and greenhouse_guard.survey(field):
             for item in selected:
                 labels = [o.label for o in field.options if o.value == item['key']]
@@ -444,7 +448,7 @@ def _set(page: Page, controls: Locator, kind: str, field: FormField, value: str 
     if kind == 'text' and ashby_education_part(field) == 'school' and isinstance(value, str):
         expected = select_ashby_school(page, controls, value)
     elif kind in ('radio', 'choice', 'checkbox') and field.type in ('boolean', 'single_select', 'multi_select'):
-        options = _options(controls)
+        options = _options(controls, field)
         expected = _choices(options, kind, field, values)
         for item, option in zip(controls.all(), options, strict=True):
             token = option['key']

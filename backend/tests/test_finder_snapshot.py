@@ -154,3 +154,22 @@ def test_staff_as_a_verb_is_not_a_seniority_level():
                        '* Help special education staff plan workshops.',
     })
     assert 'staff' not in card['experience'].casefold()
+
+
+def test_pay_range_written_as_between_survives_contact_number_and_tenure_benefits():
+    from career_agent.deck_answers import posting_salary
+
+    contact = 'For accommodation, call 212-555-0189. Note the compensation policy.'
+    assert build_snapshot({'description': contact})['pay'] == 'Pay not listed'
+    job = {'description': (
+        '1-4 years of engineering experience.\n'
+        'The compensation range is between $108,000 and $149,000.\n'
+        'PTO increases with 2+ years of tenure.\n' + contact)}
+    assert build_snapshot(job)['pay'] == '$108,000–$149,000'
+    assert posting_salary(job) == '$108,000–$149,000'
+    assert build_snapshot(job)['experience'] == '1–4 years required'
+
+
+def test_pay_ranges_preserve_thousands_and_hourly_cents():
+    assert build_snapshot({'description': 'Salary between $105K and $127.5K'})['pay'] == '$105,000–$127,500'
+    assert build_snapshot({'salary': 'USD 24.50–39.75 hour'})['pay'] == '$24.50–$39.75 per hour'

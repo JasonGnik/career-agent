@@ -10,15 +10,15 @@ export function addRole(s: FinderCriteria, role: string, presets: string[]): Fin
   const existing = s.role_list.find(name => same(name, role));
   if (existing) {
     const key = presets.includes(existing) ? 'role_categories' : 'custom_roles';
-    return s[key].includes(existing) ? s : {...s, [key]: [...s[key], existing]};
+    return s[key].includes(existing) ? s : {...s, family_mode: 'auto', [key]: [...s[key], existing]};
   }
   const key = presets.includes(role) ? 'role_categories' : 'custom_roles';
-  return {...s, role_list: [...s.role_list, role], [key]: [...s[key], role]};
+  return {...s, family_mode: 'auto', role_list: [...s.role_list, role], [key]: [...s[key], role]};
 }
 
 export function removeRole(s: FinderCriteria, role: string): FinderCriteria {
   const keep = (name: string) => !same(name, role);
-  return {...s, role_list: s.role_list.filter(keep), role_categories: s.role_categories.filter(keep),
+  return {...s, family_mode: 'auto', role_list: s.role_list.filter(keep), role_categories: s.role_categories.filter(keep),
     custom_roles: s.custom_roles.filter(keep)};
 }
 

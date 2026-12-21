@@ -188,8 +188,9 @@ def test_lever_rejects_cross_tenant_or_redirect_before_reading_html():
 def test_demographic_options_and_future_types_remain_inspectable():
     from career_agent.ats_forms import greenhouse_fields, ashby_fields
     fields = greenhouse_fields({'demographic_questions': {'questions': [
-        {'id':17, 'label':'Optional identity', 'type':'multi_value_multi_select', 'required':False,
+        {'id':17, 'label':'Optional identity', 'type':'multi_value_multi_select', 'required':None,
          'answer_options':[{'id':12, 'label':'Self-describe', 'free_form':True}]}]}})
+    assert not fields[0].required
     assert len(fields) == 1 and fields[0].survey and fields[0].options[0].value == '12'
     entry = {'id':'entry-id','field':{'type':'FutureWidget','title':'Future question'},'isRequired':True}
     payload = {'applicationForm': {'sections':[{'fieldEntries':[entry]}]}}

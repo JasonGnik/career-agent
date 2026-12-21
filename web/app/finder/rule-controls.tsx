@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { LocationSearch } from './location-search';
 import { movePlace, placeName } from './locations';
-import type { FinderCriteria, FinderRules, RuleCatalog, RuleOption } from '../types';
+import type { FinderRules, RuleCatalog, RuleOption } from '../types';
 import { AddChoice, Chip, Group, RemovableChip } from './criteria-controls';
 import { toggle } from './selections';
 
@@ -84,68 +84,6 @@ function Locations({rules: {locations: {tiers}, work_modes}, catalog, update}: C
   </Group>;
 }
 
-const stances = [{const: 'wanted', title: 'Wanted'}, {const: 'nearby', title: 'Nearby'}, {const: 'excluded', title: 'Excluded'}] as const;
-
-type FamilyControls = Controls & {
-  mode: FinderCriteria['family_mode'];
-  onMode: (mode: FinderCriteria['family_mode']) => void;
-};
-
-function Families({rules, catalog, update, mode, onMode}: FamilyControls) {
-  const {families} = rules;
-  return <Group label="Job families">
-    <small>Job families group similar work so Finder can rank wanted jobs above nearby ones.</small>
-    <dl className="finder-summary" aria-live="polite">
-      {stances.map(({const: key, title}) => families[key].length > 0 && <div key={key}>
-        <dt>{title}</dt><dd>{families[key].map(f => nameFor(catalog.job_family.oneOf, f)).join(' · ')}</dd>
-      </div>)}
-    </dl>
-    <details className="finder-preview">
-      <summary>Advanced · {mode === 'auto' ? 'Families follow your roles' : 'Manual families'}</summary>
-      <label className="finder-inline"><input type="checkbox" checked={mode === 'manual'}
-        onChange={e => onMode(e.target.checked ? 'manual' : 'auto')} /> Set families manually</label>
-      {mode === 'manual' && <ManualFamilies rules={rules} catalog={catalog} update={update} />}
-    </details>
-  </Group>;
-}
-
-function ManualFamilies({rules: {families, levels}, catalog, update}: Controls) {
-  const selected = new Set([...families.wanted, ...families.nearby, ...families.excluded,
-    ...levels.family_limits.map(limit => limit.family)]);
-  const available = catalog.job_family.oneOf.filter(o => !selected.has(o.const));
-  function limits(family: string, max_level: string) {
-    const other = levels.family_limits.filter(row => row.family !== family);
-    return {...levels, family_limits: max_level ? [...other, {family, max_level}] : other};
-  }
-  function move(family: string, stance: string) {
-    const set = (key: 'wanted' | 'nearby' | 'excluded') => stance === key
-      ? [...families[key], family] : families[key].filter(item => item !== family);
-    update({families: {...families, wanted: set('wanted'), nearby: set('nearby'), excluded: set('excluded')},
-      levels: stance === 'excluded' || !stance ? limits(family, '') : levels});
-  }
-  return <>
-    {catalog.job_family.oneOf.filter(o => selected.has(o.const)).map(({const: family, title: name}) => {
-      const stance = families.wanted.includes(family) ? 'wanted' : families.nearby.includes(family) ? 'nearby'
-        : families.excluded.includes(family) ? 'excluded' : '';
-      return <div className="finder-rule-row" key={family} role="group" aria-label={name} data-stance={stance}>
-        <RemovableChip label={name} onRemove={() => move(family, '')} />
-        <Select label="Match" options={stances} value={stance} empty={stance ? undefined : 'Unlisted'}
-          onChange={value => move(family, value)} />
-        {stance !== 'excluded' && <Select label="Up to" options={catalog.level.oneOf} empty="Any level"
-          value={levels.family_limits.find(row => row.family === family)?.max_level ?? ''}
-          onChange={level => update({levels: limits(family, level)})} />}
-      </div>;
-    })}
-    {available.length > 0 && <>
-      <Select label="Add family" options={available} value="" empty="Choose family"
-        onChange={family => move(family, 'wanted')} />
-      <Select label="Exclude family" options={available} value="" empty="Optional"
-        onChange={family => move(family, 'excluded')} />
-    </>}
-    <small>Excluded families are filtered out. Turn off manual settings to rebuild wanted and nearby families from your roles.</small>
-  </>;
-}
-
 function Ranking({rules, catalog, update}: Controls) {
   const {order} = rules.ranking;
   const keys = catalog.rank_key.oneOf;
@@ -172,7 +110,7 @@ function Ranking({rules, catalog, update}: Controls) {
 const halfYears = (max: number) => Array.from({length: 2 * max + 1}, (_, i) => ({const: String(i / 2), title: String(i / 2)}));
 const pay = Array.from({length: 101}, (_, i) => ({const: String(i * 5000), title: i ? '$' + i * 5 + ',000' : 'No minimum'}));
 
-export function RuleControls(props: FamilyControls) {
+export function RuleControls(props: Controls) {
   const {rules, catalog, update} = props;
   const {levels, years, travel, work_authorization: auth, clearance, degree, excluded_companies: companies} = rules;
   const minimum = rules.pay.minimum_annual_usd;
@@ -181,7 +119,6 @@ export function RuleControls(props: FamilyControls) {
   const index = (key: string) => buckets.findIndex(o => o.const === key);
   const exclude = (company: string) => update({excluded_companies: toggle(companies, company)});
   return <>
-    <Families {...props} />
     <Locations {...props} />
     <Chips label="Workplace" options={catalog.mode.oneOf} values={rules.work_modes} onChange={work_modes => update({work_modes})} />
     <Group label="Pay and age">

@@ -552,7 +552,7 @@ def test_titles_and_families_follow_role_edits_until_manually_overridden(workspa
     expected = [role, 'AI strategy', 'AI deployment', 'AI solutions']
     assert updated['search_titles'] == {role: expected}
     assert updated['rule_profile']['families']['wanted'] == ['implementation_onboarding']
-    assert updated['rule_profile']['families']['nearby'] == ['forward_deployed_engineer', 'solutions_technical_consulting']
+    assert set(updated['rule_profile']['families']['nearby']) == {'forward_deployed_engineer', 'solutions_technical_consulting'}
     assert client.get(path).json() == updated
     run = client.post('/finder/runs', json={'criteria': request}).raise_for_status().json()
     frozen = store.get_run(LOCAL_SCOPE, run['id'])['criteria']

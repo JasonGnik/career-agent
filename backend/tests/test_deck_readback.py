@@ -12,7 +12,7 @@ from career_agent.ats_schema import ApplicationForm, FormField, coverage
 
 @pytest.fixture
 def dry_run(tmp_path, monkeypatch):
-    def run(ats, markup, fields, values):
+    def run(ats, markup, fields, values, url='https://example.invalid/application'):
         def open_browser(pw, *, live):
             assert not live
             browser = pw.chromium.launch(headless=True)
@@ -23,8 +23,8 @@ def dry_run(tmp_path, monkeypatch):
 
         monkeypatch.setattr(deck_browser, 'open_browser', open_browser)
         form = ApplicationForm(ats=ats, board='example', job_id='1', title='Engineer',
-                               apply_url='https://example.invalid/application', source_url='', fields=fields)
-        draft = Draft(answers={f.id: {'value': values.get(f.id)} for f in fields}, **coverage(fields, set(values)))
+                               apply_url=url, source_url='', fields=fields)
+        draft = Draft(answers={f.id: {'value': values.get(f.id), 'source': 'job_answer'} for f in fields}, **coverage(fields, set(values)))
         result = deck_browser.fill_approved(form, draft, {}, {}, 'Example', tmp_path/'proof.png')
         assert not result['submit_clicked']
         return result
@@ -53,6 +53,24 @@ def test_parloa_location_survives_delayed_selection_and_state_expansion(dry_run)
 
 RESUME = FormField(id='resume', name='resume', label='Resume', type='file', raw_type='file',
                    file_upload=True, required=True, alternative_group='resume')
+
+
+def test_hosted_ashby_verifies_local_file_and_named_survey_choice(dry_run):
+    survey = FormField(id='choice', name='_systemfield_eeoc_gender', label='Gender', survey=True,
+                       type='single_select', raw_type='ValueSelect', required=False,
+                       options=[dict(value='decline', label='Decline'), dict(value='other', label='Other')])
+    markup = """
+        <input type=file id=resume required onchange="this.value='';document.body.append('Upload failed')">
+        <div data-field-path="_systemfield_eeoc_gender">
+          <label><input type=radio name=choice>Other</label>
+          <label><input type=radio name=choice>Decline</label>
+        </div>"""
+    result = dry_run('ashby', markup, [RESUME, survey], {'resume': 'resume', 'choice': 'decline'},
+                     'https://jobs.ashbyhq.com/example/1/application')
+    assert result['status'] == 'dry_run_filled'
+    attachment, choice = result['readback']
+    assert attachment['sha256'] and attachment['value'] == ['dry-run-resume.pdf']
+    assert choice['value'] == ['decline']
 
 
 @pytest.mark.parametrize('message', ['dry-run-resume.pdf failed to upload', "Couldn’t auto-read resume."])

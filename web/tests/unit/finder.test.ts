@@ -22,7 +22,8 @@ test('chip selection and autocomplete preserve custom names and suppress duplica
 
 test('role library distinguishes deselection, removal, adding a custom role and reselecting presets', () => {
   const presets = Object.keys(options.roles);
-  const removed = removeRole(criteria, 'Forward Deployed Engineer');
+  const removed = removeRole({...criteria, family_mode:'manual'}, 'Forward Deployed Engineer');
+  assert.equal(removed.family_mode, 'auto');
   assert.deepEqual(removed.role_list, ['Data Analyst']);
   assert.deepEqual(removed.role_categories, []);
   const custom = addRole(removed, 'Data Mapper', presets);
@@ -136,10 +137,9 @@ test('structured controls show the current selections and enforce profile, role,
   const card = renderToStaticMarkup(createElement(CriteriaForm, props));
   assert.match(card, /Titles Finder searches/);
   assert.match(card, /Forward Deployed Engineer · Deployment Engineer/);
-  assert.match(card, /Families follow your roles/);
-  assert.doesNotMatch(card, /Remove Data Analyst|Add family/);
+  assert.doesNotMatch(card, /Job families|Families follow|Remove Data Analyst|Add family/);
   assert.match(card, /Profile facts/);
-  for (const label of ['Target roles', 'Job families', 'Locations', 'Workplace', 'Site levels', 'Pay and age', 'Exclusions', 'Ranking'])
+  for (const label of ['Target roles', 'Locations', 'Workplace', 'Site levels', 'Pay and age', 'Exclusions', 'Ranking'])
     assert.ok(card.includes('aria-label="' + label + '"'));
   for (const text of ['Remove Forward Deployed Engineer', 'Remove Chicago, IL', 'Posted within'])
     assert.ok(card.includes(text), text);

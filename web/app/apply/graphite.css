@@ -101,6 +101,10 @@
 .fill-progress strong, .fill-progress span { display: block; }
 .fill-progress span, .fill-progress p { color: var(--color-muted); }
 .fill-progress a { display: inline-flex; align-items: center; min-height: 44px; text-underline-offset: 3px; }
+.dossier-placeholder { min-height: 320px; padding: 20px var(--side-pad); }
+.dossier-placeholder i { display: block; height: 12px; background: var(--color-subtle); margin-bottom: 14px; }
+.dossier-placeholder i:first-child { width: 28%; }
+.dossier-placeholder i:last-child { width: 68%; }
 .graphite-card:focus { outline: none; }
 .review-note { padding: 6px var(--side-pad); color: var(--color-copy); font-size: 13px; border-bottom: var(--line); }
 .review-hint { flex-wrap: wrap; justify-content: center; gap: 16px; }

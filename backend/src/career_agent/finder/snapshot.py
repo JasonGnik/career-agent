@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from ..experience import OPTIONAL
 from .levels import posting_level
-from .salary import amount as _amount
+from .salary import AMOUNT, amount as _amount, normalize_pay_ranges
 
 def parse_amount(value):
     return _amount(re.sub(r'[^\dk.]+', '', value, flags=re.I) or '0')
@@ -23,9 +23,9 @@ OTHER_PLACE = re.compile(
     r'framingham|lafayette)\b',
     re.I,
 )
-MONEY = r'(?:(?:USD|US\$)\s*)?(?:\$\s*)?(\d{1,3}(?:,\d{3})+|\d{2,6})(?:\.\d{2})?'
+MONEY = rf'(?:(?:USD|US\$)\s*)?(?:\$\s*)?{AMOUNT}'
 RANGE = re.compile(
-    rf'(?P<left>{MONEY})\s*(?:[-–—]|to)\s*(?:(?:USD|US\$)\s*)?(?:\$\s*)?(?P<right>\d{{1,3}}(?:,\d{{3}})+|\d{{2,6}})(?:\.\d{{2}})?',
+    rf'(?<![\w-])(?P<left>{MONEY})\s*(?:[-–—]|to)\s*(?P<right>{MONEY})(?![\w%-]|[.,]\d)',
     re.I,
 )
 PERIOD = re.compile(
@@ -77,8 +77,8 @@ SKIP_HEADING = re.compile(
     re.I,
 )
 PAY_CONTEXT = re.compile(
-    r'salary|compensation|base pay|ote|pay range|annual(?:ized)? base|hourly|'
-    r'total compensation|base salary', re.I,
+    r'\b(?:salary|compensation|base pay|ote|pay range|annual(?:ized)? base|hourly|'
+    r'total compensation|base salary)\b', re.I,
 )
 NOT_PAY = re.compile(
     r'\b(?:revenue|funding|series [a-g]\b|raised|valuation|billion|lifestyle spending|'
@@ -203,7 +203,7 @@ def display_pay(salary, description, location=''):
 def parse_stored(salary):
     if not salary or not isinstance(salary, str):
         return None
-    text = ' '.join(salary.strip().split())
+    text = normalize_pay_ranges(' '.join(salary.strip().split()))
     match = STORED_PAY.match(text)
     if not match:
         # Looser: currency then range then leftover period word.
@@ -237,6 +237,7 @@ def amounts_match(stored, extracted):
 
 def extract_pay(description, location=''):
     """Return (low, high, period, currency) or a sentinel note-tuple for no Chicago range."""
+    description = normalize_pay_ranges(description)
     hits = []
     for match in RANGE.finditer(description):
         low, high = parse_amount(match['left']), parse_amount(match['right'])
@@ -249,7 +250,8 @@ def extract_pay(description, location=''):
         if low < 20 or high > 800_000:
             continue
         # Small amounts need an explicit wage cue so a "$1,200 stipend" is ignored.
-        if high < 15_000 and not PAY_CONTEXT.search(window):
+        if high < 15_000 and not (PAY_CONTEXT.search(window) and
+                                  (re.search(r'USD|\$', match[0], re.I) or re.search(r'\bhourly\b', window, re.I))):
             continue
         if high >= 15_000 and not (PAY_CONTEXT.search(window) or re.search(r'USD|\$', window)):
             continue

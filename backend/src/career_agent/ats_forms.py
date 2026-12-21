@@ -52,14 +52,14 @@ def greenhouse_fields(payload: dict) -> list[FormField]:
                 if kind == 'text' and name in ('email', 'phone', 'location'):
                     kind = name
                 fields.append(FormField(id=name, name=name, label=q['label'].strip(), type=kind, raw_type=raw,
-                    required=q['required'], file_upload=kind == 'file', section=section, survey=survey,
+                    required=False if q.get('required') is None else q['required'], file_upload=kind == 'file', section=section, survey=survey,
                     description=q.get('description') or '', placeholder=control.get('placeholder') or '',
                     options=[Option(value=str(o['value']), label=o['label'])
                     for o in control.get('values', [])], alternative_group=q['fields'][0]['name'] if len(q['fields']) > 1 else ''))
     for q in (payload.get('demographic_questions') or {}).get('questions', []):
         key = str(q['id'])
         fields.append(FormField(id=key, name=key, label=q['label'], raw_type=q['type'],
-            type=GREENHOUSE_TYPES.get(q['type'], 'unsupported'), required=q['required'], survey=True,
+            type=GREENHOUSE_TYPES.get(q['type'], 'unsupported'), required=False if q.get('required') is None else q['required'], survey=True,
             section='demographic_questions', options=[Option(value=str(o['id']), label=o['label']) for o in q['answer_options']]))
     if not any(f.name == GREENHOUSE_DATA_CONSENT for f in fields) and (consent := greenhouse_retention_consent(payload)):
         fields.append(consent)
