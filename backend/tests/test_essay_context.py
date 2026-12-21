@@ -412,3 +412,30 @@ def test_unsupported_extra_example_is_cut_before_reviewing_the_rest():
         [question('Why this role?')], include_letter=False)
     assert seen == [text] and refs[0]['text'] == text
     assert answers['q'].value == text and answers['q'].needs_review
+
+
+def test_shortening_only_rejected_long_proposals_keeps_the_checked_fallback():
+    from career_agent.essay_review import BRIEF, POLISH, Responses, check_plans
+
+    long = 'I would help customers verify their orders. ' * 16
+    rows = [dict(index=i, target=str(i), text=long, question='Why this role?' + guidance, fact_ids=[])
+            for i, guidance in enumerate(('', ' Please write 120 words.', ''))]
+    draft = Responses(responses=[dict(field_id=r['target'], answer=dict(text=long, fact_ids=[])) for r in rows])
+    context = dict(posting={}, questions={r['target']: r['question'] for r in rows}, facts=[])
+    issues = {0: 'Too long.', 1: 'Repetitive.', 2: ''}
+    edits = []
+
+    def call(step, data):
+        if step in (BRIEF, POLISH):
+            edits.append(list(data['questions']))
+            return dict(responses=[dict(field_id=k, answer=dict(
+                text='Short.' if step is BRIEF else 'Fallback.', fact_ids=[])) for k in data['questions']])
+        if step.name == 'verify_answer_details':
+            return dict(results=[dict(index=2, comparison='Supported', unsupported='')])
+        assert step.name == 'check_apply_card'
+        return dict(supported_indices=[r['index'] for r in data['units'] if r['text'] != 'Short.'])
+
+    check_plans(call, draft, context, {}, rows, issues, lambda *_: '')
+    assert edits == [['0'], ['0', '1']]
+    assert not any(issues.values())
+    assert [row['text'] for row in rows] == ['Fallback.', 'Fallback.', long]

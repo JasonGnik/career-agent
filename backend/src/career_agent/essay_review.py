@@ -1,4 +1,6 @@
 """Compose first-person screening answers and check their factual details."""
+import re
+
 from pydantic import Field, ValidationError
 
 from .claim_checker import Step
@@ -162,6 +164,17 @@ Keep the answer entirely prospective. Return empty fact_ids.""",
     None, 1800, 'structured_writing', 'CAREER_COVER_MODEL')
 
 
+BRIEF = Step('edit_apply_answers', Responses,
+    """Rewrite as a short note to a future coworker. Give one personal reason to choose this employer.
+Keep the one useful example. Drop the setup, close and everything that sounds like recruiting copy.
+Write 45 to 75 words of plain English. Three sentences. Use a contraction. Get to the point.
+The first sentence must name something specific about the work here. The next two should make
+clear why that detail matters to me through a choice I would make for someone else.
+No assertions about customers or employer practices. Use if. Don't name teams or infer past work.
+No biography or credentials. Return empty fact_ids.""",
+    None, 1000, 'structured_writing', 'CAREER_COVER_MODEL')
+
+
 CHECK_INTEREST = Step('check_apply_card', Audit,
     """Read each answer as a skeptical employer. Include its index in supported_indices only if it
 answers the full question in first person, gives a specific reason for interest and stays prospective.
@@ -189,13 +202,23 @@ def check_plans(call, draft, context, posting, rows, issues, local_issue):
     rejected = {r['target']: r for r in rows if issues[r['index']] and r['text']}
     if not rejected:
         return
-    draft.responses = [r for r in draft.responses if r.field_id in rejected]
-    edit_answers(call, draft, context, POLISH)
-    changes = []
-    for response in draft.responses:
-        row = rejected[response.field_id]
-        if response.answer.text and response.answer.text != row['text'] and not response.answer.fact_ids:
-            row['text'] = response.answer.text
-            issues[row['index']] = local_issue(response.field_id, row['text'], [])
-            changes.append(row)
-    review(changes)
+    for editor in (BRIEF, POLISH):
+        targets = {k: v for k, v in rejected.items() if issues[v['index']]}
+        if editor is BRIEF:
+            targets = {k: v for k, v in targets.items() if len(v['text'].split()) > 100 and not re.search(
+                r'\b(?:words?|characters?|sentences?|paragraphs?|lines?)\b', v['question'], re.I)}
+        if not targets:
+            continue
+        batch = Responses(responses=[r for r in draft.responses if r.field_id in targets])
+        edit_answers(call, batch, context, editor)
+        changes = []
+        for response in batch.responses:
+            row = targets[response.field_id]
+            text = response.answer.text
+            if text and text != row['text'] and not response.answer.fact_ids:
+                issues[row['index']] = local_issue(response.field_id, text, [])
+                changes.append(dict(row, text=text))
+        review(changes)
+        for row in changes:
+            if not issues[row['index']]:
+                targets[row['target']].update(row)
