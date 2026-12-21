@@ -276,6 +276,22 @@ def motivation_issue(text, quotes, posting):
     return ''
 
 
+def restore_action(text, quotes):
+    """Use the cited action when a draft upgrades implementation to creation."""
+    boundary = r'(?=$|[.,;:]| (?:that|which|for|with|to|in|and|at|on)\b)'
+
+    def original(match):
+        obj = re.escape(match[1]) + boundary
+        if any(re.search(r'\b(?:built|created|designed|developed) ' + obj, q, re.I) for q in quotes):
+            return match[0]
+        if any(re.match(r'(?:I )?implemented ' + obj, q, re.I) for q in quotes):
+            return 'implemented ' + match[1]
+        return match[0]
+
+    action = r'\b(?:built|created|designed) ((?:a|an|the)(?: [\w-]+){1,6}?)'
+    return re.sub(action + boundary, original, text)
+
+
 def restore_bounds(text, quotes):
     # A plus sign includes the boundary. Restore it only for the same measured object.
     def original(match):
@@ -394,7 +410,7 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
         config = settings(store.app_path.parent)
         models = [config[key] for key in ('CAREER_MODEL_PROVIDER', 'CAREER_COVER_MODEL', 'CAREER_CHECK_MODEL',
                                            'CAREER_RECHECK_MODEL', 'CAREER_OPENAI_MODEL', 'CAREER_GEMINI_MODEL')]
-        inputs = [facts, voice_sample, models, WRITE_ANSWERS.prompt, EDIT.prompt, VERIFY.prompt,
+        inputs = ['actions-v2', facts, voice_sample, models, WRITE_ANSWERS.prompt, EDIT.prompt, VERIFY.prompt,
                   INTEREST.prompt, BRIEF.prompt, POLISH.prompt, CHECK_INTEREST.prompt,
                   REVISION, AUDIT.prompt, RECHECK_ANSWERS.prompt]
         profile = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
@@ -638,8 +654,10 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
                     quotes = [evidence[k]['quote'] for k in ids if k in evidence]
                     if narrative_issue(safe_questions[target], sentences[-1], quotes):
                         text = text.removesuffix(sentences[-1]).rstrip()
+            sources = [evidence[k]['quote'] for k in ids if k in evidence]
+            text = restore_action(text, sources)
             if revision:
-                text = restore_bounds(text, [evidence[k]['quote'] for k in ids if k in evidence])
+                text = restore_bounds(text, sources)
             return without_citation_markers(text, original_ids.keys() & set(ids))
         return grounded_letter_text(text, [evidence[k]['quote'] for k in ids if k in evidence],
                                     employer_text, draft.paragraphs[target].purpose)
