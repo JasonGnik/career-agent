@@ -130,9 +130,7 @@ def dry_run_attachments(form, draft, folder, placeholders):
     return copy, files, hashes
 
 
-def upload_error(page, form, *, live):
-    if not live and urlsplit(form.apply_url).hostname == 'jobs.ashbyhq.com':
-        return 'Dry run blocked the Ashby upload. The attachment could not be verified.'
+def upload_error(page, form):
     if (UPLOAD_ERROR.search(page.locator('body').inner_text()) or
             page.locator('[data-state=failed]:visible, .resume-upload-failure:visible, .resume-upload-oversize:visible').count()):
         return 'The employer reported an upload or resume parsing failure.'
@@ -345,6 +343,13 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
 
             context.route('**/*', guard)
             context.add_init_script(SUBMIT_GUARD)
+            if not can_submit and form.ats == 'ashby' and urlsplit(browser_url).hostname == 'jobs.ashbyhq.com':
+                # Keep the placeholder in FileList for byte verification without triggering Ashby autosave.
+                context.add_init_script("""for (const event of ['input', 'change']) {
+                    window.addEventListener(event, e => {
+                        if (e.target.matches?.('input[type=file]')) e.stopImmediatePropagation();
+                    }, true);
+                }""")
             try:
                 response = page.goto(browser_url, wait_until='domcontentloaded', timeout=30000)
                 if not response or (response.status >= 400 and not page.evaluate(CAPTCHA)):
@@ -367,7 +372,7 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                 observed = {f['id']: f for f in readback(page, form)}
                 readback_at = monotonic()
                 mismatch = False
-                upload_failure = upload_error(page, form, live=can_submit) if uploads else ''
+                upload_failure = upload_error(page, form) if uploads else ''
                 good = verified_fields(form, draft, observed, report['verified_values'], hashes, upload_failure)
                 attached = {f.alternative_group for f in form.fields if f.file_upload and f.id in good and f.alternative_group}
                 for field in form.fields:
@@ -442,7 +447,7 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                         final = {row['id']: row for row in readback(page, checks)}
                         if any(final.get(k, {}).get('raw_value') != observed.get(k, {}).get('raw_value') for k in surveys):
                             raise ValueError('A survey answer changed before submission.')
-                        failure = upload_error(page, form, live=can_submit) if uploads else ''
+                        failure = upload_error(page, form) if uploads else ''
                         verified = verified_fields(checks, draft, final, report['verified_values'], hashes, failure)
                         if verified != (uploads | (surveys & good)):
                             raise ValueError(failure or 'An approved upload could not be verified before submission.')
