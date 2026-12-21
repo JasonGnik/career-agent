@@ -251,9 +251,10 @@ def grade(job, candidate, cached=None):
         preferred = [rematch(c) for c in cached.get('preferred_skills', [])] or preferred
         mandatory = {concept(c['label']) for c in required}
         preferred = [c for c in preferred if concept(c['label']) not in mandatory]
-    title = set(title_phrase(job.get('title', '')).split()) - {
-        'the', 'and', 'for', 'of', 'in', 'to', 'remote', 'senior', 'junior', 'staff', 'principal',
-        'i', 'ii', 'iii', 'iv', 'v'}
+    words = title_phrase(job.get('title', '')).split()
+    title = {word for word in words if len(word) >= 3 or word in {
+        'ai', 'ml', 'it', 'qa', 'ux', 'ui', 'hr', 'bi', 'pr', 'pm', 'c#', 'go'}}
+    title -= {'the', 'and', 'for', 'remote', 'senior', 'junior', 'staff', 'principal', 'iii'}
     role = len(title & candidate.title_words) / max(1, len(title))
     # Weight explicit requirements twice as heavily as preferences. Two neutral
     # observations keep a single keyword from deciding the entire score.

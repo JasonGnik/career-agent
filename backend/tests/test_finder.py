@@ -1099,6 +1099,7 @@ def test_picked_project_manager_reaches_search_ranking_and_review(tmp_path):
 
 @pytest.mark.parametrize('role, title', [
     ('Project Manager', 'Sr. Project Manager III'),
+    ('Software Engineer', 'Software Engineer - NY'),
     ('Senior Project Manager', 'Sr. Project Manager'),
     ('Technical Program Manager', 'TPM'),
     ('Customer Success Manager', 'Senior CSM'),
