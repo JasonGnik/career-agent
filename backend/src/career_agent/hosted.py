@@ -1,4 +1,4 @@
-"""Single Render gateway. Only a verified Supabase user ID selects the workspace."""
+"""Supabase account gateway. Only a verified Supabase user ID selects the workspace."""
 import asyncio
 import logging
 import os
@@ -6,7 +6,7 @@ import secrets
 import sqlite3
 import tempfile
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from zipfile import BadZipFile
 
@@ -16,11 +16,13 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .accounts import Workspace, account_path
 from .cloud import MAX_UPLOAD, ConfirmationRequired, Supabase, restore
+from .local_migration import legacy_accounts, migrate
 from .portable import export_profile
 from .store import Store
 
-COOKIE = '__Host-career'
 logger = logging.getLogger(__name__)
+BACKUP_INTERVAL = 120
+CHECKPOINT_ERRORS = (HTTPException, httpx.HTTPError, ValueError, sqlite3.Error, OSError)
 
 
 class Tenant:
@@ -31,6 +33,19 @@ class Tenant:
         self.saved = None
         self.warning = False
         self.requests = 0
+        self.idle = asyncio.Event()
+        self.idle.set()
+
+    @contextmanager
+    def using(self):
+        self.requests += 1
+        self.idle.clear()
+        try:
+            yield
+        finally:
+            self.requests -= 1
+            if not self.requests:
+                self.idle.set()
 
     def revision(self):
         version = []
@@ -51,41 +66,62 @@ class Tenant:
                 self.warning = True
                 await cloud.save(session.owner, session.bearer, self.data)
                 self.saved = version
-                self.warning = False
+            self.warning = False
 
 
-def create_hosted(root, origin, public_api, cloud, *, worker=True):
-    if not origin.startswith('https://') or not public_api.startswith('https://'):
+def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
+    desktop = legacy is not None
+    cookie = 'career_desktop' if desktop else '__Host-career'
+    if desktop and httpx.URL(origin).host != '127.0.0.1':
+        raise ValueError('Desktop accounts require a loopback origin.')
+    if not desktop and (not origin.startswith('https://') or not public_api.startswith('https://')):
         raise ValueError('Use HTTPS origins for the web and API services.')
     sessions = {}
+    sign_in = asyncio.Lock()
     tickets = {}
     tenants = {}
 
     async def backup_loop():
         while True:
-            await asyncio.sleep(120)
-            active = {}
+            await asyncio.sleep(BACKUP_INTERVAL)
+            deferred = set()
             for token, session in list(sessions.items()):
+                if token not in sessions:
+                    continue
+                if desktop and session.refresh and session.expires <= time.monotonic() + 180:
+                    try:
+                        await cloud.renew(session)
+                    except HTTPException as error:
+                        deferred.add(session.owner)
+                        tenants[session.owner].warning = True
+                        if error.status_code == 401:
+                            sessions.pop(token, None)
+                        continue
                 if session.expires <= time.monotonic():
-                    sessions.pop(token)
-                else:
-                    active[session.owner] = session
+                    sessions.pop(token, None)
+            active = {session.owner: session for session in sessions.values()}
             for owner, tenant in list(tenants.items()):
-                if owner not in active and not tenant.requests and not tenant.lock.locked():
+                if owner not in active and tenant.idle.is_set() and not tenant.lock.locked():
                     async with tenant.workspace.lock:
-                        if not tenant.requests:
+                        if tenant.idle.is_set() and all(session.owner != owner for session in sessions.values()):
                             await tenant.workspace.close()
             for owner, session in active.items():
-                try:
-                    await tenants[owner].checkpoint(cloud, session)
-                except (HTTPException, httpx.HTTPError, ValueError, sqlite3.Error, OSError):
-                    logger.warning('Private checkpoint deferred. Retrying on the next cycle.')
+                if owner in deferred or session not in sessions.values() or session.expires <= time.monotonic():
+                    continue
+                tenant = tenants[owner]
+                with tenant.using():
+                    try:
+                        if desktop and (tenant.data / 'application.db').is_file():
+                            await tenant.workspace.start(worker)
+                        await tenant.checkpoint(cloud, session)
+                    except CHECKPOINT_ERRORS:
+                        logger.warning('Private checkpoint deferred. Retrying on the next cycle.')
 
     @asynccontextmanager
     async def lifespan(app):
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
-            app.state.sockets = Path(tmp)
+        with tempfile.TemporaryDirectory(dir=None if desktop else '/tmp') as tmp:
+            app.state.sockets = None if desktop else Path(tmp)
             backups = asyncio.create_task(backup_loop())
             try:
                 yield
@@ -111,8 +147,8 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True):
         return Response(status_code=503)
 
     def current(request, *, bind=True):
-        session = sessions.get(request.cookies.get(COOKIE))
-        if not session or session.expires <= time.monotonic():
+        session = sessions.get(request.cookies.get(cookie))
+        if not session or (session.expires <= time.monotonic() and not (desktop and session.refresh)):
             raise HTTPException(401, 'Sign in to continue.')
         binding = request.headers.get('x-career-account')
         if request.method == 'GET' and not binding:
@@ -123,8 +159,12 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True):
 
     def status(session):
         tenant = tenants[session.owner]
-        return {'name': session.email, 'binding': session.binding, 'needs_profile': not (tenant.data / 'application.db').exists(),
-                'checkpoint_pending': tenant.warning}
+        needs_profile = not (tenant.data / 'application.db').is_file()
+        result = {'name': session.email, 'binding': session.binding, 'needs_profile': needs_profile,
+                  'checkpoint_pending': tenant.warning}
+        if desktop and needs_profile:
+            result['local_accounts'] = legacy_accounts(legacy)
+        return result
 
     @app.get('/health')
     async def health():
@@ -136,17 +176,33 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True):
 
     @app.post('/account/{action}')
     async def authenticate(action: str, request: Request, response: Response):
-        token = request.cookies.get(COOKIE)
+        token = request.cookies.get(cookie)
         if action == 'logout':
             login = current(request)
-            sessions.pop(token, None)
-            response.delete_cookie(COOKIE, secure=True, httponly=True, samesite='strict')
+            response.delete_cookie(cookie, secure=not desktop, httponly=True, samesite='strict')
+            if desktop:
+                async with sign_in:
+                    sessions.pop(token, None)
+                    tenant = tenants[login.owner]
+                    await tenant.idle.wait()
+                    async with tenant.lock, tenant.workspace.lock:
+                        await tenant.workspace.close()
+                    try:
+                        await asyncio.wait_for(tenant.checkpoint(cloud, login), timeout=12)
+                    except CHECKPOINT_ERRORS:
+                        tenant.warning = True
+                        logger.warning('Signed out with pending changes. Local copy retained.')
+            else:
+                sessions.pop(token, None)
             try:
                 await cloud.request('POST', '/auth/v1/logout?scope=local', login.bearer)
             except (HTTPException, httpx.HTTPError):
                 logger.warning('Remote sign-out unavailable. Local session revoked.')
-            return {}
-        if action not in ('login', 'register') or request.headers.get('content-type') != 'application/json':
+            return {'checkpoint_pending': tenant.warning} if desktop else {}
+        if desktop and action in ('start', 'backup'):
+            return await workspace('start' if action == 'start' else 'save', request)
+        actions = ('login', 'register', 'verify', 'recover', 'reset', 'resend', 'migrate') if desktop else ('login', 'register')
+        if action not in actions or request.headers.get('content-type') != 'application/json':
             raise HTTPException(400, 'Invalid account request.')
         try:
             body = await request.json()
@@ -154,21 +210,53 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True):
             raise HTTPException(400, 'Invalid account request.') from None
         if not isinstance(body, dict):
             raise HTTPException(400, 'Invalid account request.')
+        if action == 'migrate':
+            login = current(request)
+            tenant = tenants[login.owner]
+            async with tenant.lock:
+                try:
+                    await asyncio.to_thread(migrate, legacy, body.get('name'), body.get('password'), tenant.data)
+                except ValueError as error:
+                    raise HTTPException(400, str(error)) from None
+                except (OSError, sqlite3.Error):
+                    raise HTTPException(409, 'Close your old app and retry the import.') from None
+                await tenant.workspace.start(worker)
+            return status(login)
         try:
             session = await cloud.authenticate(action, body)
         except ConfirmationRequired:
+            if desktop:
+                return {'confirmation_required': True}
             raise HTTPException(400, 'Check your email to confirm your account, then sign in.') from None
+        if not session:
+            return {}
+        if desktop:
+            async with sign_in:
+                if sessions:
+                    raise HTTPException(409, 'Already signed in. Reload this window.')
+                return await activate(session, token, response)
+        return await activate(session, token, response)
+
+    async def activate(session, token, response):
         owner = session.owner
         if owner not in tenants:
             tenants[owner] = Tenant(account_path(root, owner), app.state.sockets)
         tenant = tenants[owner]
         async with tenant.lock:
-            await cloud.recover(owner, session.bearer, tenant.data)
-        ttl = int(session.expires - time.monotonic())
+            try:
+                ready = await cloud.recover(owner, session.bearer, tenant.data)
+            except (ValueError, KeyError, TypeError, AttributeError, BadZipFile, sqlite3.Error, OSError):
+                raise HTTPException(409, 'Could not verify your profile backup. Check for an update and retry.') from None
+            if desktop and not ready and not legacy_accounts(legacy):
+                await asyncio.to_thread(Store, tenant.data)
+                ready = True
+            if desktop and ready:
+                await tenant.workspace.start(worker)
+        ttl = None if desktop else int(session.expires - time.monotonic())
         sessions.pop(token, None)
         key = secrets.token_urlsafe(32)
         sessions[key] = session
-        response.set_cookie(COOKIE, key, max_age=ttl, httponly=True, secure=True, samesite='strict')
+        response.set_cookie(cookie, key, max_age=ttl, httponly=True, secure=not desktop, samesite='strict')
         return status(session)
 
     @app.post('/workspace/{action}')
@@ -179,6 +267,8 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True):
             async with tenant.lock:
                 if not (tenant.data / 'application.db').exists():
                     await asyncio.to_thread(Store, tenant.data)
+                if desktop:
+                    await tenant.workspace.start(worker)
             return status(login)
         if action == 'save':
             try:
@@ -186,13 +276,13 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True):
             except ValueError as error:
                 raise HTTPException(409, str(error)) from None
             return status(login)
-        if action not in ('import', 'export'):
+        if desktop or action not in ('import', 'export'):
             raise HTTPException(404)
         for key, (_, _, expiry) in list(tickets.items()):
             if expiry <= time.monotonic():
                 tickets.pop(key)
         code = secrets.token_urlsafe(32)
-        tickets[code] = (request.cookies[COOKIE], action, time.monotonic() + 120)
+        tickets[code] = (request.cookies[cookie], action, time.monotonic() + 120)
         return {'url': public_api + '/transfer', 'ticket': code}
 
     @app.post('/transfer')
@@ -222,7 +312,7 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True):
                 raise HTTPException(422, 'Cannot verify this archive. Check the version and file integrity.') from error
             try:
                 await tenant.checkpoint(cloud, login)
-            except (HTTPException, httpx.HTTPError, ValueError, sqlite3.Error, OSError):
+            except CHECKPOINT_ERRORS:
                 tenant.warning = True
             return status(login)
 
@@ -232,21 +322,23 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True):
         tenant = tenants[session.owner]
         if not (tenant.data / 'application.db').is_file():
             raise HTTPException(409, 'Create or import your profile first.')
-        if path.split('/')[0] not in {'profile', 'finder', 'apply-deck', 'documents', 'settings', 'tracker',
-                                     'applications', 'state', 'preferences', 'feedback'} or '..' in path:
+        if '..' in path or not desktop and path.split('/')[0] not in {'profile', 'finder', 'apply-deck', 'documents', 'settings', 'tracker',
+                                     'applications', 'state', 'preferences', 'feedback'}:
             raise HTTPException(404)
-        if path.startswith('applications/') and request.method != 'GET' and not path.endswith('/events'):
+        if not desktop and path.startswith('applications/') and request.method != 'GET' and not path.endswith('/events'):
             raise HTTPException(403, 'Hosted submission is disabled.')
-        tenant.requests += 1
-        try:
+        with tenant.using():
             return await tenant.workspace.forward(request, worker)
-        finally:
-            tenant.requests -= 1
 
     return app
 
 
 def serve():
-    cloud = Supabase(os.environ['SUPABASE_URL'], os.environ['SUPABASE_PUBLISHABLE_KEY'])
+    desktop = os.getenv('CAREER_DESKTOP') == '1'
+    legacy = None
+    if desktop:
+        legacy = Path(os.getenv('CAREER_LEGACY_ACCOUNTS_DIR', Path.home() / '.career-agent' / 'accounts'))
+    cloud = Supabase(os.environ['SUPABASE_URL'], os.environ['SUPABASE_PUBLISHABLE_KEY'],
+                     test=desktop and os.getenv('CAREER_DESKTOP_TEST') == '1')
     return create_hosted(Path(os.environ['CAREER_ACCOUNTS_DIR']), os.environ['CAREER_WEB_ORIGIN'],
-                         os.environ['CAREER_PUBLIC_API'], cloud)
+                         None if desktop else os.environ['CAREER_PUBLIC_API'], cloud, legacy=legacy)

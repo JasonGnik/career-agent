@@ -36,7 +36,7 @@ function FinderWorkspace() {
 
 function Finder({searchId}: {searchId: string}) {
   const router = useRouter();
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(useSearchParams().get('setup') === '1');
   const [deck, setDeck] = useState<Deck>();
   const [criteria, setCriteria] = useState<FinderCriteria | null>(null);
   const [options, setOptions] = useState<FinderOptions | null>(null);

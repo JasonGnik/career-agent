@@ -13,11 +13,9 @@ from starlette.exceptions import HTTPException
 from starlette.responses import Response
 from starlette.staticfiles import StaticFiles
 
-from .hosted import serve
-
 
 def desktop(api, web, key):
-    files = StaticFiles(directory=web)
+    files = StaticFiles(directory=web) if web else None
 
     async def handle(scope, receive, send):
         if scope['type'] == 'lifespan':
@@ -27,6 +25,8 @@ def desktop(api, web, key):
         headers = dict(scope['headers'])
         if not secrets.compare_digest(headers.get(b'x-career-desktop', b''), key.encode()):
             return await Response(status_code=403)(scope, receive, send)
+        if files is None:
+            return await api(scope, receive, send)
         path = scope['path']
         if path.startswith('/api/'):
             if not scope['raw_path'].startswith(b'/api/'):
@@ -51,7 +51,12 @@ async def main():
         origin = f'http://127.0.0.1:{port}'
         os.environ.update(CAREER_WEB_ORIGIN=origin, CAREER_WEB_PORT=str(port), CAREER_API_PORT=str(port))
         key = secrets.token_hex(32)
-        app = desktop(serve(), sys.argv[1], key)
+        if len(sys.argv) == 1:
+            from .api import create_app
+            app = desktop(create_app(), None, key)
+        else:
+            from .hosted import serve
+            app = desktop(serve(), sys.argv[1], key)
         server = uvicorn.Server(uvicorn.Config(app, access_log=False, proxy_headers=False, timeout_graceful_shutdown=4))
 
         def watch_parent():

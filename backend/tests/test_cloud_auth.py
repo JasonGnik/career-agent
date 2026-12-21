@@ -27,7 +27,7 @@ def test_confirmation_reset_and_rotation():
         elif action == 'recover':
             assert data == dict(email=email)
         elif action == 'verify':
-            assert data == dict(email=email, token='123456', type='recovery' if 'recover' in actions else 'signup')
+            assert data == dict(email=email, token='123456', type='recovery' if 'recover' in actions else 'email')
             return httpx.Response(200, json=dict(access_token='one', refresh_token='two', expires_in=200))
         elif action == 'token':
             if req.url.params['grant_type'] == 'password':

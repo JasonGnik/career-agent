@@ -4,9 +4,11 @@ import asyncio
 import getpass
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
+import subprocess
 import sys
 import tempfile
 import time
@@ -66,7 +68,9 @@ class Session:
 
 class Workspace:
     def __init__(self, account, sockets):
-        self.socket = sockets / secrets.token_hex(8)
+        self.socket = sockets / secrets.token_hex(8) if sockets else None
+        self.origin = 'http://localhost'
+        self.key = None
         self.account = account
         self.lock = asyncio.Lock()
         self.processes = {}
@@ -79,17 +83,34 @@ class Workspace:
                         'COMPOSIO_API_KEY', 'COMPOSIO_USER_ID', 'COMPOSIO_GMAIL_AUTH_CONFIG_ID',
                         'CAREER_WORKDAY_LINK_FILE', 'CAREER_SECURITY_CODE_FILE'):
                 env.pop(key, None)
-            commands = {'api': ['uvicorn', 'career_agent.api:app', '--uds', str(self.socket), '--no-access-log']}
+            if not self.socket:
+                env['CAREER_DESKTOP'] = '1'
+            commands = {'api': ['uvicorn', 'career_agent.api:app', '--uds', str(self.socket), '--no-access-log']
+                        if self.socket else ['career_agent.desktop']}
             if worker:
                 commands['worker'] = ['career_agent.worker']
             for name, command in commands.items():
                 if name in self.processes and self.processes[name].returncode is None:
                     continue
-                if name == 'api':
+                endpoint = name == 'api' and not self.socket
+                if name == 'api' and self.socket:
                     self.socket.unlink(missing_ok=True)
-                process = await asyncio.create_subprocess_exec(sys.executable, '-m', *command, env=env)
+                flags = [] if self.socket else ['-I', '-B', '-X', 'utf8']
+                process = await asyncio.create_subprocess_exec(
+                    sys.executable, *flags, '-m', *command, env=env,
+                    stdin=asyncio.subprocess.PIPE if endpoint else asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.PIPE if endpoint else None,
+                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
+                )
                 self.processes[name] = process
-                if name == 'api':
+                if endpoint:
+                    try:
+                        ready = json.loads(await asyncio.wait_for(process.stdout.readline(), 60))
+                        self.origin, self.key = ready['origin'], ready['key']
+                    except (TimeoutError, ValueError, KeyError):
+                        await self.close()
+                        raise HTTPException(503, 'Workspace failed to start. Reopen the app and retry.') from None
+                elif name == 'api':
                     for _ in range(1200):
                         if self.socket.exists():
                             break
@@ -102,10 +123,12 @@ class Workspace:
 
     async def forward(self, request, worker):
         await self.start(worker)
-        transport = httpx.AsyncHTTPTransport(uds=str(self.socket), retries=2)
+        transport = httpx.AsyncHTTPTransport(uds=str(self.socket), retries=2) if self.socket else None
         headers = {k: v for k, v in request.headers.items() if k in ('content-type', 'accept', 'if-match')}
+        if self.key:
+            headers['x-career-desktop'] = self.key
         async with httpx.AsyncClient(transport=transport, timeout=600, trust_env=False) as client:
-            url = httpx.URL('http://localhost').copy_with(raw_path=request.scope['raw_path']).copy_with(query=request.scope['query_string'])
+            url = httpx.URL(self.origin).copy_with(raw_path=request.scope['raw_path']).copy_with(query=request.scope['query_string'])
             result = await client.request(request.method, url, headers=headers, content=await request.body())
         return Response(result.content, result.status_code, headers={
             k: v for k, v in result.headers.items() if k in ('content-type', 'content-disposition', 'etag')})
@@ -113,7 +136,10 @@ class Workspace:
     async def close(self):
         for process in self.processes.values():
             if process.returncode is None:
-                process.terminate()
+                if process.stdin:
+                    process.stdin.close()
+                else:
+                    process.terminate()
                 try:
                     await asyncio.wait_for(process.wait(), 5)
                 except TimeoutError:

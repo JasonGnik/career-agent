@@ -1,0 +1,174 @@
+const { _electron } = require('playwright')
+const assert = require('node:assert/strict')
+const { execFileSync } = require('node:child_process')
+const fs = require('node:fs')
+const http = require('node:http')
+const os = require('node:os')
+const path = require('node:path')
+const { once } = require('node:events')
+const { setTimeout: delay } = require('node:timers/promises')
+
+const executablePath = path.resolve(process.argv[2])
+const user = { id: '12345678-1234-1234-1234-123456789abc', email: 'demo@example.invalid' }
+const password = 'local test password'
+let manifest, backup, updateChecks = 0
+
+const cloud = http.createServer(async (req, res) => {
+  const url = req.url.split('?')[0]
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  const data = Buffer.concat(chunks)
+  const json = value => res.end(JSON.stringify(value))
+  if (url.endsWith('.yml')) {
+    updateChecks++
+    return res.end('version: 0.0.1\npath: unused.zip\nsha512: unused\n')
+  }
+  assert.equal(req.headers.apikey, 'offline')
+  if (url === '/auth/v1/signup' || url === '/auth/v1/recover' || url === '/auth/v1/logout') return json({})
+  if (url === '/auth/v1/verify' || url === '/auth/v1/token') {
+    return json({ access_token: 'offline', refresh_token: 'offline', expires_in: 3600 })
+  }
+  assert.equal(req.headers.authorization, 'Bearer offline')
+  if (url === '/auth/v1/user') return json(user)
+  if (url === '/rest/v1/profile_snapshots') {
+    if (req.method === 'POST') manifest = JSON.parse(data)
+    return json(manifest ? [manifest] : [])
+  }
+  if (url.startsWith('/storage/v1/object/')) {
+    if (req.method === 'POST') backup = data
+    return req.method === 'GET' ? res.end(backup) : json({})
+  }
+  res.writeHead(404).end()
+})
+
+function processes(pid) {
+  const [command, args] = process.platform === 'win32'
+    ? ['powershell.exe', ['-NoProfile', '-Command',
+      'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $([int64]($_.WorkingSetSize/1KB))" }']]
+    : ['ps', ['-A', '-o', 'pid=,ppid=,rss=']]
+  const rows = execFileSync(command, args, { encoding: 'utf8', timeout: 15000 })
+    .trim().split('\n').map(line => line.trim().split(/\s+/).map(Number))
+  const ids = new Set([pid])
+  let before
+  do {
+    before = ids.size
+    for (const [id, parent] of rows) if (ids.has(parent)) ids.add(id)
+  } while (ids.size > before)
+  return rows.filter(([id]) => ids.has(id))
+}
+
+async function launch(mode) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'Career Agent test '))
+  const legacy = path.join(dir, 'legacy', 'example')
+  const env = { ...process.env, CAREER_DESKTOP_TEST: '1', CAREER_TEST_DIR: dir,
+    CAREER_TEST_CLOUD: 'http://127.0.0.1:' + cloud.address().port,
+    PATH: process.platform === 'win32' ? path.join(process.env.SystemRoot, 'System32') : dir }
+  delete env.CAREER_ALLOW_SUBMIT
+  if (mode === 'migrate') {
+    const python = path.join(path.dirname(executablePath), process.platform === 'darwin' ? '../Resources' : 'resources',
+      'python', process.platform === 'win32' ? 'python.exe' : 'bin/python3.12')
+    execFileSync(python, ['-I', '-B', '-c', `
+import sys
+from pathlib import Path
+from career_agent.accounts import verify
+from career_agent.store import Store
+root = Path(sys.argv[1])
+verify(root, sys.argv[2], True)
+store = Store(root / 'data')
+if len(sys.argv) > 3:
+    from career_agent.profile_facts import import_document
+    from career_agent.finder.options import Selections
+    from career_agent.finder.queue import stored_settings
+    scope = 'local-candidate'
+    import_document(store, scope, b'Taylor Example\\nQA Engineer\\nExperience\\nQA Engineer at Example Company\\nJanuary 2020 - Present\\n- Used Python and SQL to test software.\\nSkills\\nPython, SQL', 'fixture.txt', 'resume')
+    criteria = Selections(custom_roles=['QA Engineer'], cities=['Chicago, IL'], target_count=5)
+    store.put(scope, 'settings', 'finder_criteria', stored_settings(criteria))
+(root / 'data/letter-template.md').write_text('Synthetic letter')
+(root / 'data/provider.json').write_text('{}')
+`, legacy, password, ...(process.argv.includes('--search') ? ['search'] : [])],
+      { env: { ...env, CAREER_ISOLATED_PROFILE: '1', CAREER_DATA_DIR: path.join(legacy, 'data') }, timeout: 30000 })
+  }
+  const before = updateChecks
+  const started = performance.now()
+  const electron = await _electron.launch({ executablePath, env, timeout: 45000 })
+  const pid = electron.process().pid
+  let descendants = []
+  let page
+  try {
+    page = await electron.firstWindow({ timeout: 45000 })
+    page.setDefaultTimeout(20000)
+    const field = name => page.getByLabel(name, { exact: true })
+    const button = name => page.getByRole('button', { name, exact: true })
+    await page.waitForSelector('.account-form button.primary-button:enabled')
+    assert.equal(await page.locator('h1').innerText(), 'Create account')
+    const usableMs = Math.round(performance.now() - started)
+    const origin = new URL(page.url()).origin
+    assert.equal((await fetch(origin + '/api/health')).status, 403)
+    const health = () => page.evaluate(async () => (await (await fetch('/api/health')).json()).status)
+    assert.equal(await health(), 'ok')
+    await delay(4000)
+    assert.equal(await page.getByText(/Browser download interrupted|Browser unavailable/).count(), 0)
+    const idle = processes(pid)
+    console.log(JSON.stringify({ mode, usableMs, idleTreeKiB: idle.length ? idle.reduce((s, row) => s + row[2], 0) : null, updateChecks }))
+    assert(updateChecks > before)
+    if (mode !== 'smoke') {
+      if (mode === 'restore') await button('Sign in').click()
+      await field('Email').fill(user.email)
+      await field('Password').fill(password)
+      if (mode === 'migrate') {
+        await button('Create account').click()
+        await field('Confirmation code').fill('123456')
+        await button('Confirm email').click()
+        await field('Local password').fill(password)
+        await button('Copy account').click()
+      } else await button('Sign in').click()
+      await page.getByRole('link', { name: 'Settings' }).click()
+      const local = path.join(dir, 'accounts', user.id, 'data')
+      assert.equal(fs.readFileSync(path.join(local, 'letter-template.md'), 'utf8'), 'Synthetic letter')
+      assert.equal(fs.existsSync(path.join(local, 'provider.json')), mode === 'migrate')
+      if (mode === 'migrate') {
+        assert.equal(fs.readFileSync(path.join(legacy, 'data/letter-template.md'), 'utf8'), 'Synthetic letter')
+        await button('Back up now').click()
+        await page.getByText('Profile backed up.').waitFor()
+        assert(backup.length > 0 && manifest.user_id === user.id)
+        if (process.argv.includes('--search')) {
+          await page.getByRole('link', { name: 'Find jobs', exact: true }).click()
+          const accepted = page.waitForResponse(r => r.request().method() === 'POST' && r.url().includes('/api/finder/runs'))
+          const clicked = performance.now()
+          await button('Find jobs').click()
+          const response = await accepted
+          assert.equal(response.status(), 202)
+          console.log('Finder accepted', (await response.json()).status, 'from click ms', Math.round(performance.now() - clicked), 'from launch ms', Math.round(performance.now() - started))
+        }
+        console.log('Original intact, migrated locally, backed up', backup.length, 'bytes')
+      } else console.log('Restored on a new install without private settings')
+    }
+    await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
+    assert(await electron.evaluate(({ app, BrowserWindow }) =>
+      !app.careerTray.isDestroyed() && !BrowserWindow.getAllWindows()[0].isVisible()))
+    assert.equal(await health(), 'ok')
+    await electron.evaluate(({ app }) => { app.careerTray.emit('click') })
+    assert(await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()))
+    descendants = processes(pid)
+  } catch (error) {
+    console.error(await page?.locator('body').innerText({ timeout: 2000 }).catch(() => 'Page unavailable'))
+    throw error
+  } finally {
+    await electron.close()
+  }
+  await delay(500)
+  for (const [id] of descendants) assert.throws(() => process.kill(id, 0), { code: 'ESRCH' })
+  console.log('Tray reopened window. Quit stopped app and', descendants.length - 1, 'tracked child processes.')
+}
+
+async function main() {
+  cloud.listen(0, '127.0.0.1')
+  await once(cloud, 'listening')
+  try {
+    if (!process.argv.includes('--quick')) {
+      await launch('migrate')
+      await launch('restore')
+    } else await launch('smoke')
+  } finally { cloud.close() }
+}
+main().catch(error => { console.error(error); process.exitCode = 1 })
