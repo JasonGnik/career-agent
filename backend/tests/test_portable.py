@@ -111,3 +111,20 @@ def test_mixed_scope_fails_closed(tmp_path):
     Store(root).put('another', 'apply_answer', 'sample', {'answer': 'example'})
     with pytest.raises(ValueError, match='one local candidate'):
         export_profile(root, tmp_path / 'mixed.careerprofile')
+
+
+def test_windows_paths_survive_transfer_without_drive_or_stream_entries(tmp_path):
+    from career_agent.portable import allowed
+
+    root = tmp_path / 'source'
+    Store(root)
+    (root / 'private').mkdir()
+    (root / 'private' / 'resume.pdf').write_bytes(b'%PDF-1')
+    (root / 'apply-profile.json').write_text(json.dumps({'resume_pdf': r'C:\Old\private\resume.pdf'}))
+    archive = tmp_path / 'test.careerprofile'
+    export_profile(root, archive)
+    restored = tmp_path / 'new'
+    import_profile(archive, restored)
+    assert json.loads((restored / 'apply-profile.json').read_text())['resume_pdf'] == str(restored / 'private/resume.pdf')
+    for name in ('C:drive.pdf', 'uploads/stream:file.pdf', 'private/con.pdf', 'uploads/../a.pdf', 'uploads\\x.pdf'):
+        assert not allowed(name)
