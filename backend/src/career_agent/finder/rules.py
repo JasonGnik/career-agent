@@ -113,7 +113,7 @@ def _places(job: 'JobFacts', tiers: list[list[str]]) -> list[str]:
     return places
 
 
-def evaluate(job: 'JobFacts', profile: Profile) -> Decision:
+def evaluate(job: 'JobFacts', profile: Profile, *, target_title: str | None = None) -> Decision:
     reasons = []
 
     def check(rule, fact, setting, cut):
@@ -135,6 +135,9 @@ def evaluate(job: 'JobFacts', profile: Profile) -> Decision:
 
     stance, families = _family(job, profile)
     family_fact = {'matched': list(job.families), 'stance': stance}
+    if target_title and stance == 'unknown':
+        stance = 'wanted'
+        family_fact.update(stance=stance, target_title=target_title)
     family_rank = {'wanted': 0, 'nearby': 1, 'unlisted': 3, 'unknown': 3, 'excluded': 5}[stance]
     if stance == 'unlisted' and (match := affinity(families, profile.families)):
         family_fact['affinity'] = match

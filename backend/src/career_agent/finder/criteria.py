@@ -13,6 +13,7 @@ from ..profile_projection import country_name
 from .job_key import board_employer, company_slug
 from .employer_url import demo_board
 from .rule_profile import Profile
+from .titles import matching_title
 from .yaml_config import read_mapping
 
 NOTE_LIMIT = 4000
@@ -233,7 +234,7 @@ def source_rejection(job, criteria, today):
     if (criteria.rule_profile and criteria.rule_profile.posting_age == 'd1' and posting_day(job.posted_at)
             and not within_window(job.posted_at, 1, today)):
         return 'out-of-window or future posting date'
-    if not criteria.include_adjacent and not any(contains_term(job.title, title) for title in criteria.target_roles):
+    if not criteria.include_adjacent and not matching_title(job.title, criteria.target_roles):
         return 'outside selected titles'
     if TALENT_POOL.search(job.title.strip()):
         return 'talent pool or future opportunities'
@@ -273,7 +274,8 @@ def decide(job: JobRecord, criteria: Criteria, today: date, profile: Profile | N
                    if facts.places != ('other',) or country_name(r).casefold() != 'united states']
         if not criteria.remote_regions or (regions and remote_region_match(job.location, regions) is not False):
             facts = replace(facts, places=('remote_us' if criteria.remote_regions else 'remote_worldwide',))
-    return evaluate(facts, profile or criteria.profile)
+    target = None if facts.families else matching_title(job.title, criteria.target_roles)
+    return evaluate(facts, profile or criteria.profile, target_title=target)
 
 
 def rejection(job: JobRecord, criteria: Criteria, today: date):

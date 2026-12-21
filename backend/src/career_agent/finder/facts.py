@@ -16,6 +16,7 @@ from .preferences import (ALTERNATIVE_STATUS, AUTH_REQUIRED, NO_SPONSOR, SPONSOR
 from .qualifications import ManagementRequirement, requirements
 from .rule_profile import CLEARANCES, DEGREES, FAMILIES, LEVELS, PLACES
 from .salary import AMOUNT, amount
+from .titles import title_phrase
 
 if TYPE_CHECKING:
     from .criteria import JobRecord
@@ -70,7 +71,7 @@ CUSTOMER_WORK = re.compile(r' (?:customers?|partners?|clients?) facing | (?:with
 
 
 def job_families(title: str, description: str = '') -> tuple[str, ...]:
-    name = _words(title)
+    name = _words(title_phrase(title))
     if ' program manager ' in name:
         if ' deployment ' in name or ' onboarding ' in name:
             return ('implementation_onboarding',)

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from .dossier import _SKILL, _PREFERRED
 from .profile import profile_summary
 from .snapshot import short_excerpt, tidy
+from .titles import title_phrase
 
 HEADINGS = {
     'preferred': r'bonus points|what makes you stand out|preferred background|it would be great if|your differentiators|desired skills|(?:strongly |additional )?preferred(?: skills| qualifications| requirements| experience)?|bonus|nice[- ]to[- ]haves?|extra (?:points|credit)|desirable|brownie points',
@@ -57,6 +58,10 @@ class Evidence:
     facts: tuple[str, ...] = ()
 
     @cached_property
+    def title_words(self):
+        return set(title_phrase(self.text).split())
+
+    @cached_property
     def indexed(self):
         return [(normalize(value), value) for value in self.facts]
 
@@ -71,7 +76,7 @@ def evidence(store, scope, profile=None):
     text = re.sub(r'\bgo[ -](?:live|to|forward|ahead|getter|between)\b', '', text, flags=re.I)
     text = normalize(re.sub(r'\bgo\b', '', text).replace('Golang', 'Go'))
     years = profile.years.experience if profile and profile.years else None
-    return Evidence(text, years, hashlib.sha256(f'v5:{years}:{text}:{facts}'.encode()).hexdigest(), facts)
+    return Evidence(text, years, hashlib.sha256(f'v6:{years}:{text}:{facts}'.encode()).hexdigest(), facts)
 
 
 # Each pattern must hold within one fact. A job title alone doesn't imply account ownership.
@@ -246,9 +251,10 @@ def grade(job, candidate, cached=None):
         preferred = [rematch(c) for c in cached.get('preferred_skills', [])] or preferred
         mandatory = {concept(c['label']) for c in required}
         preferred = [c for c in preferred if concept(c['label']) not in mandatory]
-    title = set(re.findall(r'\w{3,}', job.get('title', '').lower())) - {
-        'the', 'and', 'for', 'remote', 'senior', 'junior', 'staff', 'principal'}
-    role = sum(f' {word} ' in candidate.text for word in title) / max(1, len(title))
+    title = set(title_phrase(job.get('title', '')).split()) - {
+        'the', 'and', 'for', 'of', 'in', 'to', 'remote', 'senior', 'junior', 'staff', 'principal',
+        'i', 'ii', 'iii', 'iv', 'v'}
+    role = len(title & candidate.title_words) / max(1, len(title))
     # Weight explicit requirements twice as heavily as preferences. Two neutral
     # observations keep a single keyword from deciding the entire score.
     signals = [role, role, .5, .5]
