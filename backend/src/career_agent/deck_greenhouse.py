@@ -9,6 +9,7 @@ from .ats_forms import read_form
 from .ats_lever import FormHTML
 from .ats_schema import FormField, Option
 from .profile_projection import country_name
+from .deck_profile_answers import education_month
 
 
 def hidden(node):
@@ -29,6 +30,10 @@ def normalize_hosted_form(form):
     """Bind hosted selectors while retaining public field identities."""
     if form.ats != 'greenhouse':
         return form
+    months = [f for f in form.fields if f.section == 'Employer form' and re.fullmatch(r'(?:start|end)-month--\d+', f.id)]
+    if months:
+        form = form.model_copy(update={'fields': [
+            f.model_copy(update={'section': 'Education'}) if f in months else f for f in form.fields]})
     options = checkbox_parent(form.fields)
     fields = [f for f in form.fields if not (
         f.type == 'unsupported' and f.raw_type == 'checkbox' and f.id == f.control_id
@@ -72,7 +77,7 @@ def supplement(form, markup):
     for key, node in controls.items():
         tag, attrs = node.tag, node.attrib
         required = attrs.get('aria-required') == 'true' or 'required' in attrs
-        education = re.fullmatch(r'(?:school|degree|discipline|start-year|end-year)--\d+', key)
+        education = re.fullmatch(r'(?:school|degree|discipline|(?:start|end)-(?:month|year))--\d+', key)
         if key in known or not (required or education or key == 'country'):
             continue
         raw = attrs.get('role') or attrs.get('type') or tag
@@ -142,7 +147,7 @@ def hosted_answer(field, profile, facts):
             return missing
         school = latest[0]
     key = field.id.split('--')[0]
-    prop = {'start-year':'dates', 'end-year':'dates'}.get(key, key)
+    prop = 'dates' if key in ('start-year', 'end-year', 'start-month', 'end-month') else key
     if prop == 'discipline' and prop not in school:
         prop = 'degree'
     evidence = school.get(prop, [])
@@ -159,6 +164,12 @@ def hosted_answer(field, profile, facts):
     elif key == 'discipline' and prop == 'degree':
         match = re.search(r'\bin\s+(.+)$', value, re.I)
         value = match[1] if match else ''
+    elif key.endswith('-month'):
+        dates = re.split(r'\s*(?:[–—]|\s-\s|\sto\s)\s*', value.strip(), maxsplit=1)
+        if key == 'start-month' and len(dates) != 2:
+            return missing
+        month = education_month(dates[0] if key == 'start-month' else dates[-1])
+        value = month.strftime('%B') if month else ''
     elif prop == 'dates':
         years = re.findall(r'\b(?:19|20)\d\d\b', value)
         if len(years) == 2:

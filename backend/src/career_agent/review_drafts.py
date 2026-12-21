@@ -2,8 +2,10 @@
 import re
 
 from .application_judgment import normalize
-from .ats_drafting import Answer, _choice
-from .deck_profile_answers import evidence_rows
+from .ats_drafting import Answer, _choice, _profile_choice
+from .ats_consent import human_only
+from .deck_profile_answers import education_month, education_records, evidence_rows
+from .intake_claims import previous_interview
 from .interview_resume import experience_years, history
 from .posting_guard import clean_posting
 
@@ -13,7 +15,7 @@ GENERIC = set("""
     describe did do doe experience field for from full
     have how industry least level many more most of or please post professional proficient role fluent speak speaking
     specific than that the these this time tool total use used using what when which with work
-    worked working year you your specify one them will
+    worked working year you your specify one them will all select following currently hold member
 """.split())
 
 
@@ -41,15 +43,26 @@ def includes_years(label, years):
     return low <= years <= int(bounds[-1])
 
 
+STARTUP = re.compile(r'\b(?:start[ -]?up|(?:co[ -]?)?founder|co[ -]?founded)\b', re.I)
+TRAINING = re.compile(r'\b(?:intern(?:ship)?|summer|part.time)\b', re.I)
+
+
 def tenure(field, rows, today):
     question = normalize(field.label)
     minimum = re.search(r'\b(\d{1,3}|one|two|three|four|five)\+? years?\b', question)
     focus = terms(question) - {'graduate', 'postgraduate', 'one', 'two', 'three', 'four', 'five', 'relevant', 'minimum'}
+    general = re.fullmatch(
+        r'how many years (?:of )?(?:relevant,? )?(?:post[ -]college )?(?:work )?experience do you have'
+        r'(?: in this (?:role|position) or similar (?:roles|positions))?\??', question)
+    if general or re.search(r'\b(?:consulting or technical|technical or consulting) experience\b', question):
+        focus = set()
+        general = True
+    startup = 'startup' in focus
     roles = {row['key'].split('.')[1] for row in rows if row['key'].startswith('experience.')
-             and (not focus or focus <= terms(row['value']))}
-    if re.search(r'full.time|post.graduat', question):
+             and (not focus or focus <= terms(row['value']) or startup and STARTUP.search(row['value']))}
+    if general or re.search(r'full.time|post.graduat', question):
         roles -= {row['key'].split('.')[1] for row in rows if row['key'].endswith('.title')
-                  and re.search(r'\b(?:intern|summer|part.time)\b', row['value'], re.I)}
+                  and TRAINING.search(row['value'])}
     related = [row for row in rows if row['key'].startswith('experience.') and row['key'].split('.')[1] in roles]
     jobs, _ = history(related)
     dated = [job for job in jobs if job.get('previous_start') and job.get('previous_end')]
@@ -62,6 +75,9 @@ def tenure(field, rows, today):
     years = int(duration)
     reason = (f'Estimated {years} full years from related roles. Check how much of each role qualifies.'
               if years else 'No full year established by matching role dates. Check the estimate.')
+    if general:
+        reason = (f'I counted {years} full years across dated roles, excluding internships and overlapping months. '
+                  'Check which responsibilities match this role.')
     if minimum:
         number = minimum[1]
         threshold = int(number) if number.isdigit() else ('zero', 'one', 'two', 'three', 'four', 'five').index(number)
@@ -69,22 +85,96 @@ def tenure(field, rows, today):
     else:
         label = next((o.label for o in field.options if includes_years(normalize(o.label), years)), str(years))
     if value := _choice(field, label):
-        return draft(value, reason, related)
+        return draft(value, reason, [r for r in related if r['key'].endswith(('.title', '.start', '.end'))])
 
 
-def review_draft(field, profile, rows, today, category) -> Answer | None:
+def review_draft(field, profile, rows, today, category, *, company='') -> Answer | None:
     preferences = profile.get('answer_preferences', {})
-    if (category not in DRAFT_CATEGORIES or not preferences.get('draft_unverified', True)
+    if (not preferences.get('draft_unverified', True)
             or field.type not in ('text', 'textarea', 'number', 'boolean', 'single_select', 'multi_select')
             or field.survey or clean_posting(field.label + ' ' + field.description)[1]):
+        return None
+    question = normalize(field.label).rstrip('?.: ')
+    if human_only(field):
+        return None
+    recent = re.fullmatch(r"if you(?: are|['’]re) less than (\d{1,2}) years out of school,? what is your undergraduate gpa", question)
+    if recent and preferences.get('gpa') and field.type in ('number', 'text'):
+        schools = education_records([r for r in rows if r['key'].startswith('education.')])
+        if len(schools) == 1:
+            record = next(iter(schools.values()))
+            degrees, dates = record.get('degree', []), record.get('dates', [])
+            if len(degrees) == len(dates) == 1 and re.search(r'\bbachelor', degrees[0]['value'], re.I):
+                end = education_month(re.split(r'\s*(?:[–—]| - | to )\s*', dates[0]['value'])[-1])
+                if end and 0 < (today.year - end.year) * 12 + today.month - end.month < 12 * int(recent[1]):
+                    return draft(str(preferences['gpa']), 'Check the GPA against your recent undergraduate degree.',
+                                 degrees + dates)
+    if previous_interview(question, normalize(company) or 'us'):
+        if value := _choice(field, 'No'):
+            return draft(value, 'Check whether you’ve interviewed with this company before.')
+    if question == 'preferred first and last name' and profile.get('last_name'):
+        if first := preferences.get('preferred_name') or profile.get('first_name'):
+            return draft(f"{first} {profile['last_name']}", 'Check that this is the name you prefer to use.')
+    if question == 'do you have a linkedin profile' and profile.get('linkedin_url'):
+        return Answer(value=_choice(field, 'Yes'), source='profile.linkedin_url', needs_review=False,
+                      reason='Matched your saved LinkedIn profile.')
+    if question.startswith('do you know anyone ') and preferences.get('no_referrals'):
+        return draft(_choice(field, 'No'), 'Check whether you know someone here, even without a referral.')
+    if profile.get('has_restrictive_agreement') is False and question.startswith(
+            'does your current employer have any restrictions on your ability to work'):
+        return draft(_choice(field, 'No'), 'Check for any restrictions beyond your saved agreement answer.')
+    if question.startswith('are you based in any of the following locations') and profile.get('state'):
+        if value := _profile_choice(field, profile['state'], 'profile.state', {}, profile):
+            return draft(value, 'Matched your state of residence. Confirm the location for this application.')
+    if preferences.get('willing_any_location') and 'able to relocate' in question and field.type == 'text':
+        return draft('Yes, I’m open to relocating.', 'Confirm you would move for this role.')
+    if question == 'confirm graduation date' and field.options:
+        dates = [row for row in rows if row['key'].startswith('education.') and row['key'].endswith('.dates')]
+        if len(dates) == 1 and (year := re.search(r'\b(?:19|20)\d{2}\b', dates[0]['value'])):
+            if not any(year[0] in o.label for o in field.options) and (value := _choice(field, 'Other')):
+                return draft(value, 'Your education date falls outside the listed options.', dates)
+    if field.required and field.options and preferences.get('draft_unverified') and any(
+            r['key'].startswith('experience.') for r in rows):
+        options = [(o.label, normalize(o.label)) for o in field.options]
+        if re.search(r'\b(?:familiarity|experience|worked with|licenses and certifications|'
+                     r'professional organizations|prior affiliation|past affiliation)\b', question):
+            unsupported = [text for text, label in options if re.match(
+                r'^(?:no experience with|limited or no exposure|no, i do not have any prior affiliation|none(?: of the above)?$)', label)]
+            if len(unsupported) == 1 and not any(
+                    terms(question) & terms(row['value']) for row in rows
+                    if isinstance(row['value'], str) and row['key'].startswith(('skills.', 'experience.'))):
+                return draft(_choice(field, unsupported[0]), 'No matching item in your profile. Check for omissions.')
+    if category not in DRAFT_CATEGORIES and not re.search(r'\b(?:tools|agentic|ai tools|experience with)\b', question):
         return None
     rows = [r for r in rows if r['key'].startswith(('experience.', 'skills.'))
             and isinstance(r['value'], str) and r['value'].strip()]
     if category == 'tenure' or re.search(r'\byears?\b', field.label, re.I):
-        return tenure(field, rows, today)
+        proposed = tenure(field, rows, today)
+        if proposed or not rows:
+            return proposed
+        if (field.type in ('text', 'number') and question.startswith('how many years')
+                and 'experience' in question and preferences.get('draft_unverified')
+                and not any(terms(question) & terms(r['value']) for r in rows)):
+            return draft('0', 'No matching experience in your work history. Add any experience missing from your profile.')
+        return None
+    if re.fullmatch(r'(?:do you have (?:any )?(?:prior )?start[ -]?up experience|have you (?:ever )?worked (?:at|for|in) a start[ -]?up)', question):
+        founding = [r for r in rows if r['key'].startswith('experience.') and STARTUP.search(r['value'])]
+        if founding and (value := _choice(field, 'Yes')):
+            return draft(value, 'Your work history mentions founding a company or working at a startup.', founding[:2])
     if field.type not in ('boolean', 'single_select', 'multi_select'):
         return None
     skills = {normalize(row['value']): row for row in rows if row['key'].startswith('skills.')}
+    if field.type == 'multi_select' and 'tools' in question:
+        matches = [(o, skills[skill]) for o in field.options if o.value
+                   for skill in map(normalize, o.label.split('/')) if skill in skills]
+        if matches:
+            return draft(list(dict.fromkeys(o.value for o, _ in matches)),
+                         'Matched tools from your profile. Check the context of use.', [r for _, r in matches])
+    if 'ai tools' in question:
+        work = [r for r in rows if '.bullet.' in r['key']
+                and re.search(r'\b(?:built|trained|developed|deployed|designed)\b.*\b(?:ai|llm)\b', r['value'], re.I)]
+        labels = [o.label for o in field.options if re.match(r'i (?:design|build|automate)\b', normalize(o.label))]
+        if work and len(labels) == 1:
+            return draft(_choice(field, labels[0]), 'Check how often your work involves building AI tools.', work[:1])
     exact = [o for o in field.options if o.value and normalize(o.label) in skills]
     if exact and (len(exact) == 1 or field.type == 'multi_select'):
         value = [o.value for o in exact] if field.type == 'multi_select' else exact[0].value

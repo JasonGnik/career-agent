@@ -17,7 +17,8 @@ EDUCATION_PROMPTS = {
                r'|if you did graduate from a 4.year university, which one did you earn your degree'
                r'|what school do you attend \(or most recently attended\)'
                r'|which (?:four|4)[ -]year (?:college|university) did you attend'),
-    'degree': (r'(?:highest )?(?:education level|degree(?: type)?)|what (?:college )?degree did you earn'
+    'degree': (r'which of the following best describes your highest level of completed education|'
+               r'(?:highest )?(?:education level|degree(?: type)?)|what (?:college )?degree did you earn'
                r'|(?:(?:what is|what.s) (?:your|the) )?highest level of education'
                r'(?: (?:that )?(?:you(?: have|.ve) )?(?:achieved|completed))?(?:\? did you receive a degree)?'
                r'|what degree and major are you pursuing \(or did you complete\)'),
@@ -26,7 +27,7 @@ EDUCATION_PROMPTS = {
     'major_minor': r'what was your major/minor',
     'graduation': (r'date of graduation|graduation date|graduation month and year'
                    r'|when do you graduate \(or when did you graduate\)\? month and year'),
-    'year': r'graduation year|year of graduation',
+    'year': r'graduation year|year of graduation|please provide the year in which your most recent university degree (?:\(referenced in the previous question\) )?was conferred',
     'education': r'education|educational background',
 }
 
@@ -60,6 +61,13 @@ def education_records(rows):
     return schools
 
 
+def school_name(raw):
+    institution, separator, _ = raw.partition('|')
+    if separator:
+        institution = re.sub(r', [A-Z]{2,4}$', '', institution.strip())
+    return institution.strip()
+
+
 def ashby_education_answer(field, rows):
     part = ashby_education_part(field)
     if not part:
@@ -78,7 +86,7 @@ def ashby_education_answer(field, rows):
     start = education_month(dates[0]) if len(dates) == 2 else None
     end = education_month(dates[-1])
     values = {
-        'school': data['school'].removesuffix(', UP'),
+        'school': school_name(data['school']),
         'degree': level if separator else degree,
         'major': data.get('discipline') or (main_label(degree) if separator else ''),
         'startDate-month': str(start.month) if start else '',
@@ -153,7 +161,7 @@ def education_answer(field, question, rows):
     minor = data.get('minor') or (minor_match[1] if minor_match else '')
     graduated = data.get('dates', '')
     separate = completed_date(graduated)
-    school = data.get('school', '').removesuffix(', UP')
+    school = data.get('school', '').partition('|')[0].strip() if field.options else school_name(data.get('school', ''))
     values = {
         'degree_held': 'Yes' if degree and separate and (not bachelor_required or level == 2) else '',
         'school': school, 'degree': degree, 'major': major, 'minor': minor,
@@ -192,6 +200,10 @@ def education_answer(field, question, rows):
 def start_date_answer(field, question, profile):
     if outside_applicant_section(field):
         return None
+    if 'available to start' in question and field.options and profile.get('notice_period'):
+        if selected := _choice(field, profile['notice_period']):
+            return Answer(value=selected, source='review draft',
+                          reason='Proposed from your notice period. Check your availability for this start date.')
     if profile_label(question) != 'start_date' and not re.fullmatch(
             r'how quickly are you looking to start a new role|'
             r'when (?:is the earliest you can start|can you start working)|'

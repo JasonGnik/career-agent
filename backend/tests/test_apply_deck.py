@@ -2239,7 +2239,9 @@ def test_review_queues_approved_edits_then_exposes_missing_labels(store, monkeyp
     assert 'answers' not in snapshot['cards'][0]
     detail = client.get('/apply-deck/1/detail').json()
     assert detail['job']['description'] == 'Develop analytical software.'
-    assert detail['missing_labels'] == [['Why this company?'], ['Postal code']]
+    assert detail['answers']['Why this company?']['needs_review']
+    assert detail['answers']['Why this company?']['value']
+    assert detail['missing_labels'] == [['Postal code']]
     payload = dict(action='accept', version=card['version'], live=False, remember=False,
                    edits={'Why this company?': 'My reviewed answer.'}, letter='My reviewed letter.')
     assert client.post('/apply-deck/1/decision', json=payload).status_code == 409
