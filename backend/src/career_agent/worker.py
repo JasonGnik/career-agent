@@ -10,6 +10,7 @@ import time
 from threading import Event, Thread
 from pathlib import Path
 from .store import Store
+from .form_retry import recover_preparations
 from .recruiter_lookup import run_worker as run_recruiter_worker
 from .provider_retry import draft, queue_existing_drafts
 from .finder.card_extract import prepare_summaries
@@ -36,6 +37,7 @@ def tick(store, *, recover=False, keep_tabs=False):
             return False, not recover
         if recover:
             store.recover()
+            recover_preparations(store)
         # A queued record alone is not a live owner (launch may have crashed).
         # Only the execution lease excludes this worker, so orphaned records
         # cannot starve unrelated generic preparation work.

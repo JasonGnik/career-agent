@@ -15,7 +15,7 @@ from .autonomy import PolicyBlocked
 from .application_submission import confirmation, verification_required
 from .verification_inbox import VerificationInbox
 from .ats_filler import SUBMIT_GUARD, equivalent, fill_fields, has_invalid_controls, prepare_route, readback
-from .ats_schema import GREENHOUSE, required_groups
+from .ats_schema import ASHBY, GREENHOUSE, LEVER, required_groups
 from .deck_writing import letter_pdf
 from .submission_mode import submit_enabled
 
@@ -130,11 +130,13 @@ def dry_run_attachments(form, draft, folder, placeholders):
     return copy, files, hashes
 
 
-def upload_error(page, form):
+def upload_error(page, form, *, local_files=False):
     if (UPLOAD_ERROR.search(page.locator('body').inner_text()) or
             page.locator('[data-state=failed]:visible, .resume-upload-failure:visible, .resume-upload-oversize:visible').count()):
+        if local_files:
+            return 'The employer reported a file error during the dry run. Check the attachment before retrying.'
         return 'The employer reported an upload or resume parsing failure.'
-    if (form.ats == 'lever' and page.locator('.resume-upload-success').count()
+    if (form.ats == 'lever' and not local_files and page.locator('.resume-upload-success').count()
             and not page.locator('.resume-upload-success:visible').count()):
         return 'Lever did not confirm the resume upload.'
     return ''
@@ -267,7 +269,7 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
         try:
             current = verify_schema()
         except Exception:
-            return {**result, 'reason': 'Employer form could not be verified against the approved card.'}
+            return {**result, 'reason': 'We couldn’t recheck the employer’s form. Retry preparation before approving again.'}
         if current is None:
             return {**result, 'reason': 'Employer form changed since review.'}
         form = current
@@ -343,8 +345,11 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
 
             context.route('**/*', guard)
             context.add_init_script(SUBMIT_GUARD)
-            if not can_submit and form.ats == 'ashby' and urlsplit(browser_url).hostname == 'jobs.ashbyhq.com':
-                # Keep the placeholder in FileList for byte verification without triggering Ashby autosave.
+            host = urlsplit(browser_url).hostname
+            local_files = not can_submit and ((form.ats == 'ashby' and host == ASHBY)
+                                               or (form.ats == 'lever' and host in LEVER))
+            if local_files:
+                # Keep the placeholder in FileList for byte verification without triggering autosave.
                 context.add_init_script("""for (const event of ['input', 'change']) {
                     window.addEventListener(event, e => {
                         if (e.target.matches?.('input[type=file]')) e.stopImmediatePropagation();
@@ -372,7 +377,7 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                 observed = {f['id']: f for f in readback(page, form)}
                 readback_at = monotonic()
                 mismatch = False
-                upload_failure = upload_error(page, form) if uploads else ''
+                upload_failure = upload_error(page, form, local_files=local_files) if uploads else ''
                 good = verified_fields(form, draft, observed, report['verified_values'], hashes, upload_failure)
                 attached = {f.alternative_group for f in form.fields if f.file_upload and f.id in good and f.alternative_group}
                 for field in form.fields:

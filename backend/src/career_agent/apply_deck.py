@@ -31,6 +31,7 @@ from .ats_drafting import Answer, Draft, outside_applicant_section
 from .ats_education import ashby_education_fields, ashby_education_part, prepare_education
 from .deck_greenhouse import normalize_hosted_form, read_deck_form
 from .ats_forms import PostingClosed
+from .form_retry import FormWait, MAX_RETRIES, legacy_failure, read_schema
 from .ats_schema import ApplicationForm, FormField, coverage, parse_deck_posting, required_groups, reviewed_form
 from .autonomy import ACTIVE_FILL, DailyLimit, PolicyBlocked, require_automatic, require_capacity, require_dispatch
 from .config import answer_provider, readiness, settings
@@ -365,7 +366,7 @@ class WeeklyLimit(ValueError):
 
 
 def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note=None, refresh=False,
-                 from_review=False, retry=False, monday=None, clock=None, weekly=None):
+                 from_review=False, retry=False, recover_version=None, monday=None, clock=None, weekly=None):
     with (weekly.db if weekly else store.db()) as db:
         db.execute('BEGIN IMMEDIATE')
         row = db.execute('SELECT * FROM finder_jobs WHERE scope=? AND id=?', (scope, job_id)).fetchone()
@@ -387,6 +388,9 @@ def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note
             record = json.loads(tracked[0]) if tracked else {}
             if not current or attempted or not (upgrade or retryable_card(current, record)):
                 raise ValueError('Only interrupted or failed preparations can be retried.')
+            if recover_version is not None and (current['version'] != recover_version or record.get('authorized_submit')
+                                                or record.get('submit_clicked')):
+                raise ValueError('Application changed during recovery.')
             offline = current.get('offline', False)
         # Finder's backlog cap can archive a previously approved dry run. Restore
         # only positive feedback when upgrading it. A user skip remains a skip.
@@ -437,18 +441,26 @@ def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note
             if len(used) >= target['limit']:
                 raise WeeklyLimit('Weekly preparation limit reached.')
             db.execute('INSERT INTO weekly_picks VALUES (?,?,?)', (scope, monday, job_id))
-        rid = queue(db, scope, job_id, 'prepare', offline, priority=not from_review)
         card = current if existing else {}
         if existing and upgrade:
             card = {k:current[k] for k in ('version','cost_usd') if k in current}
-        card.update(finder_id=job_id, job=job, prep_run_id=rid, offline=offline)
-        if job.get('ats') == 'workday':
-            card['workday_on_approval'] = True
+        restore_form = recover_version is not None and legacy_failure(card) == 'restore'
         if retry or refresh:
             card.update(accepted_at=None, apply_run_id=None, authorized_submit=False, automatic=False,
                         submit_clicked=None, screenshot=None, readback=[], workday_draft_only=False)
-            for key in ('captcha', 'security_code', 'evidence', 'deferred_at'):
+            for key in ('captcha', 'security_code', 'evidence', 'deferred_at', 'retry_at', 'attachment_mode'):
                 card.pop(key, None)
+        if restore_form:
+            if not web_fill_supported(job, card.get('form') or {}, card.get('answers')):
+                raise ValueError('The saved form no longer matches the posting.')
+            form = normalize_prepared_card(card)
+            blanks = missing(form, card['answers'])
+            transition(db, scope, card, 'needs_you' if blanks else 'ready', missing=blanks, reason='')
+            return card
+        rid = queue(db, scope, job_id, 'prepare', offline, priority=not from_review)
+        card.update(finder_id=job_id, job=job, prep_run_id=rid, offline=offline)
+        if job.get('ats') == 'workday':
+            card['workday_on_approval'] = True
         transition(db, scope, card, 'preparing', reason='')
         if weekly:
             weekly.keys.update(delivery_keys)
@@ -935,10 +947,8 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
                              letter=letter, flags=flags + letter_flags, letter_needs_review=bool(letter_flags),
                              workday_on_approval=True, workday_saved=saved)
     else:
-        try:
-            form = normalize_deck_form(reader(posting))
-        except httpx.HTTPStatusError as exc:
-            raise ValueError(f'{posting.ats.capitalize()} application form request returned HTTP {exc.response.status_code}.') from None
+        raw = reader(posting) if card.get('offline') else read_schema(store, scope, posting, reader)
+        form = normalize_deck_form(raw)
     if form.apply_url != posting.apply_url or form.job_id != posting.job_id:
         raise ValueError('Employer form identity changed.')
     reconcile_employer(card, form.board)
@@ -1518,6 +1528,16 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
             status = updates.pop('status')
             if form.ats != 'workday' and shot.is_file():
                 updates['screenshot'] = f"/apply-deck/{card['finder_id']}/screenshot"
+    except FormWait as wait:
+        attempts = payload.get('limit_attempts', 0) + int(wait.refused)
+        board = wait.ats.capitalize()
+        if attempts > MAX_RETRIES:
+            status = 'needs_manual'
+            updates = dict(reason=f'{board} is still limiting requests. Try preparing this application again later.')
+        else:
+            status = 'preparing'
+            updates = dict(retry_at=wait.retry_at, reason=f'{board} is limiting requests. We’ll retry automatically.')
+            payload.update(retry_at=wait.retry_at, limit_attempts=attempts)
     except PostingClosed:
         status = 'closed'
         updates = dict(reason='The employer closed this posting.')
@@ -1528,6 +1548,8 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
         # Provider/validation errors may contain contact fields and raw request bodies.
         status = 'needs_manual'
         reason = str(exc) if type(exc) is ValueError and len(str(exc)) < 180 else f'{stage.capitalize()} stopped ({type(exc).__name__}).'
+        if stage == 'prepare' and isinstance(exc, ValidationError):
+            reason = 'We couldn’t read part of the application form. Retry or check the employer’s site.'
         updates = dict(reason=reason)
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
@@ -1537,6 +1559,13 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
         if stage == 'prepare':
             if current['status'] != 'preparing' or current['prep_run_id'] != run['id']:
                 return current
+            if status == 'preparing':
+                transition(db, scope, current, status, **updates)
+                db.execute("UPDATE runs SET status='queued', payload=? WHERE scope=? AND id=?",
+                           (json.dumps(payload), scope, run['id']))
+                return current
+            if current.pop('retry_at', None):
+                updates.setdefault('reason', '')
             if 'form' in updates:
                 record_questions(db, scope, current['finder_id'], updates)
             cost = store.run_cost(scope, run['id'])
