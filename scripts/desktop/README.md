@@ -21,7 +21,7 @@ ditto -x -k "/path/to/Career-Agent.zip" "$work"
 scripts/desktop/sign-mac.sh "$work/Career Agent.app" career-agent
 ```
 
-The script signs the Python runtime, native extensions, Playwright driver,
+The script signs the Python runtime, native extensions,
 Electron helpers, and app with the hardened runtime. The app downloads the
 employer browser separately after first launch. The script submits the signed
 app to [Apple for notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution),

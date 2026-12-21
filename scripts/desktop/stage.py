@@ -16,6 +16,8 @@ GOOGLE_SERVICES = {"gmail.v1.json", "drive.v3.json", "docs.v1.json"}
 
 
 def exclude_packages(directory, files):
+    if Path(directory).parts[-2:] == ("playwright", "driver"):
+        return {"node", "node.exe"}
     if Path(directory).parts[-3:] == ("googleapiclient", "discovery_cache", "documents"):
         return set(files) - GOOGLE_SERVICES
     return {"__pycache__", "uv_cache.json", "direct_url.json"}

@@ -107,6 +107,7 @@ if len(sys.argv) > 3:
     const health = () => page.evaluate(async () => (await (await fetch('/api/health')).json()).status)
     assert.equal(await health(), 'ok')
     await delay(4000)
+    assert.equal(await page.getByText(/Browser download interrupted|Browser unavailable/).count(), 0)
     const idle = processes(pid)
     console.log(JSON.stringify({ mode, usableMs, idleTreeKiB: idle.length ? idle.reduce((s, row) => s + row[2], 0) : null, updateChecks }))
     assert(updateChecks > before)

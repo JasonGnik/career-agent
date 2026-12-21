@@ -17,6 +17,7 @@ function run(module, ...args) {
   Object.assign(env, {
     CAREER_DESKTOP: '1', CAREER_ISOLATED_PROFILE: '1',
     CAREER_ACCOUNTS_DIR: path.join(data, 'accounts'),
+    PLAYWRIGHT_NODEJS_PATH: process.execPath, ELECTRON_RUN_AS_NODE: '1',
     PLAYWRIGHT_BROWSERS_PATH: path.join(data, 'browsers'),
     PYTHONDONTWRITEBYTECODE: '1', PYTHONUTF8: '1',
     SUPABASE_URL: 'https://hffmdrxxfwjfkbtdnrkx.supabase.co',
@@ -44,11 +45,12 @@ async function start(onExit) {
     once(engine, 'exit', { signal }).then(() => { throw new Error('Engine stopped') }),
   ])
   lines.close()
+  engine.stdout.resume()
   return JSON.parse(ready)
 }
 
 function install(progress) {
-  const child = run('playwright', 'install', 'chromium')
+  const child = run('playwright', 'install', 'chromium', ...(test && !process.env.CAREER_TEST_DOWNLOAD ? ['--dry-run'] : []))
   progress('Preparing the browser for employer forms…')
   child.stdout.on('data', chunk => {
     const percent = String(chunk).match(/(\d+)%/)

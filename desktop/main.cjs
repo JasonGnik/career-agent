@@ -1,7 +1,10 @@
 const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } = require('electron')
 const path = require('node:path')
 
-if (process.env.CAREER_DESKTOP_TEST === '1') app.setPath('userData', process.env.CAREER_TEST_DIR)
+if (process.env.CAREER_DESKTOP_TEST === '1') {
+  if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.CAREER_TEST_CLOUD)) throw new Error('Expected a local test server')
+  app.setPath('userData', process.env.CAREER_TEST_DIR)
+}
 const runtime = require('./runtime.cjs')
 let window, stopping, stopped, restart
 let status = []
@@ -101,7 +104,7 @@ async function launch() {
     })
   }
   ipcMain.on('retry-browser', () => { if (status[1]) install() })
-  if (!runtime.test) install()
+  install()
 }
 
 if (!app.requestSingleInstanceLock()) app.quit()

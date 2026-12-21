@@ -29,7 +29,7 @@ while IFS= read -r -d '' item; do
     fi
     sign=(codesign --force --sign "$identity" "${options[@]}")
     case $item in
-        *.app|*/bin/python3.12|*/driver/node) sign+=(--entitlements "$entitlements") ;;
+        *.app|*/bin/python3.12) sign+=(--entitlements "$entitlements") ;;
     esac
     "${sign[@]}" "$item"
 done
