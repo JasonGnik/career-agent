@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from ..experience import OPTIONAL
 from .levels import posting_level
-from .salary import AMOUNT, amount as _amount, normalize_pay_ranges
+from .salary import AMOUNT, amount as _amount, fixed_base_salary, normalize_pay_ranges
 
 def parse_amount(value):
     return _amount(re.sub(r'[^\dk.]+', '', value, flags=re.I) or '0')
@@ -197,7 +197,7 @@ def display_pay(salary, description, location=''):
         if note:
             return ('Pay not listed for Chicago' if 'chicago' in note.lower() else 'Pay not listed'), note
         return format_pay(low, high, period, currency), None
-    return 'Pay not listed', None
+    return fixed_base_salary(description) or 'Pay not listed', None
 
 
 def parse_stored(salary):

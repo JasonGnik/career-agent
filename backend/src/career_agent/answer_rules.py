@@ -347,7 +347,12 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
             if born <= today:
                 value = born.isoformat()
         elif key == 'gpa' and not re.search(r'\b(?:undergraduate|graduate|doctorate|major|high school|minimum|at least|above|below|requirement|on a .* scale)\b', question):
-            value = gpa_choice(field, prefs.get(key))
+            if 'scale' in question:
+                if re.fullmatch(r'[0-3](?:\.\d+)?|4(?:\.0+)?', str(prefs.get(key))):
+                    value = unique_option(field, lambda label: re.fullmatch(r'(?:0\s*[-–]\s*)?4(?:\.0+)?', label))
+                    source, reason = 'review draft', 'Your GPA fits a four-point scale. Check the scale on your transcript.'
+            else:
+                value = gpa_choice(field, prefs.get(key))
         elif key == 'criminal_history':
             if type(prefs.get(key)) is bool and re.fullmatch(CRIMINAL, question):
                 value = _choice(field, 'Yes' if prefs[key] else 'No')
@@ -403,7 +408,7 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
         reason = 'Checked your application history for this employer.'
     elif key == 'salary':
         result = salary_answer(field, question, job, cfg)
-        if result.source == 'salary proposal':
+        if result.source in ('salary proposal', 'review draft'):
             return result
         if result.value:
             return result.model_copy(update={'source': source, 'needs_review': False})
@@ -427,6 +432,15 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
     elif rule.policy == 'no':
         if key == 'clearance' and re.search(r'eligible|able to obtain|qualified', question):
             return None
+        if key == 'conflict' and re.search(r'\b(?:government|public sector)\b', question):
+            public = next((row for row in rows if row['key'].startswith('experience.') and row['key'].endswith('.company')
+                           and re.search(r'\b(?:government|department of|city of|county of|public schools|authority)\b',
+                                         row['value'], re.I)), None)
+            if public:
+                broad = re.search(r'\bever\b.*\b(?:worked|employed)\b.*\b(?:government|public sector)\b', question)
+                value = _choice(field, 'Yes') if broad else None
+                return Answer(value=value, source='work history proposal',
+                              reason=f"Check whether your work at {public['value']} counts under this definition.")
         details = key in ('referral', 'family') and re.search(
             r'who (?:referred|were you referred)|their name|referrer name|specify (?:name|who)|list all', question)
         if details and not field.required:
