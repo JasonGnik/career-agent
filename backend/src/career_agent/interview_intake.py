@@ -8,7 +8,7 @@ from . import application_intake, form_questions, onboarding, interview_model, i
 from .applications import _write, get_application_profile
 from .career_interview import _answer_fact, known_values
 from .finder.facts import job_families
-from .finder.rule_profile import PLACES, Profile
+from .finder.rule_profile import Profile, place_title
 from .finder.options import search_terms
 from .interview_adapter import publish
 from .interview_schema import DEFAULT_RULES, DEFAULTS, FIELDS, LABELS, VALIDATOR, build_profile, conflicts, criterion
@@ -253,7 +253,7 @@ def _save(db, store, scope, values, profile, stamp, questions, include_adjacent)
     search = {
         'target_roles': titles or search_terms(rules),
         'locations': list(dict.fromkeys(
-            'Remote' if place.startswith('remote_') else PLACES[place]['title']
+            'Remote' if place.startswith('remote_') else place_title(place)
             for tier in rules.locations.tiers for place in tier)),
         'remote': [mode.replace('_', '') for mode in values['work_modes']],
         'salary_floor': dict(amount=values['pay.minimum_annual_usd'], currency='USD'),

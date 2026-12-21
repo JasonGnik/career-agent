@@ -206,6 +206,40 @@ test('server offline state explains disabled search', async ({page}) => {
   expect(state.started).toBe(false);
 });
 
+test('locations can tie, split and move across tiers without changing the workplace filters', async ({page}) => {
+  const state = await mockFinder(page, true);
+  await editCriteria(page);
+  const location = page.getByRole('combobox', {name:'Search or add a city or remote'});
+  await page.getByRole('button', {name:'Remove Chicago, IL'}).click();
+  await page.getByRole('button', {name:'Remove Remote (US)'}).click();
+  for (const value of ['NYC', 'SF', 'Remote']) {
+    await location.fill(value);
+    await location.press('Enter');
+  }
+  const first = page.getByRole('group', {name:'Tier 1', exact:true});
+  for (const name of ['New York, NY', 'San Francisco Bay Area', 'Remote (US)'])
+    await expect(first.getByRole('button', {name:'Remove ' + name})).toBeVisible();
+  await page.getByLabel('Move Remote (US)', {exact:true}).selectOption({label:'New tier'});
+  await page.getByLabel('Add location to').selectOption({label:'Tier 2'});
+  await location.fill('Madison, WI');
+  await page.getByRole('option', {name:'Add “Madison, WI”'}).click();
+  await page.getByLabel('Move Remote (US)', {exact:true}).selectOption({label:'Tier 1'});
+  await location.fill('madison, wi');
+  await expect(page.getByText(/Already selected/)).toBeVisible();
+  await location.press('Enter');
+  await page.reload();
+  await expect(page.locator('.plan-criteria')).toContainText('Madison, WI');
+  await expect(page.locator('.plan-criteria')).not.toContainText('city:');
+  await page.getByRole('button', {name:'Change search filters'}).click();
+  await expect(page.getByRole('group', {name:'Tier 2', exact:true})).toContainText('Madison, WI');
+  await page.getByRole('button', {name:'Find new jobs'}).click();
+  await expect(page.getByText('39 of 40 jobs found')).toBeVisible();
+  expect(state.criteria?.rule_profile.locations.tiers).toEqual([
+    ['new_york_ny', 'san_francisco_bay_area', 'remote_us'], ['city:Madison, WI'],
+  ]);
+  expect(state.criteria?.rule_profile.work_modes).toEqual(criteria.rule_profile.work_modes);
+});
+
 test('search requires at least one source and uses the selected location order', async ({page}) => {
   const state = await mockFinder(page, true);
   await editCriteria(page);
@@ -218,9 +252,12 @@ test('search requires at least one source and uses the selected location order',
   await expect(find).toBeDisabled();
   await page.getByRole('button', {name: 'Freehire', exact: true}).click();
   await expect(find).toBeEnabled();
-  await page.getByLabel('Add to tier 1').selectOption('new_york_ny');
-  await page.getByLabel('Add next tier').selectOption('austin_tx');
-  await expect(page.getByLabel('Add to tier 1')).toHaveCount(0);
+  const location = page.getByRole('combobox', {name:'Search or add a city or remote'});
+  await location.fill('NYC');
+  await location.press('Enter');
+  await page.getByLabel('Add location to').selectOption({label:'New tier'});
+  await location.fill('Aus');
+  await page.getByRole('option', {name:'Austin, TX'}).click();
   await page.getByRole('button', {name:'Move up tier 3'}).click();
   await find.click();
   await expect(page.getByText('39 of 40 jobs found')).toBeVisible();
@@ -257,7 +294,10 @@ test('custom discovery terms and fixed location choices persist with workplace a
   await guest.click();
   await page.getByRole('button', {name:'Remote', exact:true}).click();
   await expect(page.getByRole('button',{name:'Find new jobs'})).toBeDisabled();
-  await page.getByLabel('Add next tier').selectOption('new_york_ny');
+  await expect(page.getByText(/Remote jobs are excluded/)).toBeVisible();
+  await page.getByLabel('Add location to').selectOption({label:'New tier'});
+  await page.getByLabel('Search or add a city or remote').fill('New York');
+  await page.getByRole('group', {name:'Locations'}).getByRole('button', {name:'Add', exact:true}).click();
   await page.getByLabel('Posted within').selectOption('d7');
   await page.getByLabel('Minimum annual USD').selectOption('95000');
   await page.getByRole('button',{name:'Find new jobs'}).click();

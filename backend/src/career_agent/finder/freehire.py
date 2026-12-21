@@ -13,7 +13,7 @@ from ..discovery import public_url
 from .employer_url import SUPPORTED
 from .criteria import JobRecord
 from .job_key import employer_name, readable_company
-from .options import CITIES
+from .options import metro_groups
 from .salary import freehire_salary
 from .public_search import feed_result, read_public
 
@@ -52,11 +52,7 @@ def workplace_queries(criteria):
         # Give each metro its own cursor, grouping aliases of the same city.
         if criteria.anywhere:
             yield mode
-        metros = {}
-        for place in criteria.locations:
-            metro = next((city for city, aliases in CITIES.items() if place in aliases), place)
-            metros.setdefault(metro, []).append(place)
-        for metro_places in metros.values():
+        for metro_places in metro_groups(criteria.locations):
             for places in geography(metro_places):
                 yield [*places, *mode]
     if criteria.remote_ok:

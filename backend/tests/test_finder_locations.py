@@ -2,8 +2,59 @@ from datetime import date
 
 import pytest
 
-from career_agent.finder.criteria import Criteria, record, rejection
+from career_agent.finder.criteria import Criteria, decide, record, rejection
+from career_agent.finder.freehire import workplace_queries
+from career_agent.finder.options import derive, migrate
 from career_agent.finder.rule_profile import Profile
+from career_agent.finder.widening import search_tiers
+
+
+@pytest.mark.parametrize('tiers', [
+    [['city:']], [['city: ']], [['city:---']], [['city:Madison\nWI']], [['city:' + 'x' * 121]],
+    [['city:Madison, WI'], ['city:madison, wi']], [['chicago_il', 'city:Chicago, IL']],
+])
+def test_custom_city_validation(tiers):
+    with pytest.raises(ValueError):
+        Profile(locations={'tiers': tiers})
+
+
+def test_custom_cities_survive_legacy_conversion_and_scope_provider_requests():
+    old = Criteria(enabled_routes=['freehire_search'], target_roles=['Data Analyst'],
+                   locations=['Chicago', 'Reno, NV', 'Portland, ME', 'São Paulo'])
+    selected = migrate(old)
+    assert selected.rule_profile.locations.tiers == [
+        ['chicago_il', 'city:Reno, NV', 'city:Portland, ME', 'city:São Paulo', 'remote_us']]
+    selected.rule_profile.locations.tiers = [['city:Reno, NV'], ['remote_us'], ['city:São Paulo', 'chicago_il']]
+    frozen = Criteria.model_validate_json(derive(selected).model_dump_json())
+    assert frozen.profile == selected.rule_profile
+    assert [list(workplace_queries(c)) for c in search_tiers(frozen)] == [
+        [[('cities', 'Reno')]], [[('countries', 'us'), ('work_mode', 'remote')]],
+        [[('cities', 'São Paulo')], [('cities', 'Chicago')]]]
+
+
+@pytest.mark.parametrize('site, tier', [
+    ('Reno, Nevada', 0), ('Reno', 0), ('Hybrid - RENO, NV', 0), ('Chicago, IL / Reno, NV', 0),
+    ('Remote', 1), ('Remote - Reno, NV', 1), ('Chicago, IL', 2),
+    ('São Paulo, Brazil', 2), ('Sao Paulo', 2), ('東京', 2), ('', None),
+])
+def test_custom_cities_rank_alongside_presets_and_remote(site, tier):
+    profile = Profile(locations={'tiers': [['city:Reno, NV'], ['remote_us'],
+                                           ['city:São Paulo', 'city:東京', 'chicago_il']]})
+    decision = decide(record(dict(location=site)), Criteria(enabled_routes=[], rule_profile=profile), date.today())
+    assert decision.keep and decision.location_tier == tier
+
+
+@pytest.mark.parametrize('site', ['Reno, TX', 'Moreno Valley, CA', 'Chicago', 'Boise', 'Remote - US'])
+def test_city_only_profile_rejects_other_sites(site):
+    profile = Profile(locations={'tiers': [['city:Reno, NV']]})
+    assert rejection(record(dict(location=site)), Criteria(enabled_routes=[], rule_profile=profile), date.today()) == 'locations'
+
+
+@pytest.mark.parametrize('site', ['Portland, OR 97201', 'Portland, OR (Hybrid)', 'Portland, Oregon',
+                                  'Portland OR 97201', 'Portland OR (Hybrid)'])
+def test_oregon_abbreviation_is_not_an_alternative_location(site):
+    profile = Profile(locations={'tiers': [['city:Portland, ME']]})
+    assert rejection(record(dict(location=site)), Criteria(enabled_routes=[], rule_profile=profile), date.today()) == 'locations'
 
 
 def test_listed_city_wins_over_incidental_description_locations():

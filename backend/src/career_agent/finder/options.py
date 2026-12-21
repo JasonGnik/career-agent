@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validat
 
 from .affinity import close_families
 from .levels import LEVELS
-from .rule_profile import Families, Profile, PLACES, FAMILIES, SCHEMA, LEVELS as LEVEL_KEYS
+from .rule_profile import Families, Profile, place_title, FAMILIES, SCHEMA, LEVELS as LEVEL_KEYS
 from .criteria import NOTE_LIMIT, Criteria, Term
 
 ROLES = {
@@ -211,9 +211,17 @@ def unique(items):
     return list(result.values())
 
 
+def metro_groups(places: list[str]) -> list[list[str]]:
+    groups = {}
+    for place in places:
+        metro = next((city for city, aliases in CITIES.items() if place in aliases), place)
+        groups.setdefault(metro, []).append(place)
+    return list(groups.values())
+
+
 def profile_from_legacy(c: Criteria) -> Profile:
-    from .facts import metros
-    places = unique(key for city in c.locations for key in metros(city) if key in PLACES)
+    from .facts import legacy_place
+    places = unique(legacy_place(city) for city in c.locations)
     if c.remote_ok:
         places.append('remote_us' if c.remote_regions else 'remote_worldwide')
     modes = [key for key, label in zip(('on_site', 'hybrid'), WORKPLACE)
@@ -250,7 +258,7 @@ def search_terms(profile: Profile) -> list[str]:
 
 def with_profile(c: Criteria, profile: Profile) -> Criteria:
     keys = [k for tier in profile.locations.tiers for k in tier]
-    cities = [] if 'anywhere' in keys else [PLACES[k]['title'] for k in keys if not k.startswith('remote_')]
+    cities = [] if 'anywhere' in keys else [place_title(k) for k in keys if not k.startswith('remote_')]
     local = [label for key, label in zip(('on_site', 'hybrid'), WORKPLACE) if key in profile.work_modes]
     places = unique(alias for city in cities for alias in CITIES.get(city, [city])) if local else []
     # Broad family phrases are only for searches without specific titles.

@@ -4,6 +4,7 @@ import { ArrowRight } from 'lucide-react';
 import { reviewable, type Deck } from '../apply/state';
 import type { FinderCriteria, FinderOptions, FinderRun, RuleCatalog } from '../types';
 import { active, type Progress } from './progress';
+import { placeName } from './locations';
 import { RunProgress } from './run-progress';
 import { defaultSearch, searchPath } from './search-path';
 
@@ -11,12 +12,15 @@ function Criteria({criteria, options}: {criteria: FinderCriteria; options: Finde
   const rules = criteria.rule_profile;
   function names(key: keyof RuleCatalog, values: string[], all?: string) {
     const choices = options.rule_schema.$defs[key].oneOf;
+    if (key === 'place') return values.map(value => placeName(choices, value)).join(' · ');
     if (all && choices.every(choice => values.includes(choice.const))) return all;
     return values.map(value => choices.find(option => option.const === value)?.title ?? value).join(' · ');
   }
   const roles = [...criteria.role_categories, ...criteria.custom_roles];
-  const places = rules.locations.tiers.flat();
-  const modes = rules.work_modes.filter(mode => mode !== 'remote' || !places.some(place => place.startsWith('remote_')));
+  const local = rules.work_modes.filter(mode => mode !== 'remote');
+  const places = rules.locations.tiers.flat().filter(place => place.startsWith('remote_')
+    ? rules.work_modes.includes('remote') : local.length > 0);
+  const modes = places.some(place => !place.startsWith('remote_')) ? local : [];
   const pay = rules.pay.minimum_annual_usd;
   return <dl className="plan-criteria">
     <div><dt>Roles</dt><dd>{roles.length > 3 ? <details>

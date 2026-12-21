@@ -12,6 +12,7 @@ from ..profile_projection import country_name
 from .backlog import SEEN
 from .criteria import JobRecord
 from .job_key import employer_name
+from .options import metro_groups
 from .public_search import feed_result, read_public
 
 BASE = 'https://www.linkedin.com/jobs-guest/jobs/api/'
@@ -123,11 +124,12 @@ class LinkedInGuest:
             searches.extend((country_name(r), '2') for r in criteria.remote_regions or ['Remote'])
         if local:
             modes = ','.join({'On-site': '1', 'Hybrid': '3'}[v] for v in local)
-            searches[1:1] = [(place, modes) for place in (['Worldwide'] if criteria.anywhere else criteria.locations[:1])]
+            cities = ['Worldwide'] if criteria.anywhere else [group[0] for group in metro_groups(criteria.locations)]
+            searches[1:1] = [(place, modes) for place in cities]
         params = {'keywords': query}
         if criteria.posted_within_days:
             params['f_TPR'] = 'r' + str(criteria.posted_within_days * 86400)
-        for page in range(min(2, budget.searches)):
+        for page in range(min(max(2, len(searches)), budget.searches)):
             if budget.stopped():
                 return
             if not searches:

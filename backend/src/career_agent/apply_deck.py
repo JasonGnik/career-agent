@@ -1495,7 +1495,7 @@ def saved_ids(store, scope, *, include_new=False, run_id=None, as_of=None, searc
                     continue
                 job.update(review_score(job, job_id, history), rule_rank=decision.rank)
                 jobs.append((job_id, job))
-    jobs.sort(key=lambda row: review_sort_key(row[1], row[0], today))
+    jobs.sort(key=lambda row: review_sort_key(row[1], row[0], today, profile))
     return [job_id for job_id, _ in jobs]
 
 
@@ -1798,7 +1798,7 @@ def deck(store, scope, search_id=DEFAULT_SEARCH):
     def priority(card):
         job_id = card['finder_id']
         job = {**card['job'], **scores[job_id]}
-        return review_sort_key(job, job_id, today, fit=job.get('overall'), outside=job_id in outside)
+        return review_sort_key(job, job_id, today, profile, fit=job.get('overall'), outside=job_id in outside)
 
     cards.sort(key=priority)
     skipped.update(rejected)

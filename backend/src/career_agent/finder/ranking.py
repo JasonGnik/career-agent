@@ -1,4 +1,4 @@
-"""Rank postings by day, then optional card fit, profile priorities and feedback."""
+"""Rank postings by selected priorities, posting day, card fit and feedback."""
 import json
 import re
 from collections import defaultdict
@@ -207,11 +207,14 @@ def review_score(job, job_id, history):
     return dict(rank_score=round(base + delta, 2), rank_adjustment=adjustment, rank_reason=reason)
 
 
-def review_sort_key(job, tie_breaker, today, *, fit=None, outside=False):
+def review_sort_key(job, tie_breaker, today, profile, *, fit=None, outside=False):
     age = age_days(job.get('posted_at'), today)
     freshness = age if age is not None and age >= 0 else float('inf')
-    return (freshness, -fit if fit is not None else float('inf'), outside,
-            job.get('rule_rank', ()), -job.get('rank_adjustment', 0), tie_breaker)
+    rank = job.get('rule_rank', ())
+    # A day-first sort would undo the requested tier order across posting dates.
+    ranked_tiers = len(profile.locations.tiers) > 1 and 'location_tier' in profile.ranking.order
+    return (rank if ranked_tiers else (), freshness, -fit if fit is not None else float('inf'), outside,
+            rank, -job.get('rank_adjustment', 0), tie_breaker)
 
 
 def prioritize_titles(titles, history):

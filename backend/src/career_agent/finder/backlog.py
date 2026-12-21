@@ -363,7 +363,7 @@ class Backlog:
                 for field in ('strengths', 'gaps'):
                     row[field] = json.loads(row[field]) if row[field] else []
                 rows.append(row)
-        rows.sort(key=lambda row: review_sort_key(row, row['id'], today))
+        rows.sort(key=lambda row: review_sort_key(row, row['id'], today, profile))
         return rows, []
 
     def recheck(self, criteria, today, *, apply=False):

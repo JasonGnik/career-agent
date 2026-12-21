@@ -177,6 +177,26 @@ def test_freehire_stops_at_result_window_and_spaces_parallel_requests(monkeypatc
         assert offsets == [(offset, limit) for offset in range(0, 10_000, limit) if offset + limit <= 10_000]
 
 
+@pytest.mark.parametrize('tier, expected', [
+    (['chicago_il', 'city:Madison, WI'], ['Chicago', 'Madison, WI']),
+    (['new_york_ny', 'san_francisco_bay_area', 'remote_us'], ['United States', 'New York', 'San Francisco']),
+])
+def test_guest_uses_one_request_per_tied_city_before_aliases(tier, expected):
+    searches = []
+
+    def handle(request):
+        search = request.url.path.endswith('/search')
+        if search:
+            searches.append(request.url.params['location'])
+        fixture = 'guest-cards.html' if search else 'guest-detail.html'
+        return httpx.Response(200, content=(FIXTURES / fixture).read_bytes())
+
+    source = LinkedInGuest(delay=0, transport=httpx.MockTransport(handle))
+    criteria = controls(rule_profile={'locations': {'tiers': [tier]}})
+    list(source.search('Implementation Manager', criteria, branch([])))
+    assert searches == expected
+
+
 def test_guest_fetches_all_card_details_and_discards_all_cookies():
     requests, events = [], []
     def handle(req):

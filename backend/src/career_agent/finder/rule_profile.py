@@ -18,7 +18,8 @@ DEGREES = tuple(OPTIONS['degree_level'])
 BUCKETS = tuple(OPTIONS['travel_bucket'])
 TRAVEL_LIMITS = tuple(int(key.split('_')[1]) for key in BUCKETS)
 
-Place = Literal[*PLACES]
+City = Annotated[str, StringConstraints(max_length=125, pattern=r'^city:\S(?:[^\r\n]*\S)?$')]
+Place = Literal[*PLACES] | City
 Family = Literal[*FAMILIES]
 Level = Literal[*LEVELS]
 Bucket = Literal[*BUCKETS]
@@ -42,12 +43,19 @@ class Settings(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True, hide_input_in_errors=True)
 
 
+def place_title(place: Place) -> str:
+    return place.removeprefix('city:') if place.startswith('city:') else PLACES[place]['title']
+
+
 class Locations(Settings):
     tiers: list[Selection[Place]] = []
 
     @model_validator(mode='after')
     def distinct_places(self):
-        distinct([place for tier in self.tiers for place in tier])
+        titles = [place_title(place) for tier in self.tiers for place in tier]
+        if any(not any(c.isalnum() for c in title) or not title.isprintable() for title in titles):
+            raise ValueError('Enter a city name.')
+        distinct([' '.join(title.casefold().split()) for title in titles])
         return self
 
 
