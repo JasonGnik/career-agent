@@ -477,3 +477,55 @@ def test_creation_claim_uses_cited_implementation_for_the_same_object():
     assert restore_action(draft, facts + ['Designed a routing service.']) == draft
     for unchanged in ('I built a routing service prototype.', 'I built an alert system.'):
         assert restore_action(unchanged, facts) == unchanged
+
+
+def test_daily_motivation_retry_stays_prospective_and_reviewable():
+    from career_agent.essay_review import DAILY
+
+    fact = dict(id='f', key='experience.qa.bullet', quote='I tested imports.')
+    job = dict(company='Pine', title='Engineer', description='Maintain the order import queue.')
+    text = 'I’d look forward to hearing that a store could take orders again after an import failed.'
+
+    def call(step, context):
+        if step.name == 'draft_apply_answers':
+            if 'revision' not in context:
+                return dict(responses=[])
+            assert step is DAILY
+            return dict(responses=[dict(field_id='q', answer=dict(text=text + ']', fact_ids=[]))])
+        assert step.name == 'check_apply_card'
+        return dict(supported_indices=[u['index'] for u in context['units'] if u['text']])
+
+    _, answers, _, _ = write_materials(call, job, [fact], [question('What energizes you at work?')],
+                                       include_letter=False, motivation_ids=['q'])
+    assert answers['q'].value == text and answers['q'].needs_review and not answers['q'].evidence
+
+
+def test_proposed_work_cannot_assume_frequency():
+    from career_agent.deck_writing import motivation_issue
+
+    assumption = 'These customers often get less support than larger teams.'
+    assert motivation_issue(assumption, [], '')
+    assert not motivation_issue(assumption, [], assumption)
+    assert not motivation_issue("I'd ask how often a shipment was delayed.", [], '')
+
+
+def test_prospective_edit_rechecks_the_remaining_answer():
+    fact = dict(id='f', key='experience.qa.bullet', quote='I tested imports.')
+    job = dict(company='Pine', title='Engineer', description='Maintain the order import queue.')
+    text = ("I'd like to work on Pine's queue. Stores often get bad data. "
+            "What if an order stalls? I'd want the store to see why.")
+    reviewed = []
+
+    def call(step, context):
+        if step.name == 'draft_apply_answers':
+            if 'revision' not in context:
+                return dict(responses=[])
+            return dict(responses=[dict(field_id='q', answer=dict(text=text, fact_ids=[]))])
+        assert step.name == 'check_apply_card'
+        reviewed.extend(u['text'] for u in context['units'] if u['text'])
+        return dict(supported_indices=[0])
+
+    _, answers, _, _ = write_materials(call, job, [fact], [question('Why Pine?')],
+                                       include_letter=False, motivation_ids=['q'])
+    assert reviewed == [text.replace('Stores often get bad data. ', '')]
+    assert answers['q'].value == reviewed[0] and answers['q'].needs_review

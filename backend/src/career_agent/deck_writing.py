@@ -18,7 +18,7 @@ from .config import settings
 from .cover_letter import Paragraph, STYLE, posting_context, posting_fact
 from .deck_letter import grounded_letter_text, polish_paragraphs
 from .deck_template import grams
-from .essay_review import (Audit, BRIEF, CHECK_INTEREST, EDIT, INTEREST, POLISH, Responses, VERIFY,
+from .essay_review import (Audit, BRIEF, CHECK_INTEREST, DAILY, EDIT, INTEREST, POLISH, Responses, VERIFY,
                            WRITE_ANSWERS, check_plans, edit_answers, verify_details)
 from .finder.snapshot import apply_posting_details
 from .models import StrictModel
@@ -247,6 +247,12 @@ def stakeholder_issue(text, quotes, posting):
     return ''
 
 
+def assumed_frequency(line, posting):
+    return (re.search(r'\b(?:often|rarely|usually|typically|routinely|frequently)\b', line, re.I)
+            and not re.search(r'\b(?:if|how often|whether|might|could)\b', line, re.I)
+            and line.strip(' .').casefold() not in posting.casefold())
+
+
 def motivation_issue(text, quotes, posting):
     """A proposed next step can still contain a factual premise about either side."""
     if match := re.search(
@@ -257,6 +263,8 @@ def motivation_issue(text, quotes, posting):
         if match[0].casefold() not in posting.casefold():
             return 'Avoid unsourced market comparisons, scale or implied shortcomings.'
     for line in sentence_texts(text):
+        if assumed_frequency(line, posting):
+            return 'Describe a possible case without assuming how frequently it happens.'
         if (re.search(r'\b(?:is|are|makes? it) (?:easier|harder|cheaper|faster|slower|safer|more costly)\b', line, re.I)
                 and not re.search(r'\b(?:if|could|may|might|would)\b', line, re.I)):
             return 'Make the comparison conditional and explain the assumption.'
@@ -411,7 +419,7 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
         models = [config[key] for key in ('CAREER_MODEL_PROVIDER', 'CAREER_COVER_MODEL', 'CAREER_CHECK_MODEL',
                                            'CAREER_RECHECK_MODEL', 'CAREER_OPENAI_MODEL', 'CAREER_GEMINI_MODEL')]
         inputs = ['actions-v2', facts, voice_sample, models, WRITE_ANSWERS.prompt, EDIT.prompt, VERIFY.prompt,
-                  INTEREST.prompt, BRIEF.prompt, POLISH.prompt, CHECK_INTEREST.prompt,
+                  DAILY.prompt, INTEREST.prompt, BRIEF.prompt, POLISH.prompt, CHECK_INTEREST.prompt,
                   REVISION, AUDIT.prompt, RECHECK_ANSWERS.prompt]
         profile = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
         for field in questions:
@@ -548,6 +556,10 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
         if brief.get('duties'):
             context['posting'] = {**posting, 'description': posting['description'][:1800].rsplit(' ', 1)[0]}
         writer = INTEREST if prospective else WRITE_ANSWERS
+        if prospective and all(re.search(
+                r'\b(?:what (?:motivates|drives|energizes) you|look forward to|gets you (?:up|out of bed))\b',
+                label, re.I) for label in safe_questions.values()):
+            writer = DAILY
         draft = Materials(paragraphs=[], responses=writer.run(
             call, {**context, 'field_order': list(safe_questions), 'voice_sample': voice_sample,
                    **({'voice_examples': examples} if examples else {})}, retry_invalid=True).responses)
@@ -650,6 +662,11 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
             if target in motivations:
                 # Drop an unsupported extra example before auditing the remaining answer.
                 sentences = list(sentence_texts(text))
+                if len(sentences) >= 4 and not ids:
+                    for line in sentences:
+                        if assumed_frequency(line, description):
+                            text = text.replace(line, '').strip()
+                    text = re.sub(r'(?<=\s) +', '', text)
                 if len(sentences) >= 3 and re.match(r"I (?:have )?also\b", sentences[-1], re.I):
                     quotes = [evidence[k]['quote'] for k in ids if k in evidence]
                     if narrative_issue(safe_questions[target], sentences[-1], quotes):
@@ -762,6 +779,8 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
                 action = 'omitted' if omitted else 'needs review'
                 flags.append(f'Cover letter sentence {i+1} {action}. {issue} “{text}”')
         elif not issue or (include_letter and target in motivations):
+            if '[' not in text and text.endswith(('.]', '?]', '!]')):
+                text = text[:-1]
             reason = issue or ('Proposed interest checked against the posting.' if plans_only
                                else 'Checked against the cited profile facts and posting.')
             if not include_letter and (lines := re.search(r'\b(\d+)\s*[-–]\s*(\d+) lines\b', safe_questions[target], re.I)):
