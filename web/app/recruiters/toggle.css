@@ -22,12 +22,6 @@
   .outreach-switch { order: -1; }
 }
 @media (min-width: 1251px) and (max-width: 1540px) {
-  .command-bar:has(.review-controls) nav { margin-left: 0; }
-  .command-bar:has(.review-controls) nav a { padding-inline: 8px; }
-  .outreach-switch + .review-controls .graphite-queue i { width: 4px; }
-}
-@media (min-width: 1251px) and (max-width: 1420px) {
-  .command-bar:has(.review-controls) { column-gap: 8px; }
   .outreach-switch + .review-controls .graphite-queue i { display: none; }
   .outreach-switch + .review-controls { column-gap: 8px; }
   .outreach-switch + .review-controls .graphite-filter button { padding-inline: 5px; }
