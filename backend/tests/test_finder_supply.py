@@ -132,6 +132,7 @@ def test_search_never_uses_model_even_with_historical_target(tmp_path, monkeypat
 
 
 def test_locally_scored_run_keeps_each_distinct_role_and_skips_all_model_calls(tmp_path):
+    Store(tmp_path).put('candidate', 'settings', 'weekly_target', {'limit': 1400})
     jobs = [opening(n, title=f'Data Analyst Team {n}') for n in range(125)]
     runner = search(tmp_path, *jobs, jobs[0], target_count=0, apply_threshold=100)
 

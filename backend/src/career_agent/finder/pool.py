@@ -6,27 +6,11 @@ from .job_key import board_employer
 from .searches import DEFAULT_SEARCH, setting_key
 
 
-def pace(db, scope, search_id=DEFAULT_SEARCH):
+def pool_target(db, scope, search_id):
     from ..apply_deck import weekly_target
 
-    target = weekly_target(db, scope, search_id)
-    if daily_search(db, scope, search_id):
-        return (target['limit'] + 6) // 7
-    return target.get('daily_limit', target['limit'])
-
-
-def daily_search(db, scope, search_id):
-    return search_id == DEFAULT_SEARCH and db.execute("""SELECT 1 FROM records
-        WHERE scope=? AND kind='settings' AND id='finder_profile'""", (scope,)).fetchone() is not None
-
-
-def pool_target(db, scope, search_id):
-    if daily_search(db, scope, search_id):
-        from ..apply_deck import weekly_target
-
-        limit = weekly_target(db, scope, search_id)['limit']
-        return (2 * limit + 6) // 7
-    return 2 * pace(db, scope, search_id)
+    limit = weekly_target(db, scope, search_id)['limit']
+    return (limit + 6) // 7
 
 
 def active_ids(db, scope, search_id=DEFAULT_SEARCH):

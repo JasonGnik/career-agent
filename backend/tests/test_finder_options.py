@@ -180,7 +180,7 @@ def test_structured_cli_dry_run_offers_hybrid_jobs_with_no_external_transports(t
     path = tmp_path / 'criteria.yaml'
     path.write_text('role_categories: [Solutions Engineer]\ncities: ["Chicago, IL"]\nworkplace: [Hybrid]\ntarget_count: 5\n')
     assert main(['run', '--dry-run', '--criteria', str(path)]) == 0
-    assert '20 new jobs saved' in capsys.readouterr().out
+    assert '15 new jobs saved' in capsys.readouterr().out
 
 
 def test_structured_cli_can_still_apply_legacy_file_settings(tmp_path):

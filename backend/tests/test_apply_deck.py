@@ -2452,7 +2452,7 @@ def test_found_job_becomes_reviewable_only_after_worker_reads_public_form(store,
     monkeypatch.setattr(queue, 'run_live', discover)
     response = client.post('/finder/runs')
     assert response.status_code == 202
-    assert client.get('/apply-deck').json()['finder_run'] == {'id':response.json()['id'], 'status':'queued','target_count':200,'pool_count':0}
+    assert client.get('/apply-deck').json()['finder_run'] == {'id':response.json()['id'], 'status':'queued','target_count':15,'pool_count':0}
     assert tick(store) == (True, True)
     preparing = client.get('/apply-deck').json()
     assert preparing['finder_run']['status'] == 'completed'

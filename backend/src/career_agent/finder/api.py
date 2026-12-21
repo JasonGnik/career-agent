@@ -15,7 +15,7 @@ from .dossier import dossier
 from .outcome import feed_warning, finished_outcome
 from .profile import NO_PROFILE, profile_summary
 from .options import ROUTES, Selections, migrate, options
-from .pool import active_ids, pace, progress_count
+from .pool import active_ids, pool_target, progress_count
 from .queue import refill, engine_criteria, enqueue, latest_run, saved_settings, stored_settings
 from .labels import batch_view, default_csv, load_batch, record_label
 from .ranking import preferences_view, toggle_signal
@@ -54,7 +54,7 @@ def run_view(store, scope, row):
     outcome = preview = None
     with store.db() as db:
         pool = active_ids(db, scope, search_id)
-        target = row.get('pool_target') or 2 * pace(db, scope, search_id)
+        target = row.get('pool_target') or pool_target(db, scope, search_id)
     if row['status'] not in ('queued', 'running'):
         with store.db() as db:
             ids = json.dumps(list(pool)) if pool is not None else None
