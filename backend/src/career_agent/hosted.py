@@ -201,7 +201,7 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
             return {'checkpoint_pending': tenant.warning} if desktop else {}
         if desktop and action in ('start', 'backup'):
             return await workspace('start' if action == 'start' else 'save', request)
-        actions = ('login', 'register', 'migrate') if desktop else ('login', 'register')
+        actions = ('login', 'register', 'google', 'migrate') if desktop else ('login', 'register')
         if action not in actions or request.headers.get('content-type') != 'application/json':
             raise HTTPException(400, 'Invalid account request.')
         try:

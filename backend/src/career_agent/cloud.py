@@ -1,5 +1,6 @@
 """Owner-authorized Supabase profile checkpoints, without a service-role credential."""
 import asyncio
+import re
 import secrets
 import sqlite3
 import time
@@ -61,6 +62,13 @@ class Login:
     refresh: str | None
 
 
+def google_email(user):
+    match user:
+        case {'app_metadata': {'provider': 'google'}, 'identities': [{'provider': 'google'}], 'email': str(email)} if email:
+            return email
+    raise HTTPException(403, 'Use the original sign-in method for this email or a different Google account.')
+
+
 class Supabase:
     def __init__(self, url, publishable_key, transport=None, *, test=False):
         loopback = test and httpx.URL(url).host == '127.0.0.1'
@@ -89,25 +97,37 @@ class Supabase:
         if result.status_code == 429:
             raise HTTPException(429, 'Too many attempts. Wait a minute, then retry.')
         if path.startswith('/auth/'):
+            if path.endswith('grant_type=pkce'):
+                raise HTTPException(401, 'Google sign-in expired or failed. Try again.')
             if path.endswith('/signup'):
                 raise HTTPException(400, 'Could not create this account. If you already have one, sign in.')
             raise HTTPException(401, 'Incorrect email or password.')
         raise HTTPException(503, 'Supabase could not access your private profile. Retry or check storage limits.')
 
     async def authenticate(self, action, body):
-        email, password = body.get('name'), body.get('password')
-        if not isinstance(email, str) or '@' not in email or len(email) > 254:
-            raise HTTPException(400, 'Enter your email address.')
-        if not isinstance(password, str) or not 12 <= len(password) <= 256:
-            raise HTTPException(400, 'Enter a password of at least 12 characters.')
-        path = 'signup' if action == 'register' else 'token?grant_type=password'
-        result = await self.request('POST', '/auth/v1/' + path, json={'email': email, 'password': password})
+        if action == 'google':
+            code, verifier = body.get('auth_code'), body.get('code_verifier')
+            if (not isinstance(code, str) or not code or not isinstance(verifier, str)
+                    or not re.fullmatch(r'[A-Za-z0-9._~-]{43,128}', verifier)):
+                raise HTTPException(400, 'Invalid Google sign-in. Try again.')
+            path = 'token?grant_type=pkce'
+            credentials = {'auth_code': code, 'code_verifier': verifier}
+        else:
+            email, password = body.get('name'), body.get('password')
+            if not isinstance(email, str) or '@' not in email or len(email) > 254:
+                raise HTTPException(400, 'Enter your email address.')
+            if not isinstance(password, str) or not 12 <= len(password) <= 256:
+                raise HTTPException(400, 'Enter a password of at least 12 characters.')
+            path = 'signup' if action == 'register' else 'token?grant_type=password'
+            credentials = {'email': email, 'password': password}
+        result = await self.request('POST', '/auth/v1/' + path, json=credentials)
         auth = result.json()
         bearer = auth.get('access_token')
         if not bearer:
             raise HTTPException(503, 'Could not start a session. Try signing in again.')
         user = (await self.request('GET', '/auth/v1/user', bearer)).json()
-        return Login(str(UUID(user['id'])), user.get('email', email), bearer, secrets.token_hex(16),
+        name = google_email(user) if action == 'google' else user.get('email', email)
+        return Login(str(UUID(user['id'])), name, bearer, secrets.token_hex(16),
                      time.monotonic() + min(3600, int(auth['expires_in'])), auth.get('refresh_token'))
 
     async def renew(self, login):

@@ -9,14 +9,19 @@ from fastapi import HTTPException
 from career_agent.cloud import Supabase
 
 
+PKCE = {'auth_code': 'one-use', 'code_verifier': 'a' * 43}
+
+
 @pytest.mark.parametrize('action, endpoint', [
     ('register', '/auth/v1/signup'),
     ('login', '/auth/v1/token?grant_type=password'),
+    ('google', '/auth/v1/token?grant_type=pkce'),
 ])
 def test_immediate_session_and_rotation(action, endpoint):
     email = 'daisy@example.test'
-    body = dict(name=email, password='sample password')
-    user = dict(id=str(UUID(int=1)), email=email)
+    body = PKCE if action == 'google' else dict(name=email, password='sample password')
+    provider = 'google' if action == 'google' else 'email'
+    user = dict(id=str(UUID(int=1)), email=email, app_metadata={'provider': provider}, identities=[{'provider': provider}])
 
     def upstream(req):
         assert req.headers['apikey'] == 'fixture'
@@ -30,7 +35,7 @@ def test_immediate_session_and_rotation(action, endpoint):
             assert data == dict(refresh_token='two')
             return httpx.Response(200, json=dict(access_token='three', refresh_token='four', expires_in=3600, user=user))
         assert req.url.raw_path.decode() == endpoint
-        assert data == dict(email=email, password=body['password'])
+        assert data == (PKCE if action == 'google' else dict(email=email, password=body['password']))
         return httpx.Response(200, json=dict(access_token='one', refresh_token='two', expires_in=200))
 
     cloud = Supabase('https://example.test', 'fixture', httpx.MockTransport(upstream))
@@ -50,3 +55,16 @@ def test_supabase_unavailable():
     cloud = Supabase('https://example.test', 'fixture', httpx.MockTransport(lambda _: httpx.Response(503)))
     with pytest.raises(HTTPException, match='resume Supabase, then retry'):
         asyncio.run(cloud.authenticate('login', dict(name='daisy@example.test', password='sample password')))
+
+
+@pytest.mark.parametrize('body', [{}, {'auth_code': 'claimed'}, {**PKCE, 'code_verifier': 'short'}, {**PKCE, 'auth_code': ''}])
+def test_malformed_pkce_never_reaches_supabase(body):
+    cloud = Supabase('https://example.test', 'fixture', httpx.MockTransport(lambda _: pytest.fail('unexpected exchange')))
+    with pytest.raises(HTTPException, match='Invalid Google sign-in'):
+        asyncio.run(cloud.authenticate('google', body))
+
+
+def test_invalid_code():
+    cloud = Supabase('https://example.test', 'fixture', httpx.MockTransport(lambda _: httpx.Response(400)))
+    with pytest.raises(HTTPException, match='Google sign-in expired'):
+        asyncio.run(cloud.authenticate('google', PKCE))
