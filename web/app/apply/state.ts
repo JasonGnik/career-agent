@@ -59,7 +59,7 @@ export function sourceLabel(a: Answer) {
 
 export type PipelineItem = Pick<Card, 'draft_pending' | 'status' | 'missing_labels' | 'screenshot' | 'readback' | 'accepted_at' | 'captcha'> & {
   has_readback?: boolean; id?: string; finder_id?: number; reason?: string; can_prepare_workday?: boolean;
-  can_retry_preparation?: boolean; search_id?: string;
+  can_retry_preparation?: boolean; retry_at?: string | null; search_id?: string;
   job: {title?: string; company?: string; url?: string; employer_url?: string; ats?: string; web_fill_supported?: boolean};
 };
 
@@ -140,6 +140,16 @@ export function reviewStack(cards: Card[]) {
   return [...ready.filter(card => card.status !== 'awaiting_answer'), ...waiting];
 }
 
+export function preparationIssue(item: PipelineItem) {
+  const reason = item.reason ?? '';
+  if (reason.includes('HTTP 429')) return 'The job board limited requests. Try again later.';
+  if (reason.includes('Dry run blocked the Ashby upload')) return 'The dry run couldn’t check the attachment. Retry to refresh the form.';
+  if (reason.includes('upload or resume parsing failure')) return 'The employer couldn’t read the résumé. Check the PDF before retrying.';
+  if (reason.includes('could not be verified against the approved card')) return 'The employer’s form may have changed. Retry to review the latest questions.';
+  if (!reason || /^Prepare stopped/.test(reason)) return 'We couldn’t read the application form. Retry or check the posting.';
+  return reason;
+}
+
 export function followUpStep(item: PipelineItem) {
   if (item.status === 'captcha_pending') return item.reason || 'Solve the CAPTCHA in the open browser. This application will resume automatically.';
   if (item.status === 'submission_unconfirmed') return 'Check for an employer receipt before applying again.';
@@ -151,6 +161,7 @@ export function followUpStep(item: PipelineItem) {
   if (item.status === 'needs_manual' && item.captcha === 'image_challenge') {
     return 'Open the employer posting and complete the CAPTCHA yourself.';
   }
+  if (item.can_retry_preparation) return preparationIssue(item);
   if (!postingLink(item.job)) return 'Find this role on the employer’s careers site to continue manually.';
   const board = boardName(item.job);
   if (board === 'Workday' && item.reason?.includes('email verification')) return 'Verify your email with Workday and continue on the employer site.';

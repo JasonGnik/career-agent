@@ -9,7 +9,7 @@ import { ApplyCard } from './card';
 import { RecruiterContacts, useRecruiterLookups } from '../recruiters/contacts';
 import { ClearJobs } from '../finder/clear-jobs';
 import { defaultSearch, searchPath } from '../finder/search-path';
-import { followUpStep, pipelineStage, reviewStack, type Card, type Deck, type PipelineItem } from './state';
+import { followUpStep, pipelineStage, preparationIssue, reviewStack, type Card, type Deck, type PipelineItem } from './state';
 import '../job-card.css';
 import '../finder/finder.css';
 import '../recruiters/contacts.css';
@@ -41,7 +41,8 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
   const canLeave = useRef<() => boolean>(null);
   const deciding = useRef(false);
   const [error,setError] = useState('');
-  const [retrying, setRetrying] = useState<{id: number; version?: number}>();
+  const [queuing, setQueuing] = useState(false);
+  const [retryMessage, setRetryMessage] = useState('');
   const version = useRef<string | undefined>(undefined);
   const generation = useRef(0);
   const deckStart = useRef<HTMLDivElement>(null);
@@ -96,7 +97,10 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
   const dismiss = (item: PipelineItem) => <button className="finder-new"
     aria-label={`Dismiss notice for ${item.job.company} · ${item.job.title}`}
     onClick={() => setDismissed(keys => [...keys, noticeKey(item)])}>Dismiss</button>;
-  const recoverable = notices.filter(item => item.can_retry_preparation);
+  const recoverable = notices.filter((item): item is PipelineItem & {finder_id:number} =>
+    item.can_retry_preparation === true && item.finder_id != null);
+  const delayed = pipeline.filter(item => item.status === 'preparing' && item.retry_at);
+  const limited = recoverable.filter(item => item.reason?.includes('HTTP 429') || item.reason?.includes('still limiting requests')).length;
   const pauses = notices.filter(item => ['captcha_pending', 'awaiting_verification'].includes(item.status));
   const receipts = pipeline.filter(item => item.status === 'verification_pending');
   const manual = pipeline.filter(item => pipelineStage(item)?.group === 'Needs attention / manual' &&
@@ -108,7 +112,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
   const showActivity = manual > 0 || !!data?.counts.filling;
   const searching = ['running', 'queued'].includes(data?.finder_run?.status ?? '');
   const cards = filtered(all, selected);
-  const summary = cards.find(item => item.finder_id === selectedId) ?? (retrying == null ? cards[0] : undefined);
+  const summary = cards.find(item => item.finder_id === selectedId) ?? cards[0];
   const activeId = summary?.has_form !== undefined && !summary.offline ? summary.finder_id : undefined;
   useEffect(() => {
     if (!activeId) return;
@@ -148,10 +152,6 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
       });
     return () => controller.abort();
   }, [summary, refresh]);
-  useEffect(() => {
-    const recovered = data?.cards.find(item => item.finder_id === retrying?.id);
-    if (recovered && recovered.status !== 'preparing' && recovered.version !== retrying?.version) setRetrying(undefined);
-  }, [data, retrying]);
   function filter(name: Filter) {
     if (card && name !== 'All' && (name === 'Ready') !== (card.status === 'ready') && !canLeave.current?.()) return;
     setSelected(name);
@@ -183,27 +183,30 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
   async function onCleared() {
     setSelected('All');
     setSelectedId(undefined);
-    setRetrying(undefined);
+    setRetryMessage('');
     setDetail(undefined);
     setPreview(undefined);
     setData(null);
     await refresh();
   }
-  async function retryPreparation(id?: number) {
-    if (id == null || deciding.current || card && !canLeave.current?.()) return;
-    deciding.current = true;
-    generation.current++;
-    try {
-      await api('/apply-deck/' + id + '/retry', {method:'POST'});
-      setSelected('All');
-      setSelectedId(id);
-      setRetrying({id, version:data?.cards.find(item => item.finder_id === id)?.version});
-      await refresh();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not retry preparation.');
-    } finally {
-      deciding.current = false;
+  async function retryPreparation(items: typeof recoverable) {
+    if (queuing) return;
+    setQueuing(true);
+    setRetryMessage('');
+    let queued = 0;
+    let failure = '';
+    for (const item of items) {
+      try {
+        await api('/apply-deck/' + item.finder_id + '/retry', {method:'POST'});
+        queued++;
+      } catch (e) {
+        failure = e instanceof Error ? e.message : 'Could not retry preparation.';
+      }
     }
+    if (!deciding.current) await refresh();
+    setRetryMessage(failure ? `Queued ${queued} of ${items.length}. ${failure}` :
+      `Queued ${queued} ${queued === 1 ? 'form' : 'forms'} for review.`);
+    setQueuing(false);
   }
   return <main className="graphite">
     <ReviewBar position={position} total={cards.length} selected={selected} filter={filter} searchId={searchId}
@@ -219,18 +222,30 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
         </p>)}
       </div>}
       {error && <p role="alert">{error} <button className="finder-new" onClick={() => setError('')}>Dismiss</button></p>}
-      {!!recoverable.length && <details className="graphite-pauses retry-notices" open={recoverable.length === 1}>
-        <summary>{recoverable.length === 1 ? '1 application needs preparation' :
-          `${recoverable.length} applications need preparation`}</summary>
-        {recoverable.map(item => <p key={item.finder_id}>
-          <strong>{item.job.company} · {item.job.title}</strong>
-          <span>{item.reason}</span>
-          <button className="finder-new" disabled={retrying != null} onClick={() => void retryPreparation(item.finder_id)}>
-            Re-prepare application
-          </button>
-          {dismiss(item)}
-        </p>)}
-      </details>}
+      {!!delayed.length && <p className="graphite-pauses retry-notices" role="status">
+        The job board limited requests. Retrying {delayed.length} {delayed.length === 1 ? 'form' : 'forms'} automatically.
+      </p>}
+      {retryMessage && <p className="graphite-pauses retry-notices" role="status">{retryMessage}{' '}
+        <button className="finder-new" onClick={() => setRetryMessage('')}>Dismiss</button>
+      </p>}
+      {!!recoverable.length && <section className="graphite-pauses retry-notices" aria-label="Preparation issues">
+        <details open={recoverable.length === 1}>
+          <summary>{recoverable.length} {recoverable.length === 1 ? 'form' : 'forms'} couldn’t be prepared
+            {limited > 0 && ' · ' + limited + ' blocked by request limits'}
+          </summary>
+          <p>Retrying refreshes the form for review. Nothing is submitted.</p>
+          {recoverable.map(item => <div className="retry-row" key={item.finder_id}>
+            <div><strong>{item.job.company} · {item.job.title}</strong>
+              <p>{preparationIssue(item)}</p></div>
+            <button className="finder-new" disabled={queuing} onClick={() => void retryPreparation([item])}>
+              Retry
+            </button>
+            {dismiss(item)}
+          </div>)}
+        </details>
+        {recoverable.length > 1 && <button className="finder-new" disabled={queuing}
+          onClick={() => void retryPreparation(recoverable)}>{queuing ? 'Queuing…' : 'Retry all'}</button>}
+      </section>}
       <div ref={deckStart} className="graphite-deck">
         {lastApproved && approval && <section className="fill-progress" aria-label="Last approved application">
           <div role="status">

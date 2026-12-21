@@ -3035,3 +3035,17 @@ def test_future_verified_pool_reopens_only_dry_runs(store, submitted):
         assert reopened['status'] == 'ready' and not reopened.get('accepted_at')
         assert reopened['version'] > card['version']
         assert 'dry_run_filled' in [event['status'] for event in store.get(SCOPE, 'application', 'finder-1')['events']]
+
+
+def test_preparation_retry_excludes_prior_submission_attempt(store):
+    def unavailable(posting):
+        raise ValueError('Form unavailable.')
+
+    enqueue_prep(store, SCOPE, 1)
+    execute_deck(store, store.claim(), reader=unavailable)
+    client = TestClient(create_app(store.app_path.parent))
+    assert client.get('/apply-deck').json()['pipeline'][0]['can_retry_preparation']
+    store.put(SCOPE, 'submission_attempt', 'finder-1', {'status': 'unconfirmed'})
+    assert not client.get('/apply-deck').json()['pipeline'][0].get('can_retry_preparation')
+    assert client.post('/apply-deck/1/retry').status_code == 409
+    assert store.claim() is None
