@@ -23,6 +23,7 @@ from .review_drafts import review_draft
 from .profile_projection import project_application, usable
 from .answer_sheet import fact_sheet, form_questions
 from .application_judgment import normalize
+from .intake_claims import normalize_edit, valid_value
 from .applications import _write
 from .ats_drafting import Answer, Draft, outside_applicant_section
 from .ats_education import ashby_education_fields, ashby_education_part, prepare_education
@@ -507,6 +508,30 @@ def review_snapshot(card):
     return digest(answer_snapshot(card['answers']), card.get('letter'))
 
 
+def reconcile_employer(card, board=None):
+    """Prefer a self-identified board name over an uncorroborated directory expansion."""
+    job = card['job']
+    company = job['company']
+    board = board or (card.get('form') or {}).get('board', '')
+    text = job.get('description') or ''
+    if (not board or not company.casefold().startswith(board.casefold() + ' ')
+            or company.casefold() in text.casefold() or job.get('posting_flag')):
+        return
+    brand = re.escape(board)
+    match = re.search(rf'\bat ({brand})(?=[,!?]|[’\']s\b)', text, re.I)
+    if not match or not re.search(rf'\b{brand} (?:is|does|will|has)\b', text, re.I):
+        return
+    job['company'] = match[1]
+    if keeps_card_letter(card) or not card.get('letter'):
+        return
+    card['letter'] = card['letter'].replace(company, match[1])
+    for key in ('files', 'hashes'):
+        card.get(key, {}).pop('cover_letter', None)
+    for answer in (card.get('answers') or {}).values():
+        if answer['source'] == 'letter template' and answer['value'] and answer['value'] != 'cover_letter':
+            answer['value'] = card['letter']
+
+
 def refresh_review_letter(card, job, form, profile, template):
     if keeps_card_letter(card):
         return
@@ -861,6 +886,7 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
             raise ValueError(f'{posting.ats.capitalize()} application form request returned HTTP {exc.response.status_code}.') from None
     if form.apply_url != posting.apply_url or form.job_id != posting.job_id:
         raise ValueError('Employer form identity changed.')
+    reconcile_employer(card, form.board)
     profile, files, cfg = load_profile(store, scope, ats=form.ats)
     facts = profile_summary(store, scope)['facts']
     answers, _ = draft_answers(store, scope, form, job, profile,
@@ -1167,6 +1193,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         card = _card(db, scope, job_id)
         if card['version'] != version or card['status'] not in (*REVIEW, 'awaiting_answer'):
             raise ValueError('This card has changed. Reload the deck.')
+        reconcile_employer(card)
         waiting = card['status'] == 'awaiting_answer'
         if waiting and action == 'later':
             transition(db, scope, card, 'awaiting_answer', deferred_at=now())
@@ -1259,7 +1286,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             if isinstance(value, list) != (f.type == 'multi_select') and value is not None:
                 raise ValueError('Invalid answer type.')
             if isinstance(value, str):
-                value = value.strip()
+                value = normalize_edit(f, value)
             if value and f.file_upload:
                 if not re.fullmatch('[0-9a-f]{64}', value):
                     raise ValueError('Choose a local PDF for this field.')
@@ -1289,7 +1316,10 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             if prior['source'] == 'model draft' and prior['value']:
                 card.setdefault('original_drafts', {})[key] = prior['value']
             edits[key] = value
-            if not value and prior['source'] in SENSITIVE_PROPOSALS:
+            if value and f.type == 'date' and not valid_value(f, value):
+                answers[key] = Answer(value=value, source='job_answer',
+                                      reason='Saved your text. Enter a complete date before approving.').model_dump()
+            elif not value and prior['source'] in SENSITIVE_PROPOSALS:
                 answers[key] = Answer(source=prior['source'], reason='Choose your own answer for this question.').model_dump()
             else:
                 answers[key] = standard(value or None, 'Explicit answer for this job.', 'job_answer').model_dump()
@@ -1660,6 +1690,8 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
         job_id = card['finder_id']
         eligible = bool(draftable_card(card, applications.get(card['id'])))
         fingerprint = None
+        if card['status'] in REVIEW:
+            reconcile_employer(card)
         applied = bool(company_tags(history, card['job']['company'], job_id))
         if card['status'] in ('ready', 'needs_you', 'awaiting_answer') or (card['status'] == 'needs_manual' and eligible):
             fingerprint = digest('applicant-prompts-v12', shared_inputs(), card, applied, eligible, assessments.get(job_id))

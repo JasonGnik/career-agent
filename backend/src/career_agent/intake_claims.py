@@ -2,7 +2,8 @@
 import hashlib
 import json
 import re
-from datetime import date
+from calendar import month_name
+from datetime import date, datetime
 
 from .application_judgment import normalize
 from .confirmed_memory import question_family
@@ -28,6 +29,28 @@ def answer_format(field):
 def linkedin_question(field):
     family = question_family(field.label)
     return field.type in ('text', 'textarea', 'url') and family and family.topic == 'linkedin'
+
+
+def normalize_edit(field, value):
+    """Keep partial dates editable. Never infer a missing year or day."""
+    value = value.strip()
+    kind = answer_format(field)
+    if kind not in ('month', 'date') and 'start date' not in normalize(field.label):
+        return value
+    for month in range(1, 13):
+        name = month_name[month]
+        word = name.casefold()
+        spellings = {word, word[:3]}
+        spellings.update(word[:i] + word[i:i + 2][::-1] + word[i + 2:] for i in range(len(word) - 1))
+        if value.casefold() in spellings:
+            return str(month) if kind == 'month' else name
+    if kind == 'date':
+        for fmt in ('%B %d, %Y', '%b %d, %Y', '%d %B %Y', '%Y/%m/%d'):
+            try:
+                return datetime.strptime(value, fmt).date().isoformat()
+            except ValueError:
+                continue
+    return value
 
 
 def valid_value(field, value):

@@ -36,14 +36,21 @@
 .recruiter-review-link { display: inline-block; padding-block: 10px; }
 .dossier-body .recruiter-contacts { margin-top: 16px; }
 .graphite-deck > .recruiter-contacts { max-width: 960px; }
-.recruiter-draft summary { cursor: pointer; font-weight: 600; padding-block: 6px; }
+.tracked-recruiters .recruiter-contacts {
+  padding: 10px 0 0;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+  background: none;
+}
+.tracked-recruiters .recruiter-contacts > h2 { display: none; }
+.recruiter-draft { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.recruiter-draft label { display: grid; gap: 6px; width: 100%; font-weight: 500; padding-top: 6px; }
 .recruiter-draft textarea {
   width: 100%;
   padding: 10px;
   resize: vertical;
-  font: inherit;
+  font-weight: 400;
   color: inherit;
   background: var(--color-bg);
   border: 1px solid var(--color-control-border);
 }
-.recruiter-draft button { margin: 6px 10px 0 0; }

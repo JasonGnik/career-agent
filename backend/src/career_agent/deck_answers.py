@@ -38,7 +38,7 @@ from .deck_profile_answers import (PROJECT_OUTCOME_QUESTION, ashby_education_ans
 from .deck_screening import residence_answer, screening_answer
 from .deck_writing import prohibits_writing
 from .employment_history import previous_employer_answer
-from .finder.salary import AMOUNT, amount, normalize_pay_ranges
+from .finder.salary import AMOUNT, amount, fixed_base_salary, normalize_pay_ranges
 from .form_questions import field_key
 from .intake_claims import (QUALIFICATION_PREFIX, LINKEDIN_KEY, OFFICE_KEY, intake_key, linkedin_question,
                             office_preference, previous_interview, shared_key, valid_value)
@@ -678,12 +678,19 @@ def posting_salary(job):
     currency_first = rf'(?:USD\s*\$?|US\$|\$|CAD\s*\$?|EUR\s*|€|£)\s*{AMOUNT}\s*(?:[-–—]|to)\s*[$€£]?\s*{AMOUNT}'
     currency_last = rf'{AMOUNT}\s*(?:[-–—]|to)\s*{AMOUNT}\s+(?:USD|US\$|CAD|EUR|GBP|€|£)'
     band = rf'(?:{currency_first}|{currency_last})'
-    period = r'(?:\s*(?:/|per\s+|a\s+)?(?:hour|year|annum|annually|hourly|yearly|annual)\b)?'
-    lines = re.split(r'\n|(?<=[.!?])\s+', normalize_pay_ranges(job.get('description') or ''))
+    period = r'(?:\s*(?:USD|CAD|EUR|GBP)\b)?(?:\s*(?:/|per\s+|a\s+)?(?:hour|year|annum|annually|hourly|yearly|annual)\b)?'
+    text = normalize_pay_ranges(job.get('description') or '')
+    lines = re.split(r'\n|(?<=[.!?])\s+', text)
     pay_lines = [line for line in lines if re.search(r'\b(?:salary|compensation|base pay|hourly rate|pay range|annual pay)\b',
-                                                     line, re.I) or re.fullmatch(band + period, line.strip(), re.I)]
+                                                     line, re.I) or re.fullmatch(band + period + r'(?:\s*\([^)]*\))?', line.strip(), re.I)]
     ranges = re.findall(band + period, '\n'.join(pay_lines), re.I)
-    return ranges[0] if len(ranges) == 1 else ''
+    if not ranges:
+        return fixed_base_salary(text)
+    def comparable(value):
+        numbers = tuple(amount(n) for n in re.findall(AMOUNT, value, re.I))
+        return numbers, pay_currency(value), bool(re.search(r'\bhour(?:ly)?\b', value, re.I))
+
+    return ranges[0] if len({comparable(r) for r in ranges}) == 1 else ''
 
 
 def estimated_salary(cfg):
@@ -1495,7 +1502,7 @@ def salary_answer(f, q, job, cfg, *, approved=False):
     blank = Answer(reason=(cfg.fallback_salary_text if cfg else '') or 'Confirm a salary expectation for this question.')
     context = ' '.join((q, question_context(f), normalize(f.placeholder)))
     if (f.type not in ('text', 'textarea', 'number') or outside_applicant_section(f)
-            or not re.search(r'expect|desired|seeking|target|requested|looking for|requirement|hop(?:ing|e) for', context)
+            or not re.search(r'expect|desired|seeking|target|requested|looking for|requirement|hop(?:ing|e) for|preferred', context)
             or re.search(r'history|previous|(?:current|prior|past) (?:base |annual )?(?:salary|pay|compensation)|'
                          r'earned|comfortable|willing to accept', context)):
         return blank
@@ -1506,8 +1513,10 @@ def salary_answer(f, q, job, cfg, *, approved=False):
     if re.search(r'\b(?:month(?:ly)?|week(?:ly)?|daily|per day)\b', context, re.I):
         return blank
     bounds = None
-    if band:
-        low, high = (amount(v) for v in band.groups())
+    minimum = bool(floor and re.search(r'\bminimu[mn]\b', q))
+    fixed = re.fullmatch(rf'\$\s*({AMOUNT})', salary, re.I)
+    if band or fixed:
+        low, high = (amount(v) for v in band.groups()) if band else (amount(fixed[1]),) * 2
         if low <= 0 or high < low or re.search(r'\b(?:month(?:ly)?|week(?:ly)?)\b', salary, re.I):
             return blank
         currency = pay_currency(salary) or 'USD'
@@ -1517,7 +1526,12 @@ def salary_answer(f, q, job, cfg, *, approved=False):
             if high < floor:
                 return Answer(reason='The advertised pay range is below your saved salary floor.')
             low = max(low, floor)
-        value = round((low + high) / 2)
+        if minimum and currency == 'USD' and not re.search(hourly, context):
+            value = round(low)
+        elif re.search(r'\bmaximum\b', q):
+            value = round(high)
+        else:
+            value = round((low + high) / 2)
         if not low <= value <= high:
             return blank
         bounds = tuple(int(v) if v == int(v) else v for v in (low, high))
@@ -1526,18 +1540,24 @@ def salary_answer(f, q, job, cfg, *, approved=False):
     else:
         if re.search(hourly, context) or salary and re.search(r'\d', salary):
             return blank
+        if minimum and pay_currency(context) in (None, 'USD') and label_country(job.get('location') or '') in ('', 'United States'):
+            return Answer(value=str(floor), source='review draft', reason='Check your saved salary floor for this position.')
         if cfg and cfg._private_salary_range and (saved := estimated_salary(cfg)):
             value, currency = round(sum(saved) / 2), 'USD'
             bounds = saved
             reason = 'Used your saved fallback salary range because the posting listed no pay range.'
         elif estimate := market_salary(job):
             value, currency = estimate
-            reason = f"Estimated annual base pay for {job['title']} in {job.get('location') or 'the US'} using role, level and location."
+            reason = f"Estimated annual base pay for {job['title']} using role, level and location."
         else:
             return blank
         if currency == 'USD' and value < floor:
             value = floor
             reason += ' Raised to your saved minimum.'
+        if bounds is None and re.search(r'\brange\b', q) and f.type in ('text', 'textarea'):
+            bounds = (max(floor if currency == 'USD' else 0, round(value * .9 / 1000) * 1000),
+                      round(value * 1.1 / 1000) * 1000)
+            reason += ' Proposed a range within about 10% of the estimate.'
         if re.search(r'\b(?:ote|variable|bonus|commission)\b', context):
             reason += ' Review variable pay separately.'
         source = 'salary estimate'

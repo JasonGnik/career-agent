@@ -77,7 +77,7 @@ def person(data):
     if not isinstance(data, dict):
         return None
     name = clean(data.get('name'))
-    url = linkedin_url(data.get('linkedinUrl'))
+    url = linkedin_url(data.get('linkedinUrl') or data.get('profile_url') or data.get('profileUrl'))
     if not (name and url):
         return None
     return {'name': name, 'linkedin_url': url, 'title': clean(data.get('title')),

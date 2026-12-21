@@ -275,3 +275,54 @@ def test_negative_hometown_option_does_not_match_its_last_city():
     field = control('Are you open to relocating?', [
         'No, I live outside Seattle or Boston', 'I am open to relocating'])
     assert answer(field, city='Boston').value == 'opt1'
+
+
+def test_gpa_scale_requires_review_separate_from_score():
+    options = ['4.0', '5.0', '0 - 100']
+    field = control('What is your GPA scale?', options)
+    proposal = answer(field, {'gpa': '3.45'})
+    assert proposal.value == 'opt0' and proposal.needs_review
+    assert answer(field, {'gpa': '4.8'}) is None
+    assert answer(field) is None
+
+
+def test_public_employer_prompts_review_before_applying_conflict_default():
+    rows = [dict(key='experience.0.company', value='Regional Transit Authority')]
+    field = control('Have you ever worked for a government or public sector entity?', kind='boolean')
+    result = answer(field, {'no_conflicts': True}, rows=rows)
+    assert result.value == 'Yes' and result.needs_review
+    assert 'Regional Transit Authority' in result.reason
+    assert not answer(control('Are you a government employee?', kind='boolean'), rows=rows).value
+
+
+@pytest.mark.parametrize(('posting', 'display', 'expected'), [
+    ('Base salary: $115-145k', '$115,000–$145,000', '130000'),
+    ('Pay range\n$68,000 — $74,000 USD', '$68,000–$74,000', '71000'),
+    ('Compensation\n$72K - $88K (based on experience)', '$72,000–$88,000', '80000'),
+    ('The base salary for this role is $86,000. A senior role pays $110,000.', '$86,000', '86000'),
+])
+def test_salary_proposal_uses_displayed_pay(posting, display, expected):
+    from career_agent.finder.snapshot import display_pay
+    field = control('Expected salary')
+    job = dict(company='Example', title='Designer', description=posting)
+    assert display in display_pay(None, posting)[0]
+    assert rule_answer(field, {}, job, [], date(2026, 5, 6)).value == expected
+
+
+def test_minimum_salary_and_estimated_range_are_distinct():
+    job = dict(company='Example', title='Designer', location='Boston, MA')
+    cfg = ApplyProfile(salary_floor=89000)
+
+    def proposal(question):
+        return rule_answer(control(question), {}, job, [], date(2026, 5, 6), cfg=cfg)
+
+    minimum = proposal('What is your minimum annual salary expectation?')
+    assert minimum.value == '89000' and minimum.needs_review
+    estimated = proposal('What salary range do you expect?')
+    assert estimated.value.startswith('USD 89,000–') and estimated.needs_review
+    job['salary'] = '$110,000 to $130,000'
+    assert proposal('Minimum salary requirement?').value == '110000'
+    job.pop('salary')
+    job['description'] = 'Base salary: $90,000–$120,000. Base pay: $90k-$120k.'
+    assert proposal('Preferred base salary maximum?').value == '120000'
+    assert proposal('Preferred base salary minimum?').value == '90000'

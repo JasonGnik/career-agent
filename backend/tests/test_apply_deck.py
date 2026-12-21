@@ -2217,6 +2217,7 @@ def test_load_profile_keeps_only_private_hispanic_eeo(store):
 
 
 def test_review_queues_approved_edits_then_exposes_missing_labels(store, monkeypatch):
+    monkeypatch.setenv('MONID_API_KEY', 'fixture-only')
     monkeypatch.delenv('CAREER_ALLOW_SUBMIT', raising=False)
     client = TestClient(create_app(store.app_path.parent))
     assert client.get('/recruiters/preferences').json()['enabled'] is False

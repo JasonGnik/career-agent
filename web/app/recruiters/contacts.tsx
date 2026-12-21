@@ -7,6 +7,7 @@ type Contact = Person & {
   kind: 'recruiter' | 'hiring_manager';
   confidence: 'possible' | 'likely';
   verified_email?: string;
+  draft: string;
 };
 export type Lookup = {
   job_id: string;
@@ -16,6 +17,8 @@ export type Lookup = {
   contacts: Contact[];
   shared_background: Person[];
   message?: string;
+  calls?: number;
+  cost_usd?: number | null;
 };
 
 const states: Record<Lookup['status'], string> = {
@@ -67,7 +70,7 @@ export function useRecruiterLookups() {
 
 function LinkedIn({ person }: { person: Person }) {
   if (!/^https:\/\/(www\.)?linkedin\.com\/in\/[\w%.-]+\/?$/i.test(person.linkedin_url)) return null;
-  return <a href={person.linkedin_url} target="_blank" rel="noopener noreferrer" aria-label={person.name + ' on LinkedIn'}>LinkedIn ↗</a>;
+  return <a href={person.linkedin_url} target="_blank" rel="noopener noreferrer" aria-label={person.name + ' on LinkedIn'}>{person.linkedin_url} ↗</a>;
 }
 
 function CopyButton({ label, text }: { label: string; text: string }) {
@@ -86,25 +89,24 @@ function CopyButton({ label, text }: { label: string; text: string }) {
   </>;
 }
 
-function Outreach({ person, lookup }: { person: Contact; lookup: Lookup }) {
-  const question = person.kind === 'hiring_manager'
-    ? 'What would you want someone in this role to accomplish in their first few months?'
-    : 'Are you recruiting for this role, or could you point me to the right person?';
-  const [draft, setDraft] = useState(
-    `Hi ${person.name},\n\nI’m interested in the ${lookup.job_title} role at ${lookup.company}. ${question}\n\nThank you!`
-  );
-  return <details className="recruiter-draft">
-    <summary>Draft outreach</summary>
-    <textarea aria-label={`Draft for ${person.name}`} rows={6} value={draft} onChange={event => setDraft(event.target.value)} />
-    <p>Edits stay on this page. Nothing is sent.</p>
+function Outreach({ person }: { person: Contact }) {
+  const [draft, setDraft] = useState(person.draft);
+  return <div className="recruiter-draft">
+    <label>Draft outreach
+      <textarea aria-label={`Draft for ${person.name}`} rows={5} value={draft} onChange={event => setDraft(event.target.value)} />
+    </label>
     <CopyButton key={draft} label="Copy draft" text={draft} />
-  </details>;
+    <small>Edits stay on this page. Nothing is sent.</small>
+  </div>;
 }
 
 export function RecruiterContacts({ lookup, showJob = false }: { lookup: Lookup; showJob?: boolean }) {
   const heading = useId();
   return <section className="recruiter-contacts" aria-labelledby={heading}>
     <h2 id={heading}>{showJob ? lookup.company + ' · ' + lookup.job_title : 'Recruiter contacts'}</h2>
+    {lookup.calls !== undefined && <small>Monid · {lookup.calls === 0 && lookup.status === 'found' ? 'Cached' :
+      lookup.calls + (lookup.calls === 1 ? ' call' : ' calls')} · {lookup.cost_usd == null ? 'Cost unavailable' :
+      '$' + lookup.cost_usd.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 6})}</small>}
     {lookup.status !== 'found' && <p role="status">{lookup.message || states[lookup.status]}</p>}
     {lookup.status === 'found' && lookup.message && <p>{lookup.message}</p>}
     {lookup.contacts.map(person => <div className="recruiter-person" key={lookup.job_id + person.linkedin_url}>
@@ -114,15 +116,15 @@ export function RecruiterContacts({ lookup, showJob = false }: { lookup: Lookup;
       </div>
       <p>{person.title}</p>
       <p>{person.confidence === 'likely' ? 'Likely' : 'Possible'} {person.kind === 'recruiter' ? 'recruiter' : 'hiring manager'} match</p>
-      {person.verified_email ? <div className="recruiter-email">
+      {person.verified_email && <div className="recruiter-email">
         <span>{person.verified_email} <small>Verified by Monid</small></span>
         <CopyButton label="Copy work email" text={person.verified_email} />
-      </div> : <p>No verified work email yet.</p>}
+      </div>}
       {!!person.evidence.length && <details className="recruiter-evidence">
         <summary>Why this person</summary>
         <ul>{person.evidence.map(line => <li key={line}>{line}</li>)}</ul>
       </details>}
-      <Outreach person={person} lookup={lookup} />
+      <Outreach person={person} />
     </div>)}
     {!!lookup.shared_background.length && <div className="recruiter-person">
       <h3>Shared background</h3>
@@ -139,11 +141,11 @@ export function RecruiterContacts({ lookup, showJob = false }: { lookup: Lookup;
 export function TrackedRecruiters({ lookups }: { lookups: Lookup[] }) {
   if (!lookups.length) return null;
   return <section className="tracked-recruiters" aria-labelledby="tracked-recruiters-title">
-    <h2 id="tracked-recruiters-title">Recruiter contacts</h2>
+    <h2 id="tracked-recruiters-title">Recruiter outreach</h2>
     {lookups.map(lookup => <details key={lookup.job_id}>
       <summary>
         <span>{lookup.company} · {lookup.job_title}</span>
-        <small>{lookup.contacts.length ? lookup.contacts.length + (lookup.contacts.length === 1 ? ' match' : ' matches') : states[lookup.status]}</small>
+        <small>{lookup.contacts.length ? lookup.contacts.length + (lookup.contacts.length === 1 ? ' match' : ' matches') : lookup.message || states[lookup.status]}</small>
       </summary>
       <RecruiterContacts lookup={lookup} />
       <Link className="recruiter-review-link" href={'/apply?recruiter=' + encodeURIComponent(lookup.job_id)}>View in Review ↗</Link>
