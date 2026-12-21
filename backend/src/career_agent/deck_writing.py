@@ -18,7 +18,7 @@ from .config import settings
 from .cover_letter import Paragraph, STYLE, posting_context, posting_fact
 from .deck_letter import grounded_letter_text, polish_paragraphs
 from .deck_template import grams
-from .essay_review import (Audit, CHECK_INTEREST, EDIT, INTEREST, POLISH, Responses, VERIFY,
+from .essay_review import (Audit, BRIEF, CHECK_INTEREST, EDIT, INTEREST, POLISH, Responses, VERIFY,
                            WRITE_ANSWERS, check_plans, edit_answers, verify_details)
 from .finder.snapshot import apply_posting_details
 from .models import StrictModel
@@ -350,7 +350,7 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
         models = [config[key] for key in ('CAREER_MODEL_PROVIDER', 'CAREER_COVER_MODEL', 'CAREER_CHECK_MODEL',
                                            'CAREER_RECHECK_MODEL', 'CAREER_OPENAI_MODEL', 'CAREER_GEMINI_MODEL')]
         inputs = [facts, voice_sample, models, WRITE_ANSWERS.prompt, EDIT.prompt, VERIFY.prompt,
-                  INTEREST.prompt, POLISH.prompt, CHECK_INTEREST.prompt,
+                  INTEREST.prompt, BRIEF.prompt, POLISH.prompt, CHECK_INTEREST.prompt,
                   REVISION, AUDIT.prompt, RECHECK_ANSWERS.prompt]
         profile = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
         for field in questions:
