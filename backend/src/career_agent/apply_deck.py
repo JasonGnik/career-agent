@@ -19,7 +19,7 @@ from pydantic import ValidationError
 
 from .answer_fill import factual, fill, revalidate_answers
 from .ats_consent import policy_read_confirmation
-from .deck_written import written_drafts, writing_sample
+from .deck_written import work_sample, written_drafts, writing_sample
 from .answer_rules import CATALOG, category, choice_fallback, rule_answer, reusable_edit
 from .review_drafts import review_draft
 from .profile_projection import project_application, usable
@@ -507,8 +507,11 @@ def answer_snapshot(answers):
     return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
 
 
+SAMPLE_FILES = {'writing_sample': 'writing-sample.pdf', 'work_sample': 'selected-projects.pdf'}
+
+
 def review_snapshot(card):
-    samples = [a['reason'] for a in card['answers'].values() if a.get('value') == 'writing_sample']
+    samples = [a['reason'] for a in card['answers'].values() if isinstance(a.get('value'), str) and a['value'] in SAMPLE_FILES]
     return digest(answer_snapshot(card['answers']), card.get('letter'), *samples)
 
 
@@ -671,6 +674,8 @@ def draft_attachment(field, card, candidate):
             card['letter_field_ids'].append(field.id)
     elif re.search(r'\bwritt?ing sample\b', label) and candidate:
         answer = Answer(value='writing_sample', source='review draft', reason=writing_sample(card['job'], candidate))
+    elif candidate and re.search(r'\bwork samples?\b', label) and (sample := work_sample(card['job'], candidate)):
+        answer = Answer(value='work_sample', source='review draft', reason=sample)
     elif re.fullmatch(r'(?:your |upload )?(?:resume|résumé|cv)', label) and 'resume' in card.get('files', {}):
         answer = Answer(value='resume', source='document', reason='Your saved resume.', needs_review=False)
     else:
@@ -1426,10 +1431,10 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             return card
         for field in form.fields:
             answer = answers[field.id]
-            if field.file_upload and answer['value'] == 'writing_sample':
+            if field.file_upload and (role := answer['value']) in SAMPLE_FILES:
                 data = letter_pdf(answer['reason'])
-                card['files']['writing_sample'] = save_pdf(store, data, 'writing-sample.pdf')
-                card['hashes']['writing_sample'] = hashlib.sha256(data).hexdigest()
+                card['files'][role] = save_pdf(store, data, SAMPLE_FILES[role])
+                card['hashes'][role] = hashlib.sha256(data).hexdigest()
         if card['letter'] and any(f.file_upload and answers[f.id]['value'] == 'cover_letter' for f in letter_fields):
             data = letter_pdf(card['letter'])
             card['files']['cover_letter'] = save_pdf(store, data)
@@ -1734,7 +1739,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
             reconcile_employer(card)
         applied = bool(company_tags(history, card['job']['company'], job_id))
         if card['status'] in ('ready', 'needs_you', 'awaiting_answer') or (card['status'] == 'needs_manual' and eligible):
-            fingerprint = digest('applicant-prompts-v14', shared_inputs(), card, applied, eligible, assessments.get(job_id))
+            fingerprint = digest('applicant-prompts-v15', shared_inputs(), card, applied, eligible, assessments.get(job_id))
             if job_id in cached and cached[job_id]['fingerprint'] == fingerprint:
                 cards[index] = json.loads(cached[job_id]['payload'])
                 continue

@@ -237,3 +237,12 @@ def writing_sample(job, candidate):
             'I’d ask that person to walk me through a recent example, including what went wrong.\n\n'
             'Before handing over the work, I’d replay that example together. If the same problem still '
             'takes a phone call to resolve, we have a concrete place to start improving the process.')
+
+
+def work_sample(job, candidate):
+    focus = terms(job.get('title') or '') | terms(job.get('description') or '')
+    work = examples(candidate[2].get('experience', []))
+    ranked = sorted(work, key=lambda item: len(focus & terms(item[0])), reverse=True)
+    excerpts = list(dict.fromkeys(next(sentence_texts(text), '') for text, _ in ranked))
+    if excerpts:
+        return '\n\n'.join(['Selected projects', *excerpts[:3]])

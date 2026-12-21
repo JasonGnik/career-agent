@@ -4,7 +4,8 @@ from dataclasses import dataclass
 from datetime import date
 
 from .application_judgment import normalize
-from .ats_drafting import Answer, DECLINE_OPTIONS, _choice, _country_answer, outside_applicant_section, residence_conflict
+from .ats_drafting import (Answer, DECLINE_OPTIONS, _choice, _country_answer, compatible_answer,
+                           outside_applicant_section, residence_conflict)
 from .ats_locations import label_country
 from .career_interview import parsed_edit
 from .posting_guard import clean_posting
@@ -382,6 +383,43 @@ def reusable_edit(field, value, job):
 CRIMINAL = r'(?:do you have (?:a |any )?)?criminal (?:history|record)|have you ever been convicted of a crime'
 
 
+def applicant_detail(field, question, profile, today, company):
+    if field.type not in ('text', 'textarea', 'url', 'date'):
+        return
+    section = normalize(field.section)
+    keys = ()
+    if re.fullmatch(r'linkedin(?: profile)?[ /,]+(?:x|portfolio|website)\b.*', question):
+        keys = ('linkedin_url', 'website', 'portfolio_url')
+    elif re.fullmatch(r'portfolio(?: url| link)?', question):
+        keys = ('portfolio_url', 'github_url', 'website')
+    elif field.type == 'url' and section == 'links' and question == normalize(company):
+        keys = ('website', 'linkedin_url')
+    if field.type in ('url', 'text'):
+        for key in keys:
+            link = profile.get(key)
+            if key == 'linkedin_url' and not is_linkedin_profile(link or ''):
+                continue
+            if link and compatible_answer('url', link):
+                return Answer(value=link, source='review draft', reason='Check that this is the right professional link.')
+    if field.type == 'url':
+        return
+    disclosure_form = field.survey and re.search(r'self.identification|veteran|disability', section)
+    if disclosure_form and question == 'date':
+        return Answer(value=today.isoformat(), source='review draft', reason='Used today’s date for the disclosure.')
+    first, last = profile.get('first_name'), profile.get('last_name')
+    if first and last and (disclosure_form and question == 'name' or re.fullmatch(
+            r'(?:what is your |your )?(?:legal first and last|full legal|legal full) name', question)):
+        return Answer(value=f'{first} {last}', source='review draft', reason='Check the name against your legal documents.')
+    if first and question.startswith('preferred name') and 'call you' in question:
+        return Answer(value=profile.get('answer_preferences', {}).get('preferred_name') or first,
+                      source='review draft', reason='Check the name you prefer to go by.')
+    if first and re.search(r'name pronunciation|pronounce your name', question + ' ' + normalize(field.description)):
+        syllables = re.sub(r'(?<=[aeiou])(?=[bcdfghjklmnpqrstvwxyz][aeiou])', '-', first, flags=re.I)
+        return Answer(value=syllables, source='review draft', reason='Estimated the pronunciation from the spelling.')
+    if re.match(r'who do you know|did someone refer you', question):
+        return Answer(value='None', source='review draft', reason='Used your default for referrals and connections.')
+
+
 def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
     if field.file_upload or field.type in ('hidden', 'file', 'unsupported') or outside_applicant_section(field):
         return None
@@ -396,6 +434,8 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
     if rule.policy == 'draft' and not prefs.get(DRAFT, True):
         return None
     question = normalize(field.label).rstrip('?.: ')
+    if detail := applicant_detail(field, question, profile, today, job.get('company', '')):
+        return detail
     if key == 'workplace':
         question = re.sub(r'\s*/\s*(?=(?:willing|open|able) to (?:relocat|mov))', ' or ', question)
     source, reason = 'standing rule', 'Used your standing application preference.'

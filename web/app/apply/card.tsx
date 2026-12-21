@@ -44,7 +44,7 @@ export function AnswerInput({field, value, change, upload, filename}: {
 
 function AnswerNotes({answer, changed, file}: {answer?: Answer; changed: boolean; file: boolean}) {
   const reason = answer?.reason === 'No matching candidate fact or saved answer.' ? '' : answer?.reason;
-  if (file && !changed && (!answer?.value || answer.value === 'writing_sample')) {
+  if (file && !changed && (!answer?.value || answer.value === 'writing_sample' || answer.value === 'work_sample')) {
     return <p className="graphite-detail">{reason}</p>;
   }
   const reviewReason = ['choice proposal', 'export status proposal', 'export follow-up proposal',
@@ -104,6 +104,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   function attachmentName(field: Field) {
     const value = values[field.id];
     if (field.type !== 'file' || typeof value !== 'string') return;
+    if (value === 'work_sample') return 'Selected projects · PDF generated on approval';
     if (value === 'writing_sample') return 'Writing sample · PDF generated on approval';
     if (value === 'cover_letter') return 'Cover letter';
     return card.attachments?.[value];
