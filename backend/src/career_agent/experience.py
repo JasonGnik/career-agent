@@ -23,7 +23,7 @@ def year_bands(part, *, for_finder=False):
         before, after = part[:match.start()].strip(), part[match.end():].strip()
         if re.search(r'\b(?:after(?: every)?|for (?:nearly|over)|past|last|next|over the|celebrating(?: over)?|ago|in business for)\s*$', before, re.I):
             continue
-        if re.match(r'(?:degree|of age|in business(?! development)|of (?:service|employment|data|history)(?! \w))\b', after, re.I):
+        if re.match(r'(?:degree|of age|in business(?! development)|of tenure|of (?:service|employment|data|history)(?! \w))\b', after, re.I):
             continue
         if re.search(r'\b(?:on|with|over|than)\s*$', before, re.I) and re.match(
                 r'of .{0,30}\b(?:growth|data|results|expertise)\b(?!.*\bexperience\b)', after, re.I):

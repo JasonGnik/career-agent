@@ -38,7 +38,7 @@ from .deck_profile_answers import (PROJECT_OUTCOME_QUESTION, ashby_education_ans
 from .deck_screening import residence_answer, screening_answer
 from .deck_writing import prohibits_writing
 from .employment_history import previous_employer_answer
-from .finder.salary import AMOUNT, amount
+from .finder.salary import AMOUNT, amount, normalize_pay_ranges
 from .form_questions import field_key
 from .intake_claims import (QUALIFICATION_PREFIX, LINKEDIN_KEY, OFFICE_KEY, intake_key, linkedin_question,
                             office_preference, previous_interview, shared_key, valid_value)
@@ -649,13 +649,13 @@ def survey_answer(field, profile, *, ats, cfg=None):
 
 def posting_salary(job):
     if job.get('salary') and re.search(r'\d', job['salary']):
-        return job['salary']
+        return normalize_pay_ranges(job['salary'])
     # Keep currency and period; multiple location bands need a personal choice.
     currency_first = rf'(?:USD\s*\$?|US\$|\$|CAD\s*\$?|EUR\s*|€|£)\s*{AMOUNT}\s*(?:[-–—]|to)\s*[$€£]?\s*{AMOUNT}'
     currency_last = rf'{AMOUNT}\s*(?:[-–—]|to)\s*{AMOUNT}\s+(?:USD|US\$|CAD|EUR|GBP|€|£)'
     band = rf'(?:{currency_first}|{currency_last})'
     period = r'(?:\s*(?:/|per\s+|a\s+)?(?:hour|year|annum|annually|hourly|yearly|annual)\b)?'
-    lines = re.split(r'\n|(?<=[.!?])\s+', (job.get('description') or ''))
+    lines = re.split(r'\n|(?<=[.!?])\s+', normalize_pay_ranges(job.get('description') or ''))
     pay_lines = [line for line in lines if re.search(r'\b(?:salary|compensation|base pay|hourly rate|pay range|annual pay)\b',
                                                      line, re.I) or re.fullmatch(band + period, line.strip(), re.I)]
     ranges = re.findall(band + period, '\n'.join(pay_lines), re.I)
