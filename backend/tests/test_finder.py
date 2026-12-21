@@ -1062,3 +1062,78 @@ def test_implementation_go_live_is_not_programming_experience(tmp_path):
     _, result = grade(dict(title='Engineer', description='Required: Go, PMP/CAPM'), candidate)
     assert [(c['label'], c['status']) for c in result['required_skills']] == [
         ('Go', 'gap'), ('PMP or CAPM', 'matched')]
+
+
+def test_picked_project_manager_reaches_search_ranking_and_review(tmp_path):
+    from career_agent.finder.dossier import dossier
+    from career_agent.finder.queue import engine_criteria, parse_settings, stored_settings
+    from career_agent.finder.rule_profile import Profile
+
+    with Store(tmp_path).db() as db:
+        db.execute("""INSERT INTO profile_facts VALUES
+            ('title', 'test', 'experience', 'experience.sample.title', '"Project Manager"', 'resume',
+             'resume-1', 'Project Manager', 1, 'active', 'today', 'today')""")
+    pick = Selections(custom_roles=['Project Manager'], rule_profile=Profile(),
+                      include_adjacent=False, routes=['freehire_search'])
+    config = engine_criteria(parse_settings(stored_settings(pick)))
+    assert config.target_roles == config.seed_titles == ['Project Manager']
+    assert config.profile.families.wanted == ['project_program_manager']
+    queries = []
+
+    def postings(title):
+        queries.append(title)
+        yield job(title='Senior Project Manager', description='Required: Project management and PMP.')
+        yield job(2, title='Senior Product Manager')
+
+    rows, summary = graph(tmp_path, registry={'freehire_search': Source('freehire_search', postings)}, config=config).run()
+    assert queries == ['Project Manager']
+    assert summary['overall']['judged'] == 0
+    row, = rows
+    assert row['title'] == 'Senior Project Manager'
+    assert next(r for r in row['rule_reasons'] if r['rule'] == 'families')['fact']['stance'] == 'wanted'
+    review = dossier(row, [], [], row['description'])
+    assert [(c['label'], c['status']) for c in review['required_skills']] == [
+        ('Project management', 'matched'), ('PMP', 'gap')]
+    assert row['score'] == 62
+
+
+@pytest.mark.parametrize('role, title', [
+    ('Project Manager', 'Sr. Project Manager III'),
+    ('Software Engineer', 'Software Engineer - NY'),
+    ('Senior Project Manager', 'Sr. Project Manager'),
+    ('Technical Program Manager', 'TPM'),
+    ('Customer Success Manager', 'Senior CSM'),
+    ('Forward Deployed Engineer', 'FDE'),
+    ('Forward Deployed Engineer', 'Forward-Deployed Engineer'),
+    ('Registered Nurse', 'RN'),
+    ('Mechanical Engineer', 'Mechanical Engineer'),
+    ('AI Implementation Engineer', 'AI Implementation Engineer'),
+])
+def test_picked_title_matches_employer_wording_and_evidence(tmp_path, role, title):
+    from career_agent.finder.criteria import decide
+    from career_agent.finder.fit import evidence, grade
+    from career_agent.finder.rule_profile import Profile
+
+    config = derive(Selections(custom_roles=[role], include_adjacent=False, rule_profile=Profile(skills=[role])))
+    match = job(title=title)
+    assert rejection(match, config, TODAY) is None
+    assert rejection(job(title='Product Manager'), config, TODAY) == 'outside selected titles'
+    decision = decide(match, config, TODAY)
+    assert next(r.fact for r in decision.reasons if r.rule == 'families')['stance'] == 'wanted'
+    assert decision.rank < decide(job(title='Product Manager'), config, TODAY).rank
+    candidate = evidence(Store(tmp_path), 'test', config.profile)
+    assert grade(dict(title=title), candidate)[0] == grade(dict(title=role), candidate)[0] == 75
+    assert grade(dict(title='Product Manager'), candidate)[0] < 75
+
+
+def test_role_words_are_distinct_from_skill_evidence(tmp_path):
+    from career_agent.finder.fit import evidence, grade
+    from career_agent.finder.rule_profile import Profile
+
+    config = derive(Selections(custom_roles=['AI Implementation Engineer'], rule_profile=Profile(
+        skills=['Implementation Engineer'])))
+    candidate = evidence(Store(tmp_path), 'test', config.profile)
+    posting = dict(title='AI Implementation Engineer', description='Required: Generative AI.')
+    score, details = grade(posting, candidate)
+    assert score < grade(dict(posting, title='Implementation Engineer'), candidate)[0]
+    assert details['required_skills'][0]['status'] == 'gap'
