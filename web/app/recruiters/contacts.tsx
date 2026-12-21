@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import Link from 'next/link';
 import { api } from '../api';
 
@@ -13,7 +13,7 @@ export type Lookup = {
   job_id: string;
   company: string;
   job_title: string;
-  status: 'queued' | 'searching' | 'waiting' | 'found' | 'no_match' | 'paused' | 'error';
+  status: 'queued' | 'searching' | 'waiting' | 'found' | 'needs_company' | 'no_match' | 'paused' | 'error';
   contacts: Contact[];
   shared_background: Person[];
   message?: string;
@@ -26,10 +26,17 @@ const states: Record<Lookup['status'], string> = {
   searching: 'Looking for recruiters and hiring managers.',
   waiting: 'Waiting for the next free lookup.',
   found: 'Recruiter research complete.',
+  needs_company: 'We couldn’t verify the employer from the posting.',
   no_match: 'No recruiter or hiring manager matched this role.',
   error: 'Recruiter lookup could not finish.',
   paused: 'Recruiter lookup paused.',
 };
+
+type Job = {id: string; job: {company: string; title: string}};
+
+function lookupId(id: string) {
+  return /^finder-\d+$/.test(id) ? id.slice(7) : 'application:' + id;
+}
 
 export function useRecruiterLookups() {
   const [lookups, setLookups] = useState<Lookup[]>([]);
@@ -65,7 +72,64 @@ export function useRecruiterLookups() {
     };
   }, [attempt]);
 
-  return { lookups, refreshLookups: () => setAttempt(value => value + 1) };
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [target, setTarget] = useState<Job>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const refreshLookups = () => setAttempt(value => value + 1);
+  const selected = target && lookups.find(row => row.job_id === lookupId(target.id));
+
+  async function search(id: string, company_url = '') {
+    dialog.current?.querySelector('button')?.focus();
+    setError('');
+    setBusy(true);
+    try {
+      const result = await api<Lookup>('/recruiters/' + encodeURIComponent(id), {
+        method: 'POST', body: JSON.stringify({company_url}),
+      });
+      setLookups(rows => [result, ...rows.filter(row => row.job_id !== result.job_id)]);
+      refreshLookups();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not start recruiter lookup.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function findRecruiter(job: Job) {
+    setTarget(job);
+    setError('');
+    dialog.current?.showModal();
+    if (!lookups.some(row => row.job_id === lookupId(job.id))) void search(job.id);
+  }
+
+  const recruiterDialog = <dialog ref={dialog} className="recruiter-dialog" aria-label="Recruiter lookup"
+    onClose={() => setTarget(undefined)}>
+    <header>
+      <span>Recruiter outreach</span>
+      <button type="button" onClick={() => dialog.current?.close()}>Close <kbd>Esc</kbd></button>
+    </header>
+    {target && <>
+      <h2>{target.job.company} · {target.job.title}</h2>
+      {busy ? <p role="status">Checking the employer…</p> : selected && <>
+        <RecruiterContacts lookup={selected}/>
+        {selected.status === 'needs_company' ? <form onSubmit={event => {
+          event.preventDefault();
+          void search(target.id, String(new FormData(event.currentTarget).get('company')).trim());
+        }}>
+          <label>Employer website or LinkedIn company page from the posting
+            <input name="company" inputMode="url" maxLength={512} required placeholder="company.com" />
+          </label>
+          <button type="submit">Check employer</button>
+        </form> : ['error', 'no_match', 'paused'].includes(selected.status) &&
+          <button type="button" onClick={() => void search(target.id)}>Try again</button>}
+      </>}
+      {error && <p role="alert">{error} <Link href="/settings#monid">Monid settings</Link></p>}
+      {!selected?.contacts.length && <p className="recruiter-disclosure">We check the employer before drafting. Nothing is sent.</p>}
+    </>}
+  </dialog>;
+
+  return { lookups, refreshLookups, findRecruiter, recruiterDialog, busy };
 }
 
 function LinkedIn({ person }: { person: Person }) {
@@ -138,16 +202,34 @@ export function RecruiterContacts({ lookup, showJob = false }: { lookup: Lookup;
   </section>;
 }
 
-export function TrackedRecruiters({ lookups }: { lookups: Lookup[] }) {
-  if (!lookups.length) return null;
+export type FindRecruiter = (job: Job) => void;
+
+export function TrackedRecruiters({ lookups, jobs, findRecruiter, busy }: {
+  lookups: Lookup[]; jobs: Job[]; findRecruiter: FindRecruiter; busy: boolean;
+}) {
+  const [id, setId] = useState('');
+  if (!lookups.length && !jobs.length) return null;
+  const job = jobs.find(item => item.id === id);
   return <section className="tracked-recruiters" aria-labelledby="tracked-recruiters-title">
     <h2 id="tracked-recruiters-title">Recruiter outreach</h2>
+    {!!jobs.length && <div className="recruiter-picker">
+      <select aria-label="Job for recruiter lookup" value={id} onChange={event => setId(event.target.value)}>
+        <option value="">Choose a saved job</option>
+        {jobs.map(item => <option key={item.id} value={item.id}>{item.job.company} · {item.job.title}</option>)}
+      </select>
+      <button type="button" disabled={!job || busy} onClick={() => job && findRecruiter(job)}>Find recruiter</button>
+    </div>}
     {lookups.map(lookup => <details key={lookup.job_id}>
       <summary>
         <span>{lookup.company} · {lookup.job_title}</span>
         <small>{lookup.contacts.length ? lookup.contacts.length + (lookup.contacts.length === 1 ? ' match' : ' matches') : lookup.message || states[lookup.status]}</small>
       </summary>
       <RecruiterContacts lookup={lookup} />
+      {['needs_company', 'paused', 'error', 'no_match'].includes(lookup.status) &&
+        <button className="recruiter-retry" type="button" disabled={busy} onClick={() => findRecruiter({
+          id: lookup.job_id.startsWith('application:') ? lookup.job_id.slice(12) : 'finder-' + lookup.job_id,
+          job: {company: lookup.company, title: lookup.job_title},
+        })}>Find recruiter</button>}
       <Link className="recruiter-review-link" href={'/apply?recruiter=' + encodeURIComponent(lookup.job_id)}>View in Review ↗</Link>
     </details>)}
   </section>;

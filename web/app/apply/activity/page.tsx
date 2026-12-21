@@ -15,7 +15,7 @@ import './activity.css';
 
 export default function ReviewActivity() {
   const router = useRouter();
-  const { lookups } = useRecruiterLookups();
+  const { lookups, findRecruiter, recruiterDialog, busy } = useRecruiterLookups();
   const [items, setItems] = useState<PipelineItem[]>();
   const [error, setError] = useState('');
   const [revision, reload] = useState(0);
@@ -61,7 +61,8 @@ export default function ReviewActivity() {
             setError(cause instanceof Error ? cause.message : 'Retry failed.');
           }
         }} />}
-      <TrackedRecruiters lookups={lookups} />
+      {recruiterDialog}
+      <TrackedRecruiters lookups={lookups} jobs={[]} findRecruiter={findRecruiter} busy={busy} />
     </main>
   </>;
 }

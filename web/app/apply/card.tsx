@@ -6,7 +6,7 @@ import { DraftButton } from '../interview/missing-fact';
 import { Dossier, DossierHeader } from './dossier';
 import { QuestionInstructions } from './question-instructions';
 import { Posting } from './posting';
-import { RecruiterContacts, type Lookup } from '../recruiters/contacts';
+import type { Lookup } from '../recruiters/contacts';
 import { useAnswerPreparation } from './answer-preparation';
 import { fieldSummary, hasValue, sourceLabel, type Answer, type Card, type Field, type Value } from './state';
 
@@ -86,8 +86,8 @@ function AnswerNotes({answer, changed, file}: {answer?: Answer; changed: boolean
   </details>;
 }
 
-export function ApplyCard({card, live, workdayDraft = false, saveDecision, refresh, canLeave, recruiter, onEngage}: {
-  canLeave?: Ref<() => boolean>; recruiter?: Lookup;
+export function ApplyCard({card, live, workdayDraft = false, saveDecision, refresh, canLeave, recruiter, onFindRecruiter, onEngage}: {
+  canLeave?: Ref<() => boolean>; recruiter?: Lookup; onFindRecruiter: () => void;
   onEngage?: () => void;
   card: Card; live: boolean; workdayDraft?: boolean; saveDecision: (body: object) => Promise<void>; refresh: () => Promise<void>
 }) {
@@ -262,7 +262,6 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     <div className="dossier-body">
       <div aria-hidden={!!panel} inert={!!panel}>
         <Dossier job={card.job}/>
-        {recruiter && <RecruiterContacts lookup={recruiter} />}
       </div>
       {panel && <div className="dossier-panel" key={panel}>
         <header className="g-label">
@@ -343,6 +342,9 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
         Needs review · {reviewCount} <kbd aria-hidden="true">M</kbd>
       </Button>
       <Button aria-pressed={panel === 'posting'} onClick={() => toggle('posting')}>Job posting <kbd aria-hidden="true">J</kbd></Button>
+      <Button aria-haspopup="dialog" onClick={onFindRecruiter}>
+        {recruiter?.contacts.length ? 'View recruiter' : 'Find recruiter'}
+      </Button>
     </div>
     <footer className="graphite-decision">
       {error && <p role="alert">{error}</p>}
