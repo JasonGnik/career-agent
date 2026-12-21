@@ -12,7 +12,7 @@ from career_agent.hosted import create_hosted
 from career_agent.store import Store
 
 
-def test_desktop_confirmation_migration_backup_and_fresh_install(tmp_path, monkeypatch):
+def test_desktop_signup_migration_backup_and_fresh_install(tmp_path, monkeypatch):
     origin = 'http://127.0.0.1:43453'
     legacy = tmp_path / 'legacy'
     local = legacy / 'daisy'
@@ -25,9 +25,7 @@ def test_desktop_confirmation_migration_backup_and_fresh_install(tmp_path, monke
 
     def upstream(request):
         path = request.url.path
-        if path == '/auth/v1/signup':
-            return httpx.Response(200, json={})
-        if path in ('/auth/v1/verify', '/auth/v1/token'):
+        if path in ('/auth/v1/signup', '/auth/v1/token'):
             return httpx.Response(200, json=dict(access_token='fixture', expires_in=3600, refresh_token='token'))
         assert request.headers['authorization'] == 'Bearer fixture'
         if path == '/auth/v1/user':
@@ -61,11 +59,8 @@ def test_desktop_confirmation_migration_backup_and_fresh_install(tmp_path, monke
         gateway = create_hosted(accounts, origin, None, cloud, legacy=legacy, worker=False)
         with TestClient(gateway, base_url=origin) as client:
             assert client.get('/settings').status_code == 401
-            if machine == 'original':
-                assert client.post('/account/register', json=body).json() == {'confirmation_required': True}
-                response = client.post('/account/verify', json={'name': body['name'], 'token': '123456'})
-            else:
-                response = client.post('/account/login', json=body)
+            action = 'register' if machine == 'original' else 'login'
+            response = client.post('/account/' + action, json=body)
             response.raise_for_status()
             account = response.json()
             client.headers['X-Career-Account'] = account['binding']

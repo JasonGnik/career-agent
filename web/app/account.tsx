@@ -30,10 +30,7 @@ export function AccountMenu() {
     }}>{name} · Sign out</button></>;
 }
 
-const actions = {
-  register: 'Create account', login: 'Sign in', verify: 'Confirm email',
-  recover: 'Send reset code', reset: 'Reset password',
-};
+const actions = { register: 'Create account', login: 'Sign in' };
 type Action = keyof typeof actions;
 
 export function AccountGate({ children }: { children: ReactNode }) {
@@ -80,23 +77,12 @@ export function AccountGate({ children }: { children: ReactNode }) {
       <AgentTools />{children}
     </>}</Active.Provider>;
 
-  async function authenticate(step: Action | 'resend', body: string) {
+  async function authenticate(body: string) {
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      const path = '/account/' + step;
-      const request = { method: 'POST', body };
-      if (step === 'recover' || step === 'reset' || step === 'resend') {
-        await api(path, request);
-        if (step === 'recover') choose('reset');
-        if (step === 'reset') choose('login', 'Password changed. Sign in with your new password.');
-        if (step === 'resend') choose('verify', 'Check your email for a new confirmation code.');
-        return;
-      }
-      const result = await api<Account | { confirmation_required: true }>(path, request);
-      if ('confirmation_required' in result) choose('verify');
-      else activate(result);
+      activate(await api<Account>('/account/' + action, { method: 'POST', body }));
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Cannot reach the account server. Try again.');
     } finally {
@@ -105,48 +91,34 @@ export function AccountGate({ children }: { children: ReactNode }) {
   }
 
   const email = desktop || hosted;
-  const code = action === 'verify' || action === 'reset';
-  const newPassword = action === 'register' || action === 'reset';
+  const newPassword = action === 'register';
   return <main className="landing">
     <form key={action} className="account-form" onSubmit={async event => {
       event.preventDefault();
-      void authenticate(action, JSON.stringify(Object.fromEntries(new FormData(event.currentTarget))));
+      void authenticate(JSON.stringify(Object.fromEntries(new FormData(event.currentTarget))));
     }}>
       <span className="brand"><span className="brand-mark" aria-hidden />Career Agent</span>
       <h1>{actions[action]}</h1>
-      {code ? <p>Enter the {action === 'verify' ? 'confirmation' : 'reset'} code from your email.</p>
-        : action === 'recover' ? <p>Enter your email to receive a password reset code.</p>
-        : desktop && action === 'register' ? <p>Find jobs and review each application. Career Agent backs up your profile, résumé and job history to your private account.</p>
+      {desktop && newPassword ? <p>Find jobs and review each application. Career Agent backs up your profile, résumé and job history to your private account.</p>
         : email ? <p>Use your email and password to open your private workspace.</p>
         : <p>{newPassword ? 'Your profile, files and job history stay on this computer.' : 'Open your local workspace.'}</p>}
       <label>{email ? 'Email' : 'Username'}<input type={email ? 'email' : 'text'} required name="name"
         value={name} onChange={event => setName(event.target.value)} readOnly={busy}
         autoComplete="username" autoCapitalize="none" maxLength={email ? 254 : 64} /></label>
       {newPassword && !email && <p>Start with a lowercase letter or number. You can also use hyphens and underscores.</p>}
-      {code && <label>{action === 'verify' ? 'Confirmation code' : 'Reset code'}
-        <input required name="token" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]+" /></label>}
-      {action !== 'recover' && action !== 'verify' && <>
-        <label>{action === 'reset' ? 'New password' : 'Password'}
-          <input required name="password" type={showPassword ? 'text' : 'password'} minLength={12} maxLength={256}
-            autoComplete={newPassword ? 'new-password' : 'current-password'} aria-describedby={newPassword ? 'password-help' : undefined} />
-        </label>
-        {newPassword && <p id="password-help">Use at least 12 characters.</p>}
-        <label className="reveal-password"><input type="checkbox" checked={showPassword}
-          onChange={e => setShowPassword(e.target.checked)} /> Show password</label>
-      </>}
+      <label>Password
+        <input required name="password" type={showPassword ? 'text' : 'password'} minLength={12} maxLength={256}
+          autoComplete={newPassword ? 'new-password' : 'current-password'} aria-describedby={newPassword ? 'password-help' : undefined} />
+      </label>
+      {newPassword && <p id="password-help">Use at least 12 characters.</p>}
+      <label className="reveal-password"><input type="checkbox" checked={showPassword}
+        onChange={e => setShowPassword(e.target.checked)} /> Show password</label>
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
       <button className="primary-button" disabled={busy}>{busy ? 'Please wait…' : actions[action]}</button>
-      <div className="account-links">
-        {action === 'login' ? <>
-          <button type="button" disabled={busy} onClick={() => choose('register')}>Create account</button>
-          {desktop && <button type="button" disabled={busy} onClick={() => choose('recover')}>Forgot password?</button>}
-        </> : <button type="button" disabled={busy} onClick={() => choose('login')}>{desktop ? 'Sign in' : 'Back to sign in'}</button>}
-        {desktop && action === 'register' && <button type="button" disabled={busy} onClick={() => choose('verify')}>I have a code</button>}
-        {action === 'verify' && <button type="button" disabled={busy || !name}
-          onClick={() => authenticate('resend', JSON.stringify({ name }))}>Send a new code</button>}
-        {action === 'reset' && <button type="button" disabled={busy} onClick={() => choose('recover')}>Request a new code</button>}
-      </div>
+      <button type="button" disabled={busy} onClick={() => choose(newPassword ? 'login' : 'register')}>
+        {newPassword ? (desktop ? 'Sign in' : 'Back to sign in') : 'Create account'}
+      </button>
     </form>
   </main>;
 }

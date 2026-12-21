@@ -24,8 +24,9 @@ const cloud = http.createServer(async (req, res) => {
     return res.end('version: 0.0.1\npath: unused.zip\nsha512: unused\n')
   }
   assert.equal(req.headers.apikey, 'offline')
-  if (url === '/auth/v1/signup' || url === '/auth/v1/recover' || url === '/auth/v1/logout') return json({})
-  if (url === '/auth/v1/verify' || url === '/auth/v1/token') {
+  if (url === '/auth/v1/logout') return json({})
+  if (url === '/auth/v1/signup' || req.url === '/auth/v1/token?grant_type=password') {
+    assert.deepEqual(JSON.parse(data), { email: user.email, password })
     return json({ access_token: 'offline', refresh_token: 'offline', expires_in: 3600 })
   }
   assert.equal(req.headers.authorization, 'Bearer offline')
@@ -111,14 +112,23 @@ if len(sys.argv) > 3:
     const idle = processes(pid)
     console.log(JSON.stringify({ mode, usableMs, idleTreeKiB: idle.length ? idle.reduce((s, row) => s + row[2], 0) : null, updateChecks }))
     assert(updateChecks > before)
-    if (mode !== 'smoke') {
+    if (mode === 'email') {
+      const settings = page.getByRole('link', { name: 'Settings' })
+      for (const action of ['Create account', 'Sign in']) {
+        await field('Email').fill(user.email)
+        await field('Password').fill(password)
+        await button(action).click()
+        await settings.waitFor()
+        await button(user.email + ' · Sign out').click()
+        await page.getByRole('heading', { name: 'Sign in' }).waitFor()
+      }
+      console.log('New account opened immediately. Signed out, signed in by password and signed out again.')
+    } else if (mode !== 'smoke') {
       if (mode === 'restore') await button('Sign in').click()
       await field('Email').fill(user.email)
       await field('Password').fill(password)
       if (mode === 'migrate') {
         await button('Create account').click()
-        await field('Confirmation code').fill('123456')
-        await button('Confirm email').click()
         await field('Local password').fill(password)
         await button('Copy account').click()
       } else await button('Sign in').click()
@@ -166,6 +176,8 @@ async function main() {
   await once(cloud, 'listening')
   try {
     if (!process.argv.includes('--quick')) {
+      await launch('email')
+      manifest = backup = undefined
       await launch('migrate')
       await launch('restore')
     } else await launch('smoke')

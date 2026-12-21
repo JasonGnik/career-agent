@@ -15,7 +15,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from .accounts import Workspace, account_path
-from .cloud import MAX_UPLOAD, ConfirmationRequired, Supabase, restore
+from .cloud import MAX_UPLOAD, Supabase, restore
 from .local_migration import legacy_accounts, migrate
 from .portable import export_profile
 from .store import Store
@@ -201,7 +201,7 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
             return {'checkpoint_pending': tenant.warning} if desktop else {}
         if desktop and action in ('start', 'backup'):
             return await workspace('start' if action == 'start' else 'save', request)
-        actions = ('login', 'register', 'verify', 'recover', 'reset', 'resend', 'migrate') if desktop else ('login', 'register')
+        actions = ('login', 'register', 'migrate') if desktop else ('login', 'register')
         if action not in actions or request.headers.get('content-type') != 'application/json':
             raise HTTPException(400, 'Invalid account request.')
         try:
@@ -222,14 +222,7 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
                     raise HTTPException(409, 'Close your old app and retry the import.') from None
                 await tenant.workspace.start(worker)
             return status(login)
-        try:
-            session = await cloud.authenticate(action, body)
-        except ConfirmationRequired:
-            if desktop:
-                return {'confirmation_required': True}
-            raise HTTPException(400, 'Check your email to confirm your account, then sign in.') from None
-        if not session:
-            return {}
+        session = await cloud.authenticate(action, body)
         if desktop:
             async with sign_in:
                 if sessions:
