@@ -28,7 +28,7 @@ def account_path(root, name):
     if not isinstance(name, str) or not re.fullmatch('[a-z0-9][a-z0-9_-]{0,63}', name):
         raise ValueError('Use 1–64 lowercase letters, numbers, underscores or hyphens. Start with a letter or number.')
     directory = root / name
-    if directory.is_symlink() or (directory / 'data').is_symlink():
+    if any(path.is_symlink() or path.is_junction() for path in (directory, directory / 'data', directory / 'credential')):
         raise ValueError('Invalid account directory.')
     return directory
 

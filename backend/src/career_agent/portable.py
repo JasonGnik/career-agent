@@ -9,7 +9,7 @@ import tempfile
 import uuid
 from collections import Counter
 from contextlib import closing
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 from .profile_facts import MEDIA_TYPES
@@ -23,7 +23,9 @@ LIMIT = 4 * 1024**3
 
 
 def allowed(name):
-    path = Path(name)
+    path = PurePosixPath(name)
+    if any(':' in part or part.endswith((' ', '.')) or PureWindowsPath(part).is_reserved() for part in path.parts):
+        return False
     if path.is_absolute() or '..' in path.parts or '\\' in name or str(path) != name:
         return False
     if name in FILES:
@@ -70,7 +72,7 @@ def normalize_record(record, counts, relocate):
     elif kind == 'settings':
         if record['id'] in ('preferences', 'finder_criteria'):
             counts['preferences'] += len(payload.get('selections', payload))
-        if record['id'] == 'label_batch' and str(payload.get('source')).endswith('/evals/label-set.csv'):
+        if record['id'] == 'label_batch' and PureWindowsPath(str(payload.get('source'))).as_posix().endswith('/evals/label-set.csv'):
             payload['source'] = relocate(payload['source'])
     record['payload'] = payload
 
@@ -87,7 +89,7 @@ def inventory(root, destination=None):
             hashes[name] = digest(path)
 
     def relocate(value, expected=None):
-        parts = Path(value).parts
+        parts = PureWindowsPath(value).parts
         for i in range(len(parts)):
             name = '/'.join(parts[i:])
             if name in hashes:
