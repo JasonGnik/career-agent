@@ -11,8 +11,15 @@ LABELS = re.compile(r'\b(?:for this (?:role|position)|the|is|of|a|an|at|per|base
 
 
 def normalize_pay_ranges(text):
-    return re.sub(rf'\bbetween\s+((?:(?:USD|CAD|EUR|GBP|US)\s*)?[$€£]?\s*{AMOUNT})\s+and\s+(?=[$€£]?\s*\d)',
+    text = re.sub(rf'\bbetween\s+((?:(?:USD|CAD|EUR|GBP|US)\s*)?[$€£]?\s*{AMOUNT})\s+and\s+(?=[$€£]?\s*\d)',
                   r'\1–', text, flags=re.I)
+    return re.sub(r'(?<![\w.,])(\d{2,3}(?:\.\d+)?)(?=\s*(?:[-–—]|to)\s*[$€£]?\s*\d{2,3}(?:\.\d+)?k\b)',
+                  r'\1k', text, flags=re.I)
+
+
+def fixed_base_salary(text):
+    matches = re.findall(rf'\bbase salary for this (?:position|role) is (\$\s*{AMOUNT})(?=\.(?:\s|$)|$)', text, re.I)
+    return matches[0] if len(matches) == 1 else ''
 
 
 def amount(value):
