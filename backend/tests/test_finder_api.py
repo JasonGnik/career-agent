@@ -40,6 +40,19 @@ def test_criteria_validate_and_survive_api_restart(workspace, tmp_path):
     assert TestClient(create_app(tmp_path)).get('/finder/criteria').json() == changed
 
 
+def test_custom_location_tiers_round_trip_through_the_picker(workspace, tmp_path):
+    client, _ = workspace
+    selections = client.get('/finder/criteria?view=selections').json()
+    tiers = [['city:Madison, WI', 'chicago_il'], ['remote_us'], ['city:Montréal']]
+    selections['rule_profile']['locations'] = {'tiers': tiers}
+    assert client.put('/finder/criteria', json=selections).is_success
+    reopened = TestClient(create_app(tmp_path))
+    assert reopened.get('/finder/criteria?view=selections').json()['rule_profile']['locations']['tiers'] == tiers
+    engine = reopened.get('/finder/criteria').json()
+    assert engine['locations'] == ['Madison, WI', 'Chicago', 'Montréal']
+    assert engine['remote_ok']
+
+
 def test_apply_decision_uses_configured_loopback_origins(tmp_path, monkeypatch):
     monkeypatch.setenv('CAREER_WEB_PORT', '43981')
     monkeypatch.setenv('CAREER_API_PORT', '43980')

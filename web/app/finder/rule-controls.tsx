@@ -1,3 +1,6 @@
+import { useState } from 'react';
+import { LocationSearch } from './location-search';
+import { movePlace, placeName } from './locations';
 import type { FinderCriteria, FinderRules, RuleCatalog, RuleOption } from '../types';
 import { AddChoice, Chip, Group, RemovableChip } from './criteria-controls';
 import { toggle } from './selections';
@@ -38,22 +41,46 @@ function MoveUp<T>({label, items, index, onMove}: {
   }}>↑</button>;
 }
 
-function Locations({rules: {locations: {tiers}}, catalog, update}: Controls) {
+function Locations({rules: {locations: {tiers}, work_modes}, catalog, update}: Controls) {
+  const [target, setTarget] = useState(0);
   const places = catalog.place.oneOf;
-  const selected = new Set(tiers.flat());
-  const unused = places.filter(o => !selected.has(o.const));
+  const selected = tiers.flat();
+  const options = tiers.map((_, i) => <option key={i} value={i}>Tier {i + 1}</option>);
+  const newTier = <option value={tiers.length}>{tiers.length ? 'New tier' : 'Tier 1'}</option>;
+  function change(place: string, destination?: number) {
+    const next = movePlace(tiers, place, destination);
+    setTarget(Math.min(target, Math.max(0, next.length - 1)));
+    update({locations: {tiers: next}});
+  }
   return <Group label="Locations">
-    <small>Earlier tiers rank higher. Places in the same tier tie.</small>
-    {tiers.map((tier, i) => <div className="finder-rule-row finder-tier" key={i}>
+    <small>Tier 1 ranks highest. Add places to the same tier to rank them equally.</small>
+    <LocationSearch places={places} selected={selected} onAdd={place => change(place, target)}>
+      <label className="finder-inline">to
+        <select aria-label="Add location to" value={target} onChange={e => setTarget(Number(e.target.value))}>
+          {options}{newTier}
+        </select>
+      </label>
+    </LocationSearch>
+    {tiers.map((tier, i) => <div className="finder-rule-row finder-tier" key={i} role="group" aria-label={'Tier ' + (i + 1)}>
       <span>Tier {i + 1}</span>
       <MoveUp label={'tier ' + (i + 1)} items={tiers} index={i} onMove={tiers => update({locations: {tiers}})} />
-      {tier.map(place => <RemovableChip key={place} label={nameFor(places, place)}
-        onRemove={() => update({locations: {tiers: tiers.map(t => t.filter(p => p !== place)).filter(t => t.length)}})} />)}
-      {unused.length > 0 && <Select label={'Add to tier ' + (i + 1)} value="" options={unused} empty="Choose place"
-        onChange={place => update({locations: {tiers: tiers.map(t => t === tier ? [...t, place] : t)}})} />}
+      {tier.map(place => {
+        const name = placeName(places, place);
+        return <span className="finder-removable" data-selected key={place}>
+          <span className="finder-chip-label">{name}</span>
+          {selected.length > 1 && <select aria-label={'Move ' + name} value="" onChange={e => change(place, Number(e.target.value))}>
+            <option value="" disabled>Move</option>
+            {options.filter((_, j) => j !== i)}
+            {(tier.length > 1 || i < tiers.length - 1) && newTier}
+          </select>}
+          <button className="finder-chip-remove" type="button" aria-label={'Remove ' + name} onClick={() => change(place)}>×</button>
+        </span>;
+      })}
     </div>)}
-    {unused.length > 0 && <Select label={tiers.length ? 'Add next tier' : 'Add location'} value="" options={unused}
-      empty="Choose place" onChange={place => update({locations: {tiers: [...tiers, [place]]}})} />}
+    {selected.some(p => p.startsWith('remote_')) && !work_modes.includes('remote') &&
+      <small role="status">Remote jobs are excluded. Select Remote under Workplace to include them.</small>}
+    {selected.some(p => !p.startsWith('remote_')) && !work_modes.some(mode => mode !== 'remote') &&
+      <small role="status">City searches are off. Select Hybrid or On-site under Workplace to include them.</small>}
   </Group>;
 }
 

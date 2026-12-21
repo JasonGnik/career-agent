@@ -33,6 +33,7 @@ class YearRequirement:
 class JobFacts:
     company: str = ''
     places: tuple[str, ...] = ()
+    site: str = ''
     mode: str | None = None
     years: tuple[float, float] | None = None
     management: tuple[ManagementRequirement, ...] = ()
@@ -95,7 +96,7 @@ ALIASES = {
     'chicago_il': ('Chicagoland', 'Naperville', 'Evanston', 'Schaumburg', 'Oak Brook'),
     'san_francisco_bay_area': ('SF', 'San Francisco', 'Bay Area', 'Oakland', 'San Jose', 'Palo Alto',
                                'Mountain View', 'Sunnyvale', 'Redwood City', 'San Mateo', 'Silicon Valley'),
-    'new_york_ny': ('NYC', 'Brooklyn', 'Manhattan', 'Queens', 'Jersey City', 'Hoboken'),
+    'new_york_ny': ('NYC', 'New York City', 'Brooklyn', 'Manhattan', 'Queens', 'Jersey City', 'Hoboken'),
     'washington_dc': ('DC', 'District of Columbia', 'Arlington VA', 'Arlington Virginia', 'Reston',
                       'Alexandria VA', 'McLean', 'Tysons', 'Falls Church', 'Bethesda', 'Silver Spring', 'Fairfax'),
     'seattle_wa': ('Bellevue WA', 'Redmond WA'),
@@ -137,6 +138,15 @@ def metros(text: str) -> tuple[str, ...]:
         if cities or USA.search(label) or STATE.search(text):
             return (*cities, 'remote_us')
     return cities
+
+
+def legacy_place(city: str) -> str:
+    """Only collapse exact legacy names and aliases into a preset metro."""
+    name = _words(city)
+    for key, aliases in METROS.items():
+        if name in aliases or name == _words(PLACES[key]['title']):
+            return key
+    return 'city:' + ' '.join(city.split())
 
 
 def remote_region_match(location: str, regions: list[str]) -> bool | None:
@@ -198,7 +208,7 @@ def outside_us(job: JobRecord, mode: str | None) -> bool:
     return False
 
 
-def work_sites(job: JobRecord) -> tuple[tuple[str, ...], str | None]:
+def work_sites(job: JobRecord) -> tuple[tuple[str, ...], str | None, str]:
     description = job.description.replace('*', '')
     location = job.location
     sites = []
@@ -229,23 +239,25 @@ def work_sites(job: JobRecord) -> tuple[tuple[str, ...], str | None]:
         mode = 'on_site'
     elif REMOTE.search(location) and not mode:
         mode = 'remote'
+    site = '; '.join(sites) if mandatory_site or not location else location
     if outside_us(job, mode):
-        return ('other',), mode
+        return ('other',), mode, site
     if mode == 'remote':
         places = metros('Remote ' + location)
         remote = tuple(p for p in places if p.startswith('remote_'))
         if remote:
-            return remote, mode
+            return remote, mode, site
         if 'us' in job.country_codes:
-            return ('remote_us',), mode
-        return (), mode
-    site = '; '.join(sites) if mandatory_site or not location else location
+            return ('remote_us',), mode, site
+        if not REMOTE.sub('', location).strip(' -–—(),:'):
+            return ('remote_worldwide', 'remote_us'), mode, site
+        return (), mode, site
     cities = tuple(p for p in metros(site) if not p.startswith('remote_'))
     if cities:
-        return cities, mode
+        return cities, mode, site
     country = label_country(site)
     outside = (country and country != 'United States') or STATE.search(site)
-    return ('other',) if outside else (), mode
+    return ('other',) if outside else (), mode, site
 
 
 LEVEL_TAGS = {_words(level).strip(): level for level in LEVELS}
@@ -423,12 +435,12 @@ EMPLOYMENT = {'fulltime': 'full_time', 'parttime': 'part_time', 'contract': 'con
 def extract(job: JobRecord, today: date) -> JobFacts:
     from .criteria import age_days
 
-    places, mode = work_sites(job)
+    places, mode, site = work_sites(job)
     management, required_skills = requirements(job.title, job.description)
     years, year_requirements = _years(job.description, job.experience_years_min)
     employment = re.sub(r'\(\s*\d[\d .–-]*(?:hours?|hrs?)\b[^()]*\)$', '', job.employment_type or '', flags=re.I)
     return JobFacts(
-        company=job.company, places=places, mode=mode,
+        company=job.company, places=places, mode=mode, site=site,
         management=management, required_skills=required_skills,
         years=years, year_requirements=year_requirements,
         travel=travel_range(job.description + '\n' + job.location),

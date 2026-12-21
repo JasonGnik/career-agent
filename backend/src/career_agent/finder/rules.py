@@ -1,12 +1,15 @@
 """Compare extracted facts with one person's choices. Smaller rank tuples sort first."""
+import re
+import unicodedata
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, JsonValue
 
+from ..profile_import import STATE_ABBREVIATIONS
 from .affinity import affinity
 from .job_key import company_slug
 from .qualifications import management_gap, skill_fit
-from .rule_profile import BUCKETS, TRAVEL_LIMITS, CLEARANCES, DEGREES, LEVELS, Profile
+from .rule_profile import BUCKETS, TRAVEL_LIMITS, CLEARANCES, DEGREES, LEVELS, Profile, place_title
 
 if TYPE_CHECKING:
     from .facts import JobFacts
@@ -64,6 +67,52 @@ def _level_distance(job: 'JobFacts', profile: Profile) -> float:
     return abs(LEVELS.index(job.level) - target)
 
 
+STATES = {name.casefold(): code.casefold() for name, code in STATE_ABBREVIATIONS.items()}
+STATES.update({code: code for code in STATES.values()})
+
+
+def _city_words(text: str) -> str:
+    text = unicodedata.normalize('NFKD', text.casefold())
+    text = ''.join(c for c in text if not unicodedata.combining(c))
+    return ' '.join(re.findall(r'\w+', text))
+
+
+def _matches_city(city: str, site: str) -> bool:
+    name, _, region = city.partition(',')
+    city_words = _city_words(name)
+    if not city_words:
+        return False
+    region = _city_words(region)
+    for label in re.split(r'[;/|\n]|(?<![,\s])\s+(?:[Oo]r|(?i:and)|&)\s+', site):
+        words = _city_words(label)
+        if f' {city_words} ' not in f' {words} ':
+            continue
+        if not region or f' {city_words} {region} ' in f' {words} ':
+            return True
+        # A city-only listing can match a qualified choice. Respect explicit state conflicts.
+        suffix = words.partition(city_words)[2].strip()
+        if not suffix or suffix in ('hybrid', 'on site', 'onsite', 'united states', 'us', 'usa'):
+            return True
+        if region in STATES and any(code == STATES[region] and (suffix + ' ').startswith(state + ' ')
+                                    for state, code in STATES.items()):
+            return True
+    return False
+
+
+def _places(job: 'JobFacts', tiers: list[list[str]]) -> list[str]:
+    places = list(job.places)
+    if job.mode == 'remote' or not job.site:
+        return places
+    cities = [key for tier in tiers for key in tier if key.startswith('city:')]
+    matches = [key for key in cities if _matches_city(place_title(key), job.site)]
+    if matches:
+        return [key for key in places if key != 'other'] + matches
+    if cities and not places and _city_words(job.site) not in (
+            '', 'unknown', 'not yet determined', 'tbd', 'us', 'usa', 'united states'):
+        return ['other']
+    return places
+
+
 def evaluate(job: 'JobFacts', profile: Profile) -> Decision:
     reasons = []
 
@@ -78,8 +127,10 @@ def evaluate(job: 'JobFacts', profile: Profile) -> Decision:
           company and any((company_slug(name) or name.casefold()) == company for name in profile.excluded_companies))
 
     tiers = profile.locations.tiers
-    tier = next((i for i, places in enumerate(tiers) if 'anywhere' in places or set(job.places).intersection(places)), None)
-    check('locations', list(job.places), tiers, tiers and job.places and tier is None)
+    sites = _places(job, tiers)
+    tier = next((i for i, places in enumerate(tiers)
+                 if ('anywhere' in places and job.mode != 'remote') or set(sites).intersection(places)), None)
+    check('locations', sites, tiers, tiers and sites and tier is None)
     check('work_modes', job.mode, profile.work_modes, job.mode and job.mode not in profile.work_modes)
 
     stance, families = _family(job, profile)

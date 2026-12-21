@@ -250,3 +250,21 @@ p.plan-result { margin-top: 12px; }
 .clear-jobs-dialog h2 { margin: 0 0 12px; color: var(--color-ink); }
 .clear-jobs-dialog button { padding-inline: 16px; border: 1px solid var(--color-border); }
 .clear-jobs-dialog p + p, .clear-jobs-dialog [role=alert] { margin-top: 12px; }
+
+.finder-location-search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; margin-block: 4px; }
+.finder-city { position: relative; flex: 1 1 180px; min-width: 0; }
+.finder-city input { width: 100%; min-height: 40px; padding: 8px 10px; font-size: var(--text-sm); }
+.finder-city .finder-popover { width: 100%; list-style: none; margin: 0; overflow-wrap: anywhere; }
+.finder-location-search select, .finder-location-search button { min-height: 40px; }
+.finder-location-search button:disabled { opacity: .5; }
+.finder-tier .finder-removable select {
+  flex: none; width: 65px; margin-left: 8px; padding: 4px; border: none; border-left: 1px solid var(--color-border);
+  color: var(--color-muted); font-size: 12px; cursor: pointer; background: transparent;
+}
+.finder-tier .finder-chip-remove { flex: none; }
+.plan-criteria dd { overflow-wrap: anywhere; }
+@media (max-width: 470px) {
+  .finder-location-search { position: relative; }
+  .finder-city { position: static; flex-basis: 100%; }
+  .finder-location-search button { flex: 1; justify-content: center; }
+}

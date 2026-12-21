@@ -215,6 +215,23 @@ def test_location_ranking_keeps_remote_between_chicago_and_coastal_cities(tmp_pa
     assert rows[2]['rule_rank'] == rows[3]['rule_rank']
 
 
+def test_tiers_outrank_recency_unless_the_user_prioritizes_date(tmp_path):
+    from datetime import date
+    from career_agent.finder.rule_profile import Profile
+
+    profile = Profile(locations={'tiers': [['city:Reno'], ['remote_us'], ['chicago_il']]})
+    finder = search(tmp_path, opening(1, posted_at='2026-06-03'),
+                    opening(2, company='Orbit Two', location='Remote', posted_at='2026-06-02'),
+                    opening(3, company='Orbit Three', location='Reno, NV', posted_at='2026-06-01'),
+                    rule_profile=profile)
+    finder.today = date(2026, 6, 3)
+    rows, _ = finder.run()
+    assert [row['location'] for row in rows] == ['Reno, NV', 'Remote', 'Chicago']
+    profile.ranking.order = ['newer_posting', 'location_tier']
+    rows, _ = finder.backlog.rank(finder.criteria, finder.today)
+    assert [row['location'] for row in rows] == ['Chicago', 'Remote', 'Reno, NV']
+
+
 def test_legacy_preferences_file_can_supply_a_typed_profile_for_its_owner(tmp_path):
     import json
     from career_agent.finder.queue import engine_criteria, saved_settings

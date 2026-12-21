@@ -9,7 +9,8 @@ export const options: FinderOptions = {
   routes: {ats_board_seed: 'Startup ATS boards',
     freehire_search: 'Freehire', linkedin_guest_search: 'LinkedIn guest'},
   rule_schema: {$defs: {
-    place: choices({chicago_il:'Chicago, IL', new_york_ny:'New York, NY', austin_tx:'Austin, TX', remote_us:'Remote (US)'}),
+    place: choices({chicago_il:'Chicago, IL', new_york_ny:'New York, NY', austin_tx:'Austin, TX',
+      remote_us:'Remote (US)', san_francisco_bay_area:'San Francisco Bay Area', remote_worldwide:'Remote (anywhere)'}),
     mode: choices({on_site:'On-site', hybrid:'Hybrid', remote:'Remote'}),
     level: choices({entry_level:'Entry level', associate:'Associate'}),
     management_experience: choices({none:'None', informal_lead:'Informal lead',

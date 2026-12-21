@@ -47,7 +47,10 @@
                 "minItems": 1,
                 "uniqueItems": true,
                 "items": {
-                  "$ref": "#/$defs/place"
+                  "anyOf": [
+                    {"$ref": "#/$defs/place"},
+                    {"type": "string", "maxLength": 125, "pattern": "^city:\\S(?:[^\\r\\n]*\\S)?$"}
+                  ]
                 }
               },
               "description": "Earlier tiers rank higher. Leave empty to allow any location. Known places outside the selected tiers are excluded.",
