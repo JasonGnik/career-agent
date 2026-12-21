@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { api, screenshotUrl } from '../api';
 import { useAnswerPreparation } from './answer-preparation';
-import { boardName, followUpStep, formatManualAnswers, pipelineGroups, pipelineStage, postingLink, supportsFill, type PipelineItem } from './state';
+import { boardName, followUpStep, formatManualAnswers, pipelineGroups, pipelineStage, postingLink, type PipelineItem } from './state';
 
 type Materials = {letter: string; answers: Record<string, string>};
 
@@ -96,15 +96,14 @@ function PipelineRow({item, status, manual, retry, review}: {
       {(manual || unconfirmed) && <small className="manual-step">{followUpStep(item)}</small>}</summary>
     {canReview && <p>Review the questions and proposed answers.</p>}
     {canReview && review && <button className="finder-new" onClick={() => review(id, item.search_id)}>Open review card</button>}
-    {item.reason && !verifying && <p>{item.reason}</p>}
+    {item.reason && !verifying && !item.can_retry_preparation && <p>{item.reason}</p>}
     {!!item.missing_labels?.length && <><h4>Missing required answers</h4>
       <ul>{item.missing_labels.map((group, index) => <li key={index}>{group.join(' or ')}</li>)}</ul></>}
     {url && !unconfirmed && item.status !== 'captcha_pending' && <p><a href={url.href} target="_blank" rel="noreferrer">Open job posting</a></p>}
     {manual && !verifying && open && materialsPath && <ManualMaterials key={materialsPath} path={materialsPath} draftId={item.draft_pending ? id : undefined}/>}
     {retry && id != null && item.can_prepare_workday &&
       <button className="finder-new" onClick={() => void retry(id)}>Return Workday job to review</button>}
-    {retry && id != null && item.status === 'needs_manual' && !item.accepted_at
-      && (supportsFill(item.job) || (boardName(item.job) === 'Job aggregator' && !item.job.ats))
+    {retry && id != null && item.can_retry_preparation && !item.can_prepare_workday
       && <button className="finder-new" onClick={() => void retry(id)}>Retry preparation</button>}
     {item.screenshot && <p><a href={screenshotUrl(item.screenshot)} target="_blank" rel="noreferrer">Screenshot</a></p>}
     {failed && <p role="alert">Could not load field verification.</p>}

@@ -1849,6 +1849,8 @@ def deck(store, scope, search_id=DEFAULT_SEARCH):
         assessments = {}
         found_jobs, outside = [], set()
         applied = company_applications(db, scope)
+        attempts = {row[0] for row in db.execute(
+            "SELECT id FROM records WHERE scope=? AND kind='submission_attempt'", (scope,))}
         decisions = {}
         filtered = {c['finder_id'] for c in cards if c['status'] in PENDING_REVIEW
                     and board_employer(c['job']['company'], c['job'].get('description'))}
@@ -1907,8 +1909,8 @@ def deck(store, scope, search_id=DEFAULT_SEARCH):
         record = applications.get(card['id'], {})
         item = {key: card.get(key) for key in ('id', 'finder_id', 'status', 'reason',
                                                'missing_labels', 'screenshot', 'accepted_at', 'readback',
-                                               'can_prepare_workday', 'captcha')}
-        if retryable_card(card, record):
+                                               'can_prepare_workday', 'captcha', 'retry_at')}
+        if card['id'] not in attempts and retryable_card(card, record):
             item['can_retry_preparation'] = True
         if search_id != DEFAULT_SEARCH:
             item['search_id'] = search_id
