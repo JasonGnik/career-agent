@@ -216,3 +216,31 @@ def test_policy_endpoint_persists_and_rejects_unrecognized_permissions(tmp_path)
     for changes in [dict(daily_apply_cap=-1), dict(autonomy_level='always'), dict(submit_enabled=True)]:
         assert client.put('/profile/autonomy', json={**policy, **changes}).status_code == 422
     assert TestClient(create_app(tmp_path)).get('/profile/onboarding').json()['policy'] == policy
+
+
+@pytest.mark.parametrize('mode', ['auto_ready', 'auto_threshold'])
+def test_enabling_submission_only_authorizes_the_newly_approved_card(store, monkeypatch, mode):
+    prior = prepare(store, 1, score=99)
+    decide(store, SCOPE, 1, action='accept', version=prior['version'])
+    result = execute_deck(store, store.claim(), filler=lambda *args, **kwargs:
+                          dict(status='dry_run_filled', submit_clicked=False))
+    assert result['status'] == 'dry_run_filled'
+    prepare(store, 2, score=99)
+    chosen = prepare(store, 3, score=99)
+    save_policy(store, SCOPE, daily_apply_cap=10, autonomy_level=mode)
+    monkeypatch.setattr('career_agent.autonomy.submit_enabled', lambda root: True)
+    monkeypatch.setattr('career_agent.apply_deck.submit_enabled', lambda: True)
+
+    assert not tick(store, recover=True)[0]
+    assert store.claim() is None
+    with pytest.raises(ValueError, match='Submit mode changed'):
+        decide(store, SCOPE, 3, action='accept', version=chosen['version'], live=False)
+    decide(store, SCOPE, 3, action='accept', version=chosen['version'], live=True)
+    assert store.claim()['payload']['finder_id'] == 3
+    assert store.claim() is None
+    assert store.get(SCOPE, 'apply_card', 'finder-3')['authorized_submit']
+    for job, status in [(1, 'dry_run_filled'), (2, 'ready')]:
+        card = store.get(SCOPE, 'apply_card', f'finder-{job}')
+        assert card['status'] == status
+        assert not card.get('authorized_submit')
+    assert not store.all(SCOPE, 'submission_attempt')
