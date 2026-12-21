@@ -281,3 +281,33 @@ test('saved keys and connections have a status and a deliberate action', async (
   }
   await expect(page.locator('input[type=password]')).toHaveCount(0);
 });
+
+test('Monid can show verified work email for manual searches with automatic lookup off', async ({ page }) => {
+  const preferences = {
+    available: true, enabled: false, connected: true, shared_background: false,
+    verify_work_email: false, searches_used: 0, search_limit: 30,
+  };
+  await page.route('**/api/**', route => route.abort());
+  await page.route('**/api/settings', route => route.fulfill({ json: { locked: [], model_provider: 'anthropic' } }));
+  await page.route('**/api/settings/monid', route => route.fulfill({ json: {
+    connected: true, managed: false, workspaces: [],
+  } }));
+  await page.route('**/api/recruiters/preferences', route => {
+    if (route.request().method() === 'PUT') {
+      expect(route.request().postDataJSON()).toEqual({
+        enabled: false, shared_background: false, verify_work_email: true,
+      });
+      preferences.verify_work_email = true;
+    }
+    return route.fulfill({ json: preferences });
+  });
+  await page.goto('/settings#monid');
+  const monid = page.getByRole('region', { name: 'Monid' });
+  await expect(monid.getByRole('switch')).not.toBeChecked();
+  const email = monid.getByRole('checkbox', { name: 'Show verified work email' });
+  await email.check();
+  await expect(email).toBeEnabled();
+  await page.reload();
+  await expect(email).toBeChecked();
+  await expect(monid.getByRole('switch')).not.toBeChecked();
+});
