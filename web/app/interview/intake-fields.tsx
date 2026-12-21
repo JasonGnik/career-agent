@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Check, Plus, X } from 'lucide-react';
+import { roleSuggestions } from '../finder/roles';
 
 type Field = {
   label: string;
@@ -119,6 +120,32 @@ function Limits({ fields, value, change }: { fields: Intake['fields']; value: Li
   </>;
 }
 
+function TitleList({ label, value, other, suggestions, change }: {
+  label: string; value: string; other: string[]; suggestions: string[]; change: (text: string) => void;
+}) {
+  const [active, setActive] = useState(-1);
+  const lines = value.split('\n');
+  const query = lines[active]?.trim();
+  const selected = [...other, ...lines.filter((_, index) => index !== active).map(line => line.trim())];
+  const matches = query ? roleSuggestions(suggestions, selected, query)
+    .filter(row => !row.custom && row.value !== query) : [];
+  function trackLine({ value, selectionStart }: HTMLTextAreaElement) {
+    setActive(value.slice(0, selectionStart).split('\n').length - 1);
+  }
+  return <>
+    <p>Enter one title per line.</p>
+    <textarea aria-label={label} placeholder="One title per line" value={value}
+      onSelect={event => trackLine(event.currentTarget)}
+      onChange={event => { trackLine(event.currentTarget); change(event.target.value); }} />
+    {matches.length > 0 && <div className="intake-options" role="group" aria-label="Role suggestions">
+      {matches.map(({ value: title }) => <button type="button" key={title} onClick={() => {
+        change(lines.with(active, title).join('\n'));
+        setActive(-1);
+      }}>{title}</button>)}
+    </div>}
+  </>;
+}
+
 export function FieldEditor({ data, id, save, close, busy }: {
   data: Intake; id: string; save: (value: unknown) => void; close: () => void; busy: boolean;
 }) {
@@ -161,9 +188,10 @@ export function FieldEditor({ data, id, save, close, busy }: {
               <Options label="Include suggestions" options={Object.fromEntries(data.values[id].map(title => [title, title]))}
                 selected={entries} choose={item => change(entries.includes(item)
                   ? entries.filter(old => old !== item) : [...entries, item])} />}
-            {titles && <p>Enter one title per line.</p>}
-            <textarea aria-label={label} placeholder={titles ? 'One title per line' : 'Separate items with commas'}
-              value={list} onChange={event => change(event.target.value)} />
+            {titles ? <TitleList label={label} value={list} change={change} suggestions={data.suggestions ?? []}
+              other={(data.values[id === 'target_roles' ? 'adjacent_roles' : 'target_roles'] ?? []) as string[]} />
+              : <textarea aria-label={label} placeholder="Separate items with commas"
+                value={list} onChange={event => change(event.target.value)} />}
           </> : id === 'start_date' || id === 'date_of_birth' ?
             <input type="date" required aria-label={label} value={String(value ?? '')} onChange={event => change(event.target.value)} />
           : <textarea aria-label={label} required value={String(value ?? '')} onChange={event => change(event.target.value)} />}
