@@ -63,7 +63,7 @@ def test_cited_draft_is_reviewable_and_never_becomes_a_fact(client):
     posting, fact = answer['evidence']
     assert posting['source_url'] == URL and posting['quote'] in POSTING
     assert fact['id'] == 'sample-tool' and fact['quote'] in before[0]['quote']
-    assert saved['missing'] == [['why']]
+    assert not saved['missing'] and 'why' in saved['review_question_ids']
 
 
 @pytest.mark.parametrize('label', [

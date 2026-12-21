@@ -291,6 +291,7 @@ def test_past_ties_default_applies_even_to_a_potential_public_employer():
     field = control('Have you ever worked for a government or public sector entity?', kind='boolean')
     result = answer(field, {'no_conflicts': True}, rows=rows)
     assert result.value == 'No'
+    assert result.needs_review and 'Regional Transit Authority' in result.reason
     assert answer(control('Are you a government employee?', kind='boolean'), rows=rows).value == 'No'
 
 

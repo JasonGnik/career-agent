@@ -14,7 +14,6 @@ export type Card = {has_form?: boolean; finder_id: number; version: number; defe
   attachments?: Record<string,string>; flags?: string[]; letter_field_ids?: string[];
   review_question_ids?: string[];
   note_draft_ids?: string[];
-  confirmation_ids?: string[];
   review_snapshot?: string;
   draft_pending?: boolean;
   letter_needs_review?: boolean; screenshot?: string;
@@ -35,25 +34,6 @@ export function fieldSummary(fields: Field[], values: Record<string,Value>) {
   const missing = visible.filter(f => f.required && !groups.has(f.alternative_group || f.id));
   return {total:visible.length, filled:filled.length, missing};
 }
-export function reviewSummary(fields: Field[], values: Record<string,Value>, card: Card, confirmed: Set<string>) {
-  const confirmations = new Set(card.confirmation_ids);
-  const pending = new Set(fields.filter(field => {
-    const id = field.id;
-    if (!confirmations.has(id) || confirmed.has(id)) return false;
-    const prior = card.answers?.[id]?.value;
-    const value = values[id];
-    if (Array.isArray(value) && Array.isArray(prior)) {
-      return value.length === prior.length && value.every(item => prior.includes(item));
-    }
-    if (field.type === 'single_select') return value === prior;
-    const normalize = (v: Value | undefined) => String(v ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
-    return normalize(value) === normalize(prior);
-  }).map(field => field.id));
-  const summary = fieldSummary(fields, {...values, ...Object.fromEntries([...pending].map(id => [id, null]))});
-  const sensitiveMissing = summary.missing.some(f => confirmations.has(f.id));
-  return {pending, summary, sensitiveMissing};
-}
-
 export function sourceLabel(a: Answer) {
   if (!a.value) return a.needs_review ? 'Needs you' : 'Skipped';
   if (a.source === 'review draft') return 'Draft · Needs review';
@@ -64,11 +44,11 @@ export function sourceLabel(a: Answer) {
   if (a.source === 'document') return 'Base resume';
   if (a.evidence?.some(e => e.source_kind === 'resume') && a.source.startsWith('profile.')) return 'Resume fact';
   if (a.source === 'answer memory' || a.source === 'saved_answer') return 'Answer memory';
-  if (a.source === 'eligibility proposal') return 'Saved answer needs confirmation';
+  if (a.source === 'eligibility proposal') return 'Eligibility draft';
   if (a.source === 'requirement proposal') return 'Your requirements preference';
   if (a.source === 'workplace proposal') return 'Draft from your preferences';
   if (a.source === 'salary estimate') return 'Salary estimate · Review before applying';
-  if (a.source === 'source proposal') return 'Confirm the job board';
+  if (a.source === 'source proposal') return 'Suggested job board';
   if (a.source === 'acknowledgement proposal') return 'Review employer acknowledgement';
   if (['choice proposal','export status proposal','export follow-up proposal'].includes(a.source)) return 'Proposed choice';
   if (a.source === 'model draft') return 'Model draft';

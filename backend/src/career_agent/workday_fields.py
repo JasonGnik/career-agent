@@ -681,7 +681,7 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
         control = page.locator(_attr('data-career-field', f.id))
         value = observed(control, f)
         matches = value == expected or f.type == 'boolean' and expected == 'No' and value is None
-        if (not human_only(f) and not f.file_upload and not expected and answer.source not in ('profile.previous_employers', 'personal decision')
+        if (not human_only(f) and not f.file_upload and not expected and answer.source != 'profile.previous_employers'
                 and isinstance(value, str) and value.strip() and value.strip() != 'Select One'):
             expected, matches = value, True
             answer = standard(value, 'Workday prefilled this control.', 'prefilled')

@@ -78,7 +78,7 @@ def open_questions(store, scope, values):
         card['answers'] = {f['id']: Answer.model_validate(saved_answers.get(f['id']) or {}).model_dump()
                            for f in card['form']['fields']}
         form = prepared_review_form(card, card['job'], candidate, memories)
-        answered = answered_fields(form, card, candidate())
+        answered = answered_fields(form, card, candidate(), include_drafts=False)
         labels = Counter(normalize(field.label) for field in form.fields)
         for index, field in enumerate(form.fields):
             if labels[normalize(field.label)] != 1:

@@ -18,7 +18,9 @@ import httpx
 from pydantic import ValidationError
 
 from .answer_fill import factual, fill, revalidate_answers
-from .answer_rules import CATALOG, category, rule_answer, reusable_edit
+from .ats_consent import policy_read_confirmation
+from .deck_written import written_drafts, writing_sample
+from .answer_rules import CATALOG, category, choice_fallback, rule_answer, reusable_edit
 from .review_drafts import review_draft
 from .profile_projection import project_application, usable
 from .answer_sheet import fact_sheet, form_questions
@@ -43,7 +45,7 @@ from .deck_answers import (PROJECT_OUTCOME_QUESTION, adjacent_follow_up, answer_
                            standard, visa_details_follow_up, writable_letter)
 from .deck_browser import EMAIL_VERIFICATION_REASON, dry_run_placeholder_files, fill_approved, submit_enabled
 from .deck_profile_answers import reconcile_ashby_education
-from .deck_choices import automatic_salary, CHOICE_PROPOSAL, SENSITIVE_PROPOSALS, choice_proposal, needs_confirmation
+from .deck_choices import automatic_salary, CHOICE_PROPOSAL, SENSITIVE_PROPOSALS, choice_proposal
 from .deck_template import keeps_card_letter, render_letter, resolved_template, template_letter
 from .deck_intake import private_apply_path, template_path
 from .finder.job_key import board_employer
@@ -453,9 +455,9 @@ def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note
         return card
 
 
-def save_pdf(store, content):
+def save_pdf(store, content, name='cover-letter.pdf'):
     digest = hashlib.sha256(content).hexdigest()
-    path = private_apply_path(store, 'apply-documents', digest, 'cover-letter.pdf')
+    path = private_apply_path(store, 'apply-documents', digest, name)
     folder = path.parent
     folder.mkdir(parents=True, exist_ok=True)
     temp = folder / ident()
@@ -465,7 +467,8 @@ def save_pdf(store, content):
 
 
 def missing(form, answers):
-    present = {f.id for f in form.fields if answers[f.id]['value'] and not needs_confirmation(f, answers[f.id])}
+    present = {f.id for f in form.fields if answers[f.id]['value']
+               and (f.type != 'date' or valid_value(f, answers[f.id]['value']))}
     return [sorted(g) for g in required_groups(form.fields) if not g & present]
 
 
@@ -505,7 +508,8 @@ def answer_snapshot(answers):
 
 
 def review_snapshot(card):
-    return digest(answer_snapshot(card['answers']), card.get('letter'))
+    samples = [a['reason'] for a in card['answers'].values() if a.get('value') == 'writing_sample']
+    return digest(answer_snapshot(card['answers']), card.get('letter'), *samples)
 
 
 def reconcile_employer(card, board=None):
@@ -613,16 +617,20 @@ def apply_answer_rules(form, job, answers, candidate, applied):
         answer = answers[field.id]
         source = answer['source']
         survey_default = source == 'job_answer' and answer['reason'] == 'Required survey decline option.'
-        if source.startswith('profile.eeo.') and not preferences and answer['value']:
-            continue
         if source in ('answer memory', 'saved_answer', 'confirmed_equivalent', 'profile.response'):
             continue
+        if survey_default:
+            answer.update(source='survey decline', needs_review=True)
         if source == 'job_answer' and not survey_default:
             continue
         if outside_applicant_section(field):
             continue
         kind = category(field)
         rule = CATALOG[kind]
+        if source == 'standard answer' and answer['value'] and kind == 'travel':
+            continue
+        if cfg and not cfg.confirm_policy_reading and policy_read_confirmation(field):
+            continue
         if rule.setting and preferences.get(rule.setting) is False:
             continue
         if automatic_salary(answer) and answer['value'] and preferences.get('accept_compensation'):
@@ -632,15 +640,14 @@ def apply_answer_rules(form, job, answers, candidate, applied):
                 and answer.get('evidence') and preferences.get('draft_unverified')):
             answers[field.id] = dict(answer, source='review draft', needs_review=True)
             continue
-        preference = kind in ('workplace', 'schedule', 'travel', 'compensation', 'acknowledgement', 'consent')
+        preference = kind in ('workplace', 'schedule', 'travel', 'compensation', 'acknowledgement', 'consent',
+                              'prior_employment', 'referral', 'family', 'applied', 'ties', 'conflict')
         if (answer['value'] and not preference and not survey_default and not source.startswith('profile.eeo.') and source not in {
                 'choice proposal', 'experience draft', 'work history proposal', 'survey decline',
                 'salary proposal', 'acknowledgement proposal', 'workplace proposal', 'source proposal',
                 'profile.linkedin_url', 'profile.confirm_policy_reading', 'profile.willing_to_relocate'}):
             continue
-        proposal = None
-        if rule.policy == 'interview' or preferences and (not rule.setting or preferences.get(rule.setting)):
-            proposal = rule_answer(field, profile, job, rows, today, applied, cfg=cfg)
+        proposal = rule_answer(field, profile, job, rows, today, applied, cfg=cfg)
         if not proposal and kind in profile['eeo'] and (survey_default or source == 'survey decline'):
             answers[field.id] = Answer(reason='No offered choice matches your saved disclosure.',
                                        needs_review=field.required).model_dump()
@@ -648,16 +655,40 @@ def apply_answer_rules(form, job, answers, candidate, applied):
         if not proposal and not answer['value'] and not field.survey:
             proposal = review_draft(field, profile, rows, today, kind, company=job['company'])
         if proposal and proposal.value:
+            if source == 'work history proposal' and answer.get('value') and answer['value'] != proposal.value:
+                proposal.reason = 'Your default differs from the work history estimate. ' + answer['reason']
+                proposal.evidence = answer.get('evidence', [])
             answers[field.id] = proposal.model_dump()
 
 
-def propose_review_choices(form, answers, candidate):
+def draft_attachment(field, card, candidate):
+    label = normalize(field.label)
+    if re.search(r'\b(video|voice recording|audio recording)\b', label):
+        answer = Answer(source='recording required', reason='Attach your recording on the employer form.')
+    elif writable_letter(field) and card.get('letter'):
+        answer = Answer(value='cover_letter', source='review draft', reason='Review your cover letter for this upload.')
+        if field.id not in card.setdefault('letter_field_ids', []):
+            card['letter_field_ids'].append(field.id)
+    elif re.search(r'\bwritt?ing sample\b', label) and candidate:
+        answer = Answer(value='writing_sample', source='review draft', reason=writing_sample(card['job'], candidate))
+    elif re.fullmatch(r'(?:your |upload )?(?:resume|résumé|cv)', label) and 'resume' in card.get('files', {}):
+        answer = Answer(value='resume', source='document', reason='Your saved resume.', needs_review=False)
+    else:
+        answer = Answer(reason=f'Attach your {field.label or "document"} as a PDF.')
+    card['answers'][field.id] = answer.model_dump()
+
+
+def complete_review(form, card, job, candidate, applied):
+    answers = card['answers']
+    apply_answer_rules(form, job, answers, candidate, applied)
+    if job.get('posting_flag'):
+        return
+    preferences = candidate[0].get('answer_preferences', {}) if candidate else {}
+
     evidence = candidate[2] if candidate else {}
     filled = {field.alternative_group for field in form.fields
               if field.alternative_group and answers[field.id].get('value')}
     for field in form.fields:
-        if not field.required and answers[field.id].get('source') == CHOICE_PROPOSAL:
-            answers[field.id] = Answer(needs_review=False, reason='Optional field without a supported answer.').model_dump()
         answer = answers[field.id]
         source = answer['source']
         citations = answer.get('evidence') or evidence.get(source, [])
@@ -667,14 +698,33 @@ def propose_review_choices(form, answers, candidate):
         if answer.get('value') and source != 'job_answer' and (
                 imported or source in ('profile.ai', 'profile.screening', 'profile.confirm_policy_reading', 'standing rule')
                 or source == 'profile.experience_years' and 'dated work history' in answer['reason']
-                or needs_confirmation(field, answer)):
+                or source in SENSITIVE_PROPOSALS or automatic_salary(answer)
+                or source in ('model draft', 'review draft', CHOICE_PROPOSAL, 'profile.previous_employers')):
             answer['needs_review'] = True
-        if field.alternative_group in filled and not answers[field.id].get('value'):
+        if field.alternative_group in filled:
             continue
-        if (proposal := choice_proposal(field, answers[field.id], evidence)) is not None:
-            answers[field.id] = proposal.model_dump()
-            if proposal.value and field.alternative_group:
+        if answer.get('value') or source == 'job_answer' or outside_applicant_section(field):
+            continue
+        if field.file_upload:
+            draft_attachment(field, card, candidate)
+            if field.alternative_group and answers[field.id]['value']:
                 filled.add(field.alternative_group)
+            continue
+        if (candidate and candidate[1] and not candidate[1].confirm_policy_reading and policy_read_confirmation(field)
+                or ashby_education_part(field) or field.type not in ('boolean', 'single_select', 'multi_select')
+                or preferences.get(CATALOG[category(field)].setting) is False):
+            continue
+        proposal = choice_proposal(field, answer, evidence)
+        if not proposal and preferences.get('draft_unverified', True):
+            proposal = choice_fallback(field, evidence)
+        if proposal and proposal.value:
+            answers[field.id] = proposal.model_dump()
+            if field.alternative_group:
+                filled.add(field.alternative_group)
+    if form.ats != 'workday':
+        resolve_follow_ups(form, answers, job=job, cfg=candidate[1] if candidate else None)
+    if candidate:
+        answers.update(written_drafts(form, job, answers, candidate))
 
 
 def record_questions(db, scope, finder_id, prepared):
@@ -956,11 +1006,12 @@ def draft_questions(form, card):
     return questions
 
 
-def answered_fields(form, card, candidate):
+def answered_fields(form, card, candidate, *, include_drafts=True):
     # Only presence matters here. The final review resolves actual application history.
     answers = dict(card['answers'])
     apply_answer_rules(form, card['job'], answers, candidate, applied=False)
-    return {key for key, answer in answers.items() if answer.get('value')}
+    return {key for key, answer in answers.items() if answer.get('value')
+            and (include_drafts or answer['source'] != 'review draft')}
 
 
 def answer_fact_inputs(form, card, candidate):
@@ -976,7 +1027,7 @@ def answer_fact_inputs(form, card, candidate):
         answered = answered_fields(form, card, candidate)
         for field in form.fields:
             answer = card['answers'][field.id]
-            if (field.id not in answered and answer['source'] in ('', 'draft unavailable', 'personal decision')
+            if (field.id not in answered and answer['source'] in ('', 'draft unavailable')
                     and factual(field, job)):
                 targets[field.id] = field
     pending = []
@@ -1187,7 +1238,7 @@ def auto_accept_next(store):
 
 
 def decide(store, scope, job_id, *, action, version, edits=None, letter=None, anyway=False, note='', live=False,
-           remember=False, reviewed_answers=None, reviewed_snapshot=None, confirmed_fields=(), automatic=False):
+           remember=False, reviewed_answers=None, reviewed_snapshot=None, automatic=False):
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
         card = _card(db, scope, job_id)
@@ -1253,8 +1304,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             refresh_review_letter(card, card['job'], form, profile, resolved_template(path, profile))
         if automatic or reviewed_snapshot is not None or reviewed_answers is not None:
             applied = bool(company_tags(company_applications(db, scope), card['job']['company'], job_id))
-            apply_answer_rules(form, card['job'], answers, candidate, applied)
-            propose_review_choices(form, answers, candidate)
+            complete_review(form, card, card['job'], candidate, applied)
         if reviewed_snapshot is not None and reviewed_snapshot != review_snapshot(card):
             raise ValueError('The prepared answers changed. Review the latest application before approving.')
         letter_fields = [f for f in form.fields if writable_letter(f)]
@@ -1304,23 +1354,15 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                 if not set(value if isinstance(value, list) else [value]) <= {o.value for o in f.options}:
                     raise ValueError('Choose an offered option.')
             prior = answers[key]
-            if value and needs_confirmation(f, prior) and prior['value']:
-                if isinstance(value, list):
-                    same = set(value) == set(prior['value'])
-                elif f.type == 'single_select':
-                    same = value == prior['value']
-                else:
-                    same = normalize(value) == normalize(prior['value'])
-                if same and key not in confirmed_fields:
-                    continue
+            if (value and prior['needs_review'] and prior['value'] == value
+                    and (reviewed_answers is not None or prior['source'] == 'model draft')):
+                continue
             if prior['source'] == 'model draft' and prior['value']:
                 card.setdefault('original_drafts', {})[key] = prior['value']
             edits[key] = value
             if value and f.type == 'date' and not valid_value(f, value):
                 answers[key] = Answer(value=value, source='job_answer',
                                       reason='Saved your text. Enter a complete date before approving.').model_dump()
-            elif not value and prior['source'] in SENSITIVE_PROPOSALS:
-                answers[key] = Answer(source=prior['source'], reason='Choose your own answer for this question.').model_dump()
             else:
                 answers[key] = standard(value or None, 'Explicit answer for this job.', 'job_answer').model_dump()
         if edits and form.ats != 'workday':
@@ -1336,17 +1378,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             else:
                 record_card_edit(db, scope, card, field, value, now())
         approving = action == 'accept' or waiting
-        pending = {f.id for f in form.fields if needs_confirmation(f, answers[f.id])}
         blanks = missing(form, answers)
-        if approving:
-            blocked = {key for group in blanks for key in group if key in pending}
-            if any(answers[key]['source'] == 'profile.experience_years' for key in blocked):
-                raise ValueError('Confirm the proposed experience range or enter your own answer before approving.')
-            if blocked:
-                raise ValueError('Review the proposed answers. Complete required fields by choosing or confirming each sensitive answer.')
-            for key in pending:
-                if answers[key]['value']:
-                    answers[key] = Answer(reason='No explicit answer provided.').model_dump()
         if action == 'accept' and blanks and (live or draft_only or not anyway):
             raise ValueError('Complete required fields or explicitly accept anyway.')
         if approving and (reviewed_snapshot is None or reviewed_answers is None):
@@ -1366,6 +1398,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                                                  'answer memory', 'profile.previous_employers', 'profile.confirm_policy_reading'):
                 continue
             if approving:
+                if answer['needs_review']:
+                    continue
                 if (f.id not in review_ids and answer['source'] != 'job_answer'
                         and not screening_key(f, company)):
                     continue
@@ -1390,6 +1424,12 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             else:
                 transition(db, scope, card, 'needs_you' if blanks else 'ready', missing=blanks)
             return card
+        for field in form.fields:
+            answer = answers[field.id]
+            if field.file_upload and answer['value'] == 'writing_sample':
+                data = letter_pdf(answer['reason'])
+                card['files']['writing_sample'] = save_pdf(store, data, 'writing-sample.pdf')
+                card['hashes']['writing_sample'] = hashlib.sha256(data).hexdigest()
         if card['letter'] and any(f.file_upload and answers[f.id]['value'] == 'cover_letter' for f in letter_fields):
             data = letter_pdf(card['letter'])
             card['files']['cover_letter'] = save_pdf(store, data)
@@ -1694,7 +1734,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
             reconcile_employer(card)
         applied = bool(company_tags(history, card['job']['company'], job_id))
         if card['status'] in ('ready', 'needs_you', 'awaiting_answer') or (card['status'] == 'needs_manual' and eligible):
-            fingerprint = digest('applicant-prompts-v12', shared_inputs(), card, applied, eligible, assessments.get(job_id))
+            fingerprint = digest('applicant-prompts-v14', shared_inputs(), card, applied, eligible, assessments.get(job_id))
             if job_id in cached and cached[job_id]['fingerprint'] == fingerprint:
                 cards[index] = json.loads(cached[job_id]['payload'])
                 continue
@@ -1736,9 +1776,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
                         continue
                     answers[field.id] = Answer(source='draft unavailable', reason=(
                         'Answer drafting is off: the model is not configured. Enter your own answer.')).model_dump()
-            apply_answer_rules(form, job, answers, candidate(), applied)
-            propose_review_choices(form, answers, candidate())
-            card['confirmation_ids'] = [f.id for f in form.fields if needs_confirmation(f, answers[f.id])]
+            complete_review(form, card, job, candidate(), applied)
             card['missing'] = missing(form, answers)
             if form.ats != 'workday':
                 card['status'] = 'needs_you' if card['missing'] else 'ready'

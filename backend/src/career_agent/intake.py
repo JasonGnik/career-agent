@@ -64,7 +64,7 @@ def confirm_jobs(store, scope, token, value):
                 raise FactError('Choose an offered answer.')
             try:
                 decide(store, scope, row.card['finder_id'], action='save', version=row.card['version'],
-                       edits={field_id: choice}, confirmed_fields=[field_id])
+                       edits={field_id: choice})
             except ValueError:
                 continue
             count += 1

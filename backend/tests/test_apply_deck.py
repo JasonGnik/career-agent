@@ -173,7 +173,7 @@ def test_post_graduation_experience_range_stays_visible_for_review(store):
 
 @pytest.mark.parametrize('confirm_with_edit', [False, True])
 @pytest.mark.parametrize('live', [False, True])
-def test_approval_requires_confirmation_of_an_experience_range_proposal(store, monkeypatch, simulate_submit, confirm_with_edit, live):
+def test_approval_accepts_reviewed_experience_range(store, monkeypatch, simulate_submit, confirm_with_edit, live):
     simulate_submit(live)
     question = field('How many years of industry experience do you have?', 'single_select',
                      options=[Option(value='early', label='1–3 years'), Option(value='mid', label='3–5 years')],
@@ -188,21 +188,15 @@ def test_approval_requires_confirmation_of_an_experience_range_proposal(store, m
     card = client.get('/apply-deck/1/detail').json()
     assert card['review_question_ids'] == [question.id]
     payload = dict(action='accept', version=card['version'], live=live)
-    blocked = client.post('/apply-deck/1/decision', json={**payload, 'anyway': True})
-    assert blocked.status_code == 409
-    assert 'experience range' in blocked.json()['detail']
-    assert store.claim() is None
+    assert not card['missing']
+    payload.update(reviewed_answers={question.id: 'early'}, reviewed_snapshot=card['review_snapshot'])
     if confirm_with_edit:
         payload['edits'] = {question.id: 'mid'}
-    else:
-        payload.update(reviewed_answers={question.id: 'early'}, reviewed_snapshot=card['review_snapshot'])
-        assert client.post('/apply-deck/1/decision', json=payload).status_code == 409
-        payload.update(edits={question.id: 'early'}, confirmed_fields=[question.id])
     assert client.post('/apply-deck/1/decision', json=payload).json() == {'status': 'filling'}
     assert store.get(SCOPE, 'apply_card', 'finder-1')['authorized_submit'] == live
 
 
-def test_resuming_workday_requires_confirmation_of_an_experience_range_proposal(store, monkeypatch, simulate_submit):
+def test_resuming_workday_accepts_reviewed_experience_range(store, monkeypatch, simulate_submit):
     simulate_submit()
     question = field('How many years of industry experience do you have?', 'single_select',
                      options=[Option(value='early', label='1–3 years')])
@@ -214,14 +208,8 @@ def test_resuming_workday_requires_confirmation_of_an_experience_range_proposal(
     store.put(SCOPE, 'apply_card', 'finder-1', stored)
     payload = dict(action='save', version=stored['version'], live=True)
     client = TestClient(create_app(store.app_path.parent))
-    rejected = client.post('/apply-deck/1/decision', json=payload)
-    assert rejected.status_code == 409
-    assert 'experience range' in rejected.json()['detail']
-    assert store.get(SCOPE, 'apply_card', 'finder-1')['status'] == 'awaiting_answer'
     card = client.get('/apply-deck/1/detail').json()
     payload.update(reviewed_answers={question.id: 'early'}, reviewed_snapshot=card['review_snapshot'])
-    assert client.post('/apply-deck/1/decision', json=payload).status_code == 409
-    payload.update(edits={question.id: 'early'}, confirmed_fields=[question.id])
     assert client.post('/apply-deck/1/decision', json=payload).json() == {'status': 'filling'}
 
 
@@ -310,8 +298,8 @@ def test_existing_greenhouse_card_only_lists_questions_that_need_a_candidate(sto
 
     with TestClient(create_app(root)) as client:
         card = client.get('/apply-deck/1/detail').json()
-        assert card['review_question_ids'] == [f.id for f in (unknown[0], *unknown[2:])]
-        assert card['missing_labels'] == [[f.label] for f in (unknown[0], *unknown[2:])]
+        assert set(card['review_question_ids']) >= {f.id for f in (unknown[0], *unknown[2:])}
+        assert not card['missing_labels']
         assert [card['answers'][f.id]['value'] for f in known] == ['Chicago', 'Chicago', '1', '0', 'Yes']
         assert card['answers'][unknown[1].id]['value'] == '1'
         assert card['answers'][unknown[3].id]['source'] == 'requirement proposal'
@@ -320,7 +308,7 @@ def test_existing_greenhouse_card_only_lists_questions_that_need_a_candidate(sto
                                                                   edits={unknown[0].id: 'I like the product.'}))
         assert response.status_code == 200
         saved = client.get('/apply-deck/1/detail').json()
-        assert saved['review_question_ids'] == [f.id for f in unknown[2:]]
+        assert set(saved['review_question_ids']) == set(card['review_question_ids']) - {unknown[0].id}
         assert [store.get(SCOPE, 'apply_card', 'finder-1')['answers'][f.id]['value'] for f in known] == [
             'Chicago', 'Chicago', '1', '0', 'Yes']
 
@@ -491,10 +479,10 @@ def test_model_drafts_are_checked_and_remain_in_review(store, monkeypatch):
     assert calls[:3] == ['draft_apply_answers', 'check_atomic_claims_batch', 'check_apply_card']
     assert calls.count('draft_apply_answers') == 1
     assert question in reviewed['review_question_ids']
-    assert unknown in reviewed['review_question_ids'] and [unknown] in reviewed['missing_labels']
-    assert reviewed['answers'][unknown]['value'] is None
+    assert unknown in reviewed['review_question_ids'] and not reviewed['missing_labels']
+    assert reviewed['answers'][unknown]['needs_review']
     assert answer['source'] == 'model draft' and answer['value'] == text
-    assert reviewed['answers'][unsupported]['value'] is None
+    assert reviewed['answers'][unsupported]['needs_review']
     assert [fact['id'] for fact in answer['evidence']] == ['sample-tool']
     assert answer['evidence'][0]['quote'] == resume_line
     with pytest.raises(ValueError, match='Review the proposed answers'):
@@ -567,9 +555,9 @@ def test_unanswered_optional_fields_do_not_hold_application_review(store):
     required = field('What dates did you attend this training program?', 'text')
     store_axon_card(store, [optional, required])
     card, = deck(store, SCOPE)['cards']
-    assert card['review_question_ids'] == [required.id]
-    assert card['answers'][optional.id]['value'] is None
-    assert card['missing'] == [[required.id]]
+    assert card['review_question_ids'] == [optional.id, required.id]
+    assert card['answers'][optional.id]['needs_review']
+    assert not card['missing']
 
 
 def test_optional_prose_excludes_personal_and_conditional_questions():
@@ -692,7 +680,7 @@ def test_professional_site_choices_respect_scope_and_available_links(store):
     assert all(drafts[f.id].value == site for f in fields[:len(labels)])
 
 
-def test_other_follow_up_uses_only_a_confirmed_answer():
+def test_other_follow_up_tracks_proposed_and_edited_answers():
     source = field('How did you hear about this job?', 'single_select', options=[
         Option(value='board', label='Job board'), Option(value='other', label='Other (please specify)')])
     follow_up = field('If other, please specify below', required=False)
@@ -701,7 +689,7 @@ def test_other_follow_up_uses_only_a_confirmed_answer():
     answers = {source.id: Answer(value='board', needs_review=True).model_dump(),
                follow_up.id: Answer().model_dump()}
     resolve_follow_ups(form, answers)
-    assert answers[follow_up.id]['value'] is None
+    assert answers[follow_up.id]['value'] == 'Not applicable'
     answers[source.id]['needs_review'] = False
     resolve_follow_ups(form, answers)
     assert answers[follow_up.id]['value'] == 'Not applicable'
@@ -800,7 +788,7 @@ def test_export_and_unrestricted_work_questions_use_confirmed_profile_facts(stor
     path.write_text(json.dumps(profile))
 
     card, = deck(store, SCOPE)['cards']
-    assert all(not card['answers'][f.id]['value'] for f in (status, unrestricted, full_time))
+    assert all(card['answers'][f.id]['needs_review'] for f in (status, unrestricted, full_time))
     path.write_text(json.dumps(dict(profile, standard_answers=[dict(match=['^are you a us citizen$'], answer='Yes')])))
     card, = deck(store, SCOPE)['cards']
     assert [card['answers'][f.id]['value'] for f in (primary, additional, first, full_time, unrestricted, status, attest)] == [
@@ -918,7 +906,7 @@ def test_only_explicit_prior_employment_negatives_replay(store, source):
 
 
 @pytest.mark.parametrize('decision', ['accept', 'reject'])
-def test_sponsorship_replays_after_approval_across_companies(store, decision):
+def test_sponsorship_guess_does_not_propagate_across_companies(store, decision):
     original = field('Will you now or in the future require sponsorship for employment visa status (e.g., H-1B visa status)?',
                      'single_select', options=[dict(value='yes', label='Yes'), dict(value='no', label='No')])
     job, form = store_axon_card(store, [original])
@@ -940,9 +928,8 @@ def test_sponsorship_replays_after_approval_across_companies(store, decision):
     later_form = form.model_copy(update={'fields': later, 'locations': ['United States']})
     later_job = {**job, 'company': 'Other Studio', 'url': URL + '2'}
     answers, _ = draft_answers(store, SCOPE, later_form, later_job, {}, {}, ApplyProfile())
-    assert [a.value for a in answers.values()] == (
-        ['0', 'No', 'No', 'No', None, None, None, 'No'] if decision == 'accept' else [None] * len(later))
-    assert len(store.all(SCOPE, 'apply_answer')) == int(decision == 'accept')
+    assert [a.value for a in answers.values()] == [None] * len(later)
+    assert not store.all(SCOPE, 'apply_answer')
 
 
 @pytest.mark.parametrize('ats', ['greenhouse', 'workday'])
@@ -1044,7 +1031,7 @@ def test_saving_web_draft_before_yes_does_not_write_answer_memory(store):
     assert [entry['answer'] for entry in store.all(SCOPE, 'apply_answer')] == ['Sample City']
 
 
-def test_confirming_a_saved_eligibility_answer_resolves_a_profile_conflict(store):
+def test_reviewed_eligibility_guess_preserves_profile_conflict(store):
     sponsor = field('Will you now or in the future require visa sponsorship?', 'boolean')
     job, form = store_axon_card(store, [sponsor])
     form.locations = ['United States']
@@ -1061,13 +1048,11 @@ def test_confirming_a_saved_eligibility_answer_resolves_a_profile_conflict(store
     assert outstanding['answers'][sponsor.id]['value'] == 'No'
     decision = dict(action='accept', version=card['version'], reviewed_snapshot=outstanding['review_snapshot'],
                     reviewed_answers={sponsor.id: 'No'}, edits={sponsor.id: 'No'})
-    assert client.post('/apply-deck/1/decision', json=decision).status_code == 409
-    assert not store.claim()
-    accepted = client.post('/apply-deck/1/decision', json={**decision, 'confirmed_fields': [sponsor.id]})
+    accepted = client.post('/apply-deck/1/decision', json=decision)
     assert accepted.json() == {'status': 'filling'}
     profile, files, cfg = load_profile(store, SCOPE)
     drafted, _ = draft_answers(store, SCOPE, form, {**job, 'company': 'Different Company'}, profile, files, cfg)
-    assert drafted[sponsor.id].value == 'No' and not drafted[sponsor.id].needs_review
+    assert drafted[sponsor.id].value == 'No' and drafted[sponsor.id].needs_review
 
 
 @pytest.mark.parametrize(('posting_region', 'expected'), [('Canada', 'Yes'), ('United States', None)])
@@ -1161,7 +1146,7 @@ def test_prepared_applicant_contact_fields_use_interview_residence(store):
     assert [card['answers'][f.id]['value'] for f in (residence, city_state, state, email)] == [
         'Portland, OR, United States', 'Portland, OR', 'OR', 'avery@example.test']
     assert card['answers'][reference.id]['value'] is None
-    assert card['answers'][future.id]['value'] is None
+    assert card['answers'][future.id]['needs_review']
 
 
 def test_approval_keeps_preferred_and_legal_names_distinct(store):
@@ -1379,15 +1364,12 @@ def test_greenhouse_required_data_retention_consent_stays_in_review(store, monke
 
     card, = deck(store, SCOPE)['cards']
     assert card['review_question_ids'] == [consent.id]
-    assert card['missing'] == [[consent.id]]
+    assert not card['missing']
     assert '548 days' in consent.label
-    reviewed = dict(version=card['version'], reviewed_snapshot=card['review_snapshot'],
-                    reviewed_answers={consent.id: None})
-    with pytest.raises(ValueError, match='Complete required fields'):
-        decide(store, SCOPE, 1, action='accept', live=True, **reviewed)
-    result = decide(store, SCOPE, 1, action='accept', live=True,
-                    edits={consent.id: ['1']}, **reviewed)
-    assert result['authorized_submit'] and result['answers'][consent.id]['source'] == 'job_answer'
+    assert card['answers'][consent.id]['needs_review']
+    result = decide(store, SCOPE, 1, action='accept', live=True, version=card['version'],
+                    reviewed_snapshot=card['review_snapshot'], reviewed_answers={consent.id: ['1']})
+    assert result['authorized_submit'] and result['answers'][consent.id]['value'] == ['1']
     assert not store.all(SCOPE, 'apply_answer')
 
     markup = ('<form><input type="checkbox" id="gdpr_consent_given_1" name="gdpr_consent_given" '
@@ -1440,7 +1422,7 @@ def test_existing_greenhouse_card_returns_to_review_for_new_consent(store, monke
     assert result['status'] == 'needs_you'
     assert not result['authorized_submit'] and not result['accepted_at']
     next_card, = deck(store, SCOPE)['cards']
-    assert next_card['missing'] == [[consent.id]]
+    assert not next_card['missing'] and next_card['answers'][consent.id]['needs_review']
     with pytest.raises(ValueError, match='Complete required fields'):
         decide(store, SCOPE, 1, action='accept', version=next_card['version'], live=True)
     assert decide(store, SCOPE, 1, action='accept', live=True, version=next_card['version'],
@@ -2563,12 +2545,8 @@ def test_axon_answer_replay_and_cross_employer_reuse(store, action):
     assert 't131u' in card['answers']['q0']['reason']
     assert 'q0' not in card['review_question_ids']
 
-    with pytest.raises(ValueError, match='Complete required fields'):
-        decide(store, SCOPE, 1, action='accept', version=1, edits=confirmed, anyway=True)
-    assert not store.claim()
-    assert not store.all(SCOPE, 'apply_answer')
     saved = decide(store, SCOPE, 1, action=action, version=1, edits=confirmed,
-                   confirmed_fields=['q1', 'q2', 'q4'], remember=action == 'save')
+                   remember=action == 'save')
     assert saved['status'] == ('ready' if action == 'save' else 'filling')
     assert bool(store.claim()) == (action == 'accept')
     assert {f.id: saved['answers'][f.id]['value'] for f in questions} == confirmed
@@ -2656,14 +2634,14 @@ def test_answer_memory_preserves_current_rules_and_eligibility_context(store):
 
 
 @pytest.mark.parametrize('decision', ['accept', 'reject'])
-def test_approval_remembers_visible_proposals_and_skip_does_not(store, decision):
+def test_approval_remembers_edits_but_skips_guesses(store, decision):
     requirement = field('Can you meet all requirements for this role?', 'boolean')
     city = field('City', required=False)
     alerts = field('Please email me about future job openings', 'boolean', required=False)
     job, _ = store_axon_card(store, [axon_fields()[0], requirement, city, alerts])
     card, = deck(store, SCOPE)['cards']
-    assert card['review_question_ids'] == [requirement.id]
-    assert card['answers'][alerts.id]['value'] is None
+    assert card['review_question_ids'] == [requirement.id, alerts.id]
+    assert card['answers'][alerts.id]['needs_review']
     assert card['answers'][requirement.id]['value'] == 'Yes'
     assert card['answers'][requirement.id]['needs_review']
     assert not store.all(SCOPE, 'apply_answer')
@@ -2676,10 +2654,10 @@ def test_approval_remembers_visible_proposals_and_skip_does_not(store, decision)
            edits={city.id: 'Sample City', alerts.id: 'Yes'}, reviewed_answers=seen, remember=False)
     entries = store.all(SCOPE, 'apply_answer')
     assert {e['question']: e['answer'] for e in entries} == (
-        {axon_fields()[0].label: 'Yes', requirement.label: 'Yes', city.label: 'Sample City'}
+        {axon_fields()[0].label: 'Yes', city.label: 'Sample City'}
         if decision == 'accept' else {})
     key = memory_key(requirement, job['company'], job['url'])
-    assert bool(store.get(SCOPE, 'apply_answer', key)) == (decision == 'accept')
+    assert not store.get(SCOPE, 'apply_answer', key)
     assert bool(store.claim()) == (decision == 'accept')
 
 
@@ -2832,7 +2810,8 @@ def test_profile_draft_keeps_the_original_bullet_until_evidence_changes(store):
     assert answer['value'].endswith(quote[2:])
     with store.db() as db:
         db.execute("UPDATE profile_facts SET quote='Updated work.' WHERE id='sample-tool'")
-    assert not deck(store, SCOPE)['cards'][0]['answers'][question]['value']
+    replacement = deck(store, SCOPE)['cards'][0]['answers'][question]
+    assert replacement['needs_review'] and not replacement.get('evidence')
 
 
 def test_retry_approved_ashby_card_with_new_resume_and_saved_answers(store):

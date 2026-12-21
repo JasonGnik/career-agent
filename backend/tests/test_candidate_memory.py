@@ -241,8 +241,6 @@ def test_seeded_private_file_has_one_persistent_owner(tmp_path):
     ('Sponsorship', 'boolean', 'Do you need sponsorship? Are you willing to relocate?', None),
 ])
 def test_full_prompt_matches_new_and_prepared_forms(tmp_path, label, kind, description, expected):
-    from career_agent.deck_choices import needs_confirmation
-
     store = Store(tmp_path)
     (tmp_path / 'apply-profile.json').write_text(json.dumps(dict(
         location=dict(city='Boston', state='MA', country='United States'),
@@ -254,7 +252,7 @@ def test_full_prompt_matches_new_and_prepared_forms(tmp_path, label, kind, descr
     refresh_profile_answers(form, JOB, pending, lambda: review_profile(store, LOCAL_SCOPE))
     assert new_answer(store, LOCAL_SCOPE, form).value == pending['q']['value'] == expected
     if expected:
-        assert not needs_confirmation(form.fields[0], pending['q'])
+        assert pending['q']['source']
 
 
 @pytest.mark.parametrize('question,expected', [

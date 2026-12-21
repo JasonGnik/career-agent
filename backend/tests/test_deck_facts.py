@@ -94,7 +94,7 @@ def test_draft_preview_uses_notes_profile_and_style_then_saves_the_reviewed_text
     assert check == 'check_atomic_claims'
     assert {f['id'] for f in audit['cited_facts']} == {'notes', *(f['id'] for f in writer['facts'])}
     assert client.get('/profile').json() == before
-    assert not details(client)[0]['answers']['story']['value']
+    assert details(client)[0]['answers']['story']['value'] == 'I built a sample reporting tool.'
     edited = 'I built a tool to report on invoices.'
     assert client.post(FACTS, json={**BODY, 'edited_answer': edited}).json() == {'answer': edited}
     assert details(client)[0]['answers']['story']['value'] == edited
@@ -356,7 +356,7 @@ def test_numeric_skills_partial_save_and_stale_schema(client):
     sql, python = bundle['parts']
     assert sql['format'] == python['format'] == 'years'
     assert save_entries(client, (sql, '4'), (python, '-1')).status_code == 409
-    assert all(not c['answers']['story']['value'] for c in details(client))
+    assert all(c['answers']['story']['value'] == '0' and c['answers']['story']['needs_review'] for c in details(client))
     assert save_entries(client, (sql, '4')).json()['fields'] == 2
     assert [q['label'] for q in client.get(FACTS).json()['facts']] == [python['label']]
     add_card(store, 1, 'How many years of experience do you have with Java?', 'number', version=2)
@@ -398,7 +398,7 @@ def test_repeated_confirmations_only_change_named_jobs(client):
     assert not store.all(LOCAL_SCOPE, 'apply_answer')
     assert not store.all(LOCAL_SCOPE, 'submission_attempt')
     assert {c['finder_id']: c['answers']['story']['value'] for c in details(client)} == {
-        1: 'n1', 2: 'n2', 3: None, 4: None}
+        1: 'n1', 2: 'n2', 3: 'y3', 4: 'y4'}
 
 
 @pytest.mark.parametrize('label', ['Agreement to Arbitrate', 'I certify this application is complete.'])
@@ -430,8 +430,9 @@ def test_ambiguous_saved_answers_stay_in_card_review_not_the_interview(client):
               dict(question='Are you authorized to work in the US?', answer='Yes', finder_id=3, approved_at=now()))
     assert client.get(FACTS).json() == {'facts': []}
     for card in details(client):
-        assert not card['answers']['story']['value']
-        assert card['status'] == 'needs_you'
+        assert card['answers']['story']['needs_review']
+        assert card['answers']['story']['source'] == 'review draft'
+        assert not card['missing']
 
 
 @pytest.mark.parametrize('prior', [None, 'Older answer'])
@@ -498,7 +499,7 @@ def test_job_specific_workplace_decisions_are_never_promoted(client):
     assert save_entries(client, (q, OFFICE_REVIEW)).json()['fields'] == 0
     add_card(store, 2, 'Are you comfortable working in person five days a week?', 'boolean')
     assert not client.get(FACTS).json()['facts']
-    assert all(not c['answers']['story']['value'] for c in details(client))
+    assert all(c['answers']['story']['needs_review'] for c in details(client))
     assert client.get(FACTS, params={'finder_id': 1}).json()['facts']
 
 
@@ -572,8 +573,8 @@ def test_answer_memory_reuses_a_fact_across_jobs_and_keeps_profiles_separate(cli
     other_app = FastAPI()
     other_app.include_router(deck_router(store, other_scope, DeckViews(store, other_scope)))
     other = TestClient(other_app)
-    assert client.get('/apply-deck/2/detail').json()['answers']['story']['value'] is None
-    assert other.get('/apply-deck/1/detail').json()['answers']['story']['value'] is None
+    assert client.get('/apply-deck/2/detail').json()['answers']['story']['value'] != value
+    assert other.get('/apply-deck/1/detail').json()['answers']['story']['value'] != value
 
     client.post('/apply-deck/1/decision', json={
         'action': 'save', 'version': 1, 'edits': {'story': value},
@@ -582,7 +583,7 @@ def test_answer_memory_reuses_a_fact_across_jobs_and_keeps_profiles_separate(cli
     for finder_id in (2, 3):
         answer = client.get(f'/apply-deck/{finder_id}/detail').json()['answers']['story']
         assert answer['value'] == value and answer['needs_review']
-    assert other.get('/apply-deck/1/detail').json()['answers']['story']['value'] is None
+    assert other.get('/apply-deck/1/detail').json()['answers']['story']['value'] != value
     other_value = 'I only managed inventory updates.' if 'implementations' in original else 'Beginner'
     other.post('/apply-deck/1/decision', json={
         'action': 'save', 'version': 1, 'edits': {'story': other_value},
@@ -612,7 +613,7 @@ def test_answer_memory_keeps_company_specific_text_on_its_application(client, la
     }).raise_for_status()
     assert client.get('/apply-deck/1/detail').json()['answers']['story']['value'] == value
     for finder_id in (2, 3):
-        assert client.get(f'/apply-deck/{finder_id}/detail').json()['answers']['story']['value'] is None
+        assert client.get(f'/apply-deck/{finder_id}/detail').json()['answers']['story']['value'] != value
 
 
 def test_company_familiarity_choice_stays_with_the_application(client):
@@ -656,7 +657,7 @@ def test_answer_memory_keeps_older_answers_with_their_source_company(client, app
         stale = response_draft(field, row)
     add_card(store, 2, label, 'text', answers={'story': stale.model_dump()})
     assert client.get('/apply-deck/1/detail').json()['answers']['story']['value'] == text
-    assert client.get('/apply-deck/2/detail').json()['answers']['story']['value'] is None
+    assert client.get('/apply-deck/2/detail').json()['answers']['story']['value'] != text
 
 
 def setup_fill(store, monkeypatch, provider='anthropic'):
@@ -709,10 +710,10 @@ def test_review_verifies_options_and_caches_per_profile_revision(client, monkeyp
     assert len(calls) == 1
     end = next(r for r in profile_facts(store, LOCAL_SCOPE) if r['key'] == 'experience.example.end')
     client.delete('/profile/facts/' + end['id']).raise_for_status()
-    assert client.get('/apply-deck/2/detail').json()['answers']['story']['value'] is None
+    assert client.get('/apply-deck/2/detail').json()['answers']['story']['value'] == 'n'
     client.post('/apply-deck/2/draft-answers').raise_for_status()
     assert len(calls) == 2
-    assert client.get('/apply-deck/2/detail').json()['answers']['story']['value'] is None
+    assert client.get('/apply-deck/2/detail').json()['answers']['story']['value'] == 'n'
     assert not store.all(LOCAL_SCOPE, 'submission_attempt')
 
 
@@ -760,10 +761,10 @@ def test_one_private_birth_date_resolves_age_windows_across_cards(client):
     assert birthday not in json.dumps(cards)
     assert {c['finder_id']: c['answers']['story']['value'] for c in cards} == {
         1: 'y1', 2: 'y2', 3: 'n3', 4: 'Yes'}
-    assert all(not c['confirmation_ids'] for c in cards)
+    assert all(not c['missing'] for c in cards)
     birth, = [f for f in client.get('/profile').json()['facts'] if f['key'] == 'identity.date_of_birth']
     assert client.delete('/profile/facts/' + birth['id']).is_success
-    assert not any(c['answers']['story']['value'] for c in details(client))
+    assert all(c['answers']['story']['needs_review'] for c in details(client))
 
 
 @pytest.mark.parametrize('label,birthday,expected', [
@@ -816,7 +817,7 @@ def test_shared_experience_uses_one_answer_across_formatting_and_future_jobs(cli
     assert question['cards'] == 2 and not question.get('job_specific')
     value = 'I called customers to coordinate installations.'
     assert save_entries(client, (question, value)).json()['fields'] == 2
-    assert all(c['answers']['story']['value'] == value and not c['confirmation_ids'] for c in details(client))
+    assert all(c['answers']['story']['value'] == value and not c['missing'] for c in details(client))
 
 
 def test_shared_tool_choices_are_mapped_by_label(client):
@@ -833,7 +834,7 @@ def test_shared_tool_choices_are_mapped_by_label(client):
     for card in details(client):
         i = card['finder_id']
         assert card['answers']['story']['value'] == [f'Editor-{i}', f'Terminal-{i}']
-        assert not card['confirmation_ids']
+        assert not card['missing']
 
 
 def test_partial_date_is_editable_until_the_candidate_supplies_a_day(client):
@@ -845,4 +846,4 @@ def test_partial_date_is_editable_until_the_candidate_supplies_a_day(client):
         card = client.get('/apply-deck/1/detail').json()
         assert card['answers']['story']['value'] == stored
         assert card['answers']['story']['needs_review'] is incomplete
-        assert ('story' in card['confirmation_ids']) is incomplete
+        assert bool(card['missing']) is incomplete

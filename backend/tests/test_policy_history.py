@@ -187,7 +187,7 @@ def test_policy_edits_invalidate_cached_reviews(tmp_path):
         assert card['answers'][field.id]['needs_review']
 
 
-def test_drafting_and_cached_review_use_the_same_resume_evidence(tmp_path):
+def test_review_uses_standing_no_even_with_prior_employer_evidence(tmp_path):
     scope = 'local-candidate'
     store = Store(tmp_path)
     Backlog(store, scope)
@@ -196,7 +196,7 @@ def test_drafting_and_cached_review_use_the_same_resume_evidence(tmp_path):
         'finder_id': 1, 'job': JOB, 'status': 'needs_you', 'version': 1, 'form': form(field).model_dump(),
         'answers': {field.id: Answer().model_dump()}, 'files': {}, 'hashes': {}, 'letter': ''})
     card, = deck(store, scope)['cards']
-    assert card['answers'][field.id]['value'] is None
+    assert card['answers'][field.id]['value'] == '1'
     for company, expected in [('Coast', '1'), ('Northwind', '0')]:
         with store.db() as db:
             db.execute("""INSERT INTO profile_facts
@@ -206,11 +206,10 @@ def test_drafting_and_cached_review_use_the_same_resume_evidence(tmp_path):
         draft, _ = draft_answers(store, scope, form(field), JOB, profile, files, cfg)
         card, = deck(store, scope)['cards']
         projected = card['answers'][field.id]
-        assert dict(draft[field.id].model_dump(), needs_review=True) == projected
+        assert draft[field.id].value == expected
         assert field.id in card['review_question_ids']
-        assert projected['value'] == expected
-        assert projected['evidence'][0]['source_ref'] == 'fixture'
-        assert field.id in card['confirmation_ids']
+        assert projected['value'] == '1' and projected['needs_review']
+        assert not card['missing']
         assert not answer_memory(store, scope)
 
 

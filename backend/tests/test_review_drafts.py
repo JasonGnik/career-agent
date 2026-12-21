@@ -2,7 +2,7 @@ from datetime import date
 
 import pytest
 
-from career_agent.apply_deck import propose_review_choices
+from career_agent.apply_deck import complete_review
 from career_agent.ats_drafting import draft_form
 from career_agent.ats_schema import FormField, parse_posting
 from career_agent.deck_answers import ApplyProfile, from_candidate_facts
@@ -116,7 +116,8 @@ def test_ashby_resume_school_and_interview_date_precede_writer_with_distinct_pro
                    field('school', 'Education History — School', 'EducationHistory.school')]
     answers = {f.id: from_candidate_facts(f, job, profile, ApplyProfile(), evidence, {}, 'ashby',
                                           'United States', ai=True).model_dump() for f in form.fields}
-    propose_review_choices(form, answers, (profile, None, evidence))
+    complete_review(form, dict(answers=answers, job=job), job,
+                    (dict(profile, answer_preferences={}), None, dict(evidence, disclosures={}, rule_rows=[])), False)
     assert answers['school']['value'] == 'Sample College' and answers['school']['needs_review']
     assert answers['start']['value'] == profile['start_date'] and not answers['start']['needs_review']
 
