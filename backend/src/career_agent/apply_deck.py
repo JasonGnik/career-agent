@@ -598,11 +598,7 @@ def apply_answer_rules(form, job, answers, candidate, applied):
             continue
         kind = category(field)
         rule = CATALOG[kind]
-        if rule.policy != 'interview' and not preferences:
-            continue
-        if rule.setting and not preferences.get(rule.setting):
-            continue
-        if rule.policy == 'draft' and not preferences.get('draft_unverified'):
+        if rule.setting and preferences.get(rule.setting) is False:
             continue
         if automatic_salary(answer) and answer['value'] and preferences.get('accept_compensation'):
             answers[field.id] = dict(answer, source='standing rule', needs_review=False)
@@ -617,13 +613,15 @@ def apply_answer_rules(form, job, answers, candidate, applied):
                 'salary proposal', 'acknowledgement proposal', 'workplace proposal', 'source proposal',
                 'profile.linkedin_url', 'profile.confirm_policy_reading', 'profile.willing_to_relocate'}):
             continue
-        proposal = rule_answer(field, profile, job, rows, today, applied, cfg=cfg)
+        proposal = None
+        if rule.policy == 'interview' or preferences and (not rule.setting or preferences.get(rule.setting)):
+            proposal = rule_answer(field, profile, job, rows, today, applied, cfg=cfg)
         if not proposal and kind in profile['eeo'] and (survey_default or source == 'survey decline'):
             answers[field.id] = Answer(reason='No offered choice matches your saved disclosure.',
                                        needs_review=field.required).model_dump()
             continue
-        if not proposal and preferences.get('draft_unverified') and not field.survey:
-            proposal = review_draft(field, profile, rows, today, kind)
+        if not proposal and not answer['value'] and not field.survey:
+            proposal = review_draft(field, profile, rows, today, kind, company=job['company'])
         if proposal and proposal.value:
             answers[field.id] = proposal.model_dump()
 
@@ -635,8 +633,17 @@ def propose_review_choices(form, answers, candidate):
     for field in form.fields:
         if not field.required and answers[field.id].get('source') == CHOICE_PROPOSAL:
             answers[field.id] = Answer(needs_review=False, reason='Optional field without a supported answer.').model_dump()
-        if needs_confirmation(field, answers[field.id]) and answers[field.id].get('value'):
-            answers[field.id]['needs_review'] = True
+        answer = answers[field.id]
+        source = answer['source']
+        citations = answer.get('evidence') or evidence.get(source, [])
+        imported = any(row.get('source_kind') in ('resume', 'linkedin') for row in citations)
+        if field.required and not answer.get('value') and field.type != 'hidden' and field.alternative_group not in filled:
+            answer['needs_review'] = True
+        if answer.get('value') and source != 'job_answer' and (
+                imported or source in ('profile.ai', 'profile.screening', 'profile.confirm_policy_reading', 'standing rule')
+                or source == 'profile.experience_years' and 'dated work history' in answer['reason']
+                or needs_confirmation(field, answer)):
+            answer['needs_review'] = True
         if field.alternative_group in filled and not answers[field.id].get('value'):
             continue
         if (proposal := choice_proposal(field, answers[field.id], evidence)) is not None:
@@ -985,9 +992,13 @@ def prepared_review_form(card, job, candidate, memories, *, drafting=None):
     if form.ats != 'workday':
         refresh_profile_answers(form, job, card['answers'], candidate, memories=memories(), ai=ai)
         writing = readiness(model_key='CAREER_COVER_MODEL')['ready'] if ai or drafting is None else drafting
-        if card.get('offline') or not writing:
-            questions = draft_questions(form, {**card, 'job': job})
-            if questions and profile:
+        if profile and profile[0]['answer_preferences'].get('draft_unverified', True):
+            questions = [f for f in form.fields
+                         if (answer := card['answers'][f.id]) and not answer.get('value')
+                         and (answer['source'] == 'draft unavailable'
+                              or not answer['source'] and (card.get('offline') or not writing))
+                         and model_question(f, job, {})]
+            if questions:
                 drafts = review_examples(job, questions, evidence['experience'])
                 card['answers'].update({key: draft.model_dump() for key, draft in drafts.items()})
     return form
@@ -1651,7 +1662,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
         fingerprint = None
         applied = bool(company_tags(history, card['job']['company'], job_id))
         if card['status'] in ('ready', 'needs_you', 'awaiting_answer') or (card['status'] == 'needs_manual' and eligible):
-            fingerprint = digest('applicant-prompts-v11', shared_inputs(), card, applied, eligible, assessments.get(job_id))
+            fingerprint = digest('applicant-prompts-v12', shared_inputs(), card, applied, eligible, assessments.get(job_id))
             if job_id in cached and cached[job_id]['fingerprint'] == fingerprint:
                 cards[index] = json.loads(cached[job_id]['payload'])
                 continue

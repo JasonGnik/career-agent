@@ -63,7 +63,7 @@ GROUNDING = (
     'Check every clause separately, including actors, scope, causality, tools and numbers. Keep the bound and unit '
     'when paraphrasing a number. Employer claims must follow from the posting. '
     'Allow prospective interest and hypothetical decisions. Check the requested length and format. '
-    'Reject invented personal motivations, employer marketing language, '
+    'Allow a proposed motivation grounded in the posted work and cited experience. Reject invented history, '
     'contradictions and answers that do not address every requested part of the question. '
     'A project recovery example does not answer a teaching prompt unless the evidence names what the applicant '
     'taught and gives a concrete sign that the learner understood, when requested. Respect requested counts of '

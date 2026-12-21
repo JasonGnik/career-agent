@@ -256,7 +256,7 @@ def location_choice(field, question, profile, job):
         place = next((pattern for pattern in (NYC, SF) if re.fullmatch(pattern, city)), re.escape(city))
 
         def local(label):
-            if re.fullmatch(place, label):
+            if re.fullmatch(place, label.partition(', ')[0]):
                 return True
             match = re.fullmatch(r"(?:yes,? )?(?:i (?:currently )?live|(?:i am|i['’]m) (?:currently )?"
                                  r"(?:based|located|living)) in (.+)", label)
@@ -267,7 +267,7 @@ def location_choice(field, question, profile, job):
         if value := unique_option(field, local):
             return value
     return unique_option(field, lambda label: (
-        re.search(r'\b(?:willing to|would|open to) (?:relocat(?:e|ing)|mov(?:e|ing))\b', label)
+        re.search(r'\b(?:willing to|would|open to) (?:relocat(?:e|ing|ion)|mov(?:e|ing))\b', label)
         and not re.search(r'\b(?:not willing|not open|would not|expense|assistance|already)\b', label)))
 
 
@@ -325,6 +325,10 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
         question = re.sub(r'\s*/\s*(?=(?:willing|open|able) to (?:relocat|mov))', ' or ', question)
     source, reason = 'standing rule', 'Used your standing application preference.'
     value = None
+    if (key == 'residence' and prefs.get(LOCATION) and field.options
+            and question in ('what is your current location status', 'where are you currently located')
+            and (site := location_choice(field, question, profile, job))):
+        return Answer(value=site, source='review draft', reason='Check the proposed location or relocation option.')
     if (key == 'residence' and prefs.get(LOCATION) and field.type in ('text', 'textarea')
             and re.search(r'\bare you (?:currently )?local to\b', question) and 'willing to work' in question
             and re.search(r'\b(?:on[ -]?site|office|in[ -]person)\b', question)
@@ -368,6 +372,10 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
         return age_answer(field, cfg.date_of_birth if cfg else None, today=today)
     elif key == 'attention':
         match = re.search(ATTENTION, field.label, re.I)
+        if ('referred' in question and 'if not' in question and prefs.get('no_referrals')
+                and match and normalize(match[1]) in ('n/a', 'na', 'none')):
+            return Answer(value=_choice(field, match[1]), source='review draft',
+                          reason='Proposed the employer’s fallback based on your referral preference.')
         if match and re.search(r'\b(?:if|unless|otherwise|when)\b', question):
             if (not prefs.get(LOCATION) or not prefs.get(DRAFT) or not profile.get('city')
                     or normalize(profile['city']) in normalize(job.get('location') or '')
@@ -393,7 +401,7 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
         value = unique_option(field, lambda label: label in ('other job board', 'online job board', 'job board'))
         if not value:
             for board in ('LinkedIn', 'Indeed', 'Glassdoor', 'Built In', 'ZipRecruiter'):
-                if value := _choice(field, board):
+                if value := (_choice(field, board) or _choice(field, 'Career Search - ' + board)):
                     break
         if not value:
             value = unique_option(field, lambda label: re.search(r'\b(?:job board|third-party career site)\b', label))
@@ -440,15 +448,17 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
         if key in ('workplace', 'schedule', 'travel') and re.search(
                 r'\b(?:citizen\w*|clearance|years?|sign|non[ -]?compete|contract|license|using|proof|over 18)\b', question):
             return None
+        if key == 'workplace' and profile.get('city') and question.endswith('are you currently based in ' + normalize(profile['city'])):
+            return Answer(value=_choice(field, 'Yes'), source='review draft', reason='Check this office against your home city.')
         if key == 'workplace' and (value := location_choice(field, question, profile, job)):
             return Answer(value=value, source='review draft', needs_review=True,
                           reason='Confirm this site or relocation option against your work preferences.')
         if key in ('workplace', 'schedule', 'travel') and re.search(
                 r'\b(?:do you (?:currently )?(?:live|reside)|are you (?:currently )?(?:located|based))\b', question
-        ) and not re.search(r'\bor (?:are (?:you )?)?(?:willing|open|able) to (?:relocate|move)\b', question):
+        ) and not re.search(r'\bor (?:are (?:you )?)?(?:willing|open|able) to (?:relocate|relocation|move)\b', question):
             return None
         if key in ('workplace', 'schedule', 'travel') and not re.search(
-                r'\b(?:willing|can you|able(?: and willing)? to|available (?:for|to)|open to|comfortable|'
+                r'\b(?:willing|open to relocation|excited to be|can you|able(?: and willing)? to|available (?:for|to)|open to|comfortable|'
                 r'would you|acknowledge|does this|work for you|you can accommodate|are you ok(?:ay)?|'
                 r'(?:is (?:it|this|that) )?(?:do-?able|feasible)|excited to work|able to accommodate)\b', question):
             return None

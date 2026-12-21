@@ -64,8 +64,8 @@ EXPORT_RESTRICTED_STATUS = re.compile(
 EXPORT_ADDITIONAL_STATUS = 'do you hold an additional citizenship, nationality, or permanent residency'
 UNRESTRICTED_US = re.compile(
     rf'are you (?:currently |legally )*authori[sz]ed to work (?:without restriction |for any employer )?in (?:the )?{US}'
-    r'(?:(?: for any employer)? without (?:any )?restrictions?| on a full[- ]time basis(?: without restriction)?'
-    r'(?: and without visa sponsorship of any kind)?)?')
+    r'(?:(?:,? for any employer,?)? without (?:any )?restrictions?| on a full[- ]time basis(?: without restriction)?'
+    r'(?: and without visa sponsorship of any kind)?| on a full[- ]time basis for any employer without restriction)?')
 US_CITIZEN_LABEL = re.compile(r'\b(?:u\.?s\.?|united states) citizen\b')
 VISA_DETAILS_FOLLOW_UP = 'please provide visa status and expiration if applicable'
 
@@ -460,7 +460,7 @@ def us_work_status(field, q, profile, cfg, country, interview):
             or field.type not in ('boolean', 'single_select', 'text', 'textarea')):
         return None
     context = question_context(field).rstrip(' .…')
-    if context not in ('', 'select', 'choose one') and not (
+    if context not in ('', 'select', 'choose one', 'work authorization') and not (
             context.startswith(('export control screening:', 'to conform to u.s. government space technology export regulations'))
             and '?' not in context):
         return None
@@ -479,6 +479,10 @@ def us_work_status(field, q, profile, cfg, country, interview):
                 and (value := _choice(field, 'No, I am a legal permanent resident'))):
             return standard(value, 'Matched your saved residency and sponsorship answers.',
                             'profile.interview.work_authorization.status')
+    if country == 'United States' and re.search(
+            r'could you confirm you are currently authorized to work in the country to which you are applying$', q):
+        if fact := _country_answer(profile, 'work_authorization', country):
+            return standard(_choice(field, fact[1]), 'Matched your work authorization for this country.', fact[0])
     if not (citizen or resident):
         return None
     auth = _country_answer(profile, 'work_authorization', 'United States')
@@ -490,10 +494,30 @@ def us_work_status(field, q, profile, cfg, country, interview):
             r'in (?:which|what) countries do you have (?:the |an )?unrestricted right to work', q):
         return Answer(value='United States', source=source, needs_review=True,
                       reason='Your confirmed work status covers the US. Add any other countries where you have unrestricted rights.')
+    if country == 'United States':
+        q = q.removeprefix('read carefully: ').rstrip('*? ')
+        if re.search(r'\b(?:optional practical training|opt extension)\b', q):
+            if value := _choice(field, 'NA') or _choice(field, 'N/A'):
+                return Answer(value=value, source='eligibility proposal',
+                              reason='Check whether this student visa question applies given your work status.')
+        if re.fullmatch(rf'(?:our positions do not offer visa sponsorship\. )?are you (?:legally )?authorized to work in (?:the )?{US}'
+                        r'(?:, now and in the future, without requirement of employment sponsorship/visa \(e\.g\. h1b\)'
+                        r'| for any employer on a full-time, indefinite basis without the need for current or future company sponsorship or government reporting)', q):
+            return standard(_choice(field, 'Yes'), 'Matched your confirmed US work status.', source)
+        if re.fullmatch(rf'do you now, or will you in the future, require work authorization to work in (?:the )?{US}', q):
+            return Answer(value=_choice(field, 'No'), source='eligibility proposal',
+                          reason='Your status already permits US work. Check what the employer means by authorization.')
+        if re.fullmatch(rf'do you now, or will you in the future, require employer sponsorship to remain employed in (?:the )?{US} on an indefinite basis', q):
+            if value := _choice(field, 'No, I am legally authorized to work in the U.S. on an open market basis, without any time limitations.'):
+                return standard(value, 'Matched your confirmed US work status.', source)
+        if 'u.s. person' in q and 'legal permanent resident' in q and 'citizen' in q and 'best describes' in q:
+            if value := _choice(field, 'I am a U.S. person'):
+                return Answer(value=value, source='eligibility proposal', reason='Check this definition against your US work status.')
     options = []
-    if q == 'citizenship status' or (country == 'United States' and q == 'what is your current right to work status'):
+    if q == 'citizenship status' or (country == 'United States' and re.fullmatch(
+            rf'what is your current (?:right to work status|{US} work authorization status)', q)):
         pattern = (rf'{US} citizen(?: or national of the united states)?' if citizen else
-                   rf'{US} (?:lawful |legal )?permanent resident')
+                   rf'{US} (?:lawful |legal )?permanent resident(?: \(green card holder\))?')
         options = [o.label for o in field.options if re.fullmatch(rf'(?:\([a-z]\) )?{pattern}', normalize(o.label))]
     elif re.fullmatch(rf'are you a {US} citizen or national, {US} lawful permanent resident, refugee '
                       r'\(as defined under 8 u\.s\.c\. § 1157\), or asylee \(as defined under 8 u\.s\.c\. § 1158\)', q):
@@ -1115,14 +1139,14 @@ def motivation_question(field, company):
     if (field.type not in ('text', 'textarea') or field.file_upload or field.survey or field.alternative_group
             or cover_field(field) or human_only(field)):
         return False
-    q = re.sub(r'^\(in [^)]+\) ', '', normalize(field.label)).rstrip('?.: ')
+    q = re.sub(r'^(?:\(in [^)]+\)|in \d+(?:[-–]\d+)? sentences?,?) ', '', normalize(field.label)).rstrip('?.: ')
     name = normalize(company)
     if name and re.search(rf'\bwhy {re.escape(name)}(?:$|[?,.!])', q):
         return True
     if name and q == f'why {name.split()[0]}':
         return True
     return bool(re.match(
-        r'why (?:us|(?:this|our) (?:company|role|position|opportunity))(?:$|[?,])'
+        r'(?:tell (?:us|me) (?:more )?about your motivation|why (?:us|(?:this|our) (?:company|role|position|opportunity)))(?:$|[?,])'
         r'|why (?:are you interested in|do you want to (?:join|work|apply)|does this role interest you)\b'
         r'|why (?:are you excited about|do you want to be (?:a )?part of)\b'
         r'|what (?:excites|interests|attracts|draws) you\b|what made you (?:want to )?(?:apply|join|work)\b'
@@ -1353,6 +1377,9 @@ def narrative_question(field, company, *, from_notes=False):
     if from_notes and re.search(
             r'\b(?:describe|explain|elaborate|anything else|message to (?:the )?hiring team|'
             r'why are you|what do you do|what makes you|what would you|how would you)\b', q):
+        return True
+    if re.search(r'\b(?:biggest challenge|most proud of|exceptional (?:thing|performance)|hardest you|'
+                 r'interest in ai|agentic (?:workflow|or)|how has ai|crm .+experience level|salesforce experience level)\b', q):
         return True
     if motivation_question(field, company) or re.search(
             r'\b(?:tell (?:us|me) (?:about|why|how)|describe your (?:work|experience|approach)|'
@@ -1598,6 +1625,7 @@ def confirmed_interview_answer(field, question, values):
         'what security clearance do you currently hold': 'clearance.held',
         'do you currently hold a security clearance': 'clearance.held',
         'are you willing to obtain a security clearance': 'clearance.will_obtain',
+        'this role involves travel to customer sites - what level of travel are you comfortable with': 'travel.cut_above',
         'what percentage of travel are you available for': 'travel.cut_above',
         'how many years of relevant experience do you have': 'years.experience',
         'how many years of experience do you have': 'years.experience',
@@ -1648,8 +1676,12 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
             return standard(picked, 'Based on your expected salary.', source)
     if cfg and (prior := previous_employer_answer(field, job['company'], profile, cfg, evidence.get('work_history', []))):
         return prior
-    if ai and not field.survey and not human_only(field) and not outside_applicant_section(field):
-        if school := education_answer(field, q, evidence.get('education', [])):
+    if not field.survey and not human_only(field) and not outside_applicant_section(field):
+        if school := ashby_education_answer(field, evidence.get('education', [])):
+            return school
+        if field.type in ('text', 'date', 'textarea') and (start := start_date_answer(field, q, profile)):
+            return start
+        if ai and (school := education_answer(field, q, evidence.get('education', []))):
             return school
     if (ai and field.type == 'single_select' and 'available to start' in q
             and question_context(field).rstrip('. …') in ('', 'select', 'choose one')):
@@ -1744,15 +1776,11 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
         if (value := _choice(field, 'United States', country_options=True)) is not None:
             return Answer(value=value, source='workplace proposal', needs_review=True,
                           reason='Proposed the country in your profile. Confirm where you would work for this role.')
-    if q == 'what is your mailing address' and all(profile.get(k) for k in ('street_address', 'city', 'state', 'postal_code')):
-        return standard(f"{profile['street_address']}, {profile['city']}, {profile['state']} {profile['postal_code']}",
-                        'Matched the address in your profile.', 'profile.street_address')
     if q in ('preferred name', 'preffered name') and profile.get('first_name'):
         if (value := _choice(field, profile['first_name'])) is not None:
             return Answer(value=value, source='profile.first_name', needs_review=True,
                           reason='Proposed the first name in your profile. Edit if you use a different preferred name.')
-    return (ashby_education_answer(field, evidence.get('education', []))
-            or education_answer(field, q, evidence.get('education', []))
+    return (education_answer(field, q, evidence.get('education', []))
             or start_date_answer(field, q, profile)
             or combined_eligibility_answer(field, q, job, profile, cfg, memories, ats, country)
             or (salary_answer(field, q, job, cfg, approved=authorized and ats == 'workday')

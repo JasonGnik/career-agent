@@ -55,6 +55,9 @@ def human_only(field: FormField) -> bool:
     label = _plain(field.label)
     details = [_plain(part) for part in (field.section, field.description, field.name, field.id)]
     details.extend(_plain(option.label) for option in field.options)
+    if re.fullmatch(r'(?:for .+ to anticipate possible immigration timelines and obligations, )?'
+                    r'could you confirm you are currently authorized to work in the country to which you are applying', label):
+        label = label.replace('you confirm', '')
     if any(_PERSONAL_DECISION.search(part) for part in [label, *details]):
         return True
     # The factual non-compete question asks about an existing contract. A separate

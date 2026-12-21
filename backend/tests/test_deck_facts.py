@@ -212,7 +212,10 @@ def test_personal_decisions_stay_with_the_employer_form(client, label):
 def test_motivations_stay_out_of_interview_and_card_prompts(client):
     for i in (1, 2):
         add_card(client.app.state.store, i, 'Why this role?')
-    assert client.get(FACTS).json() == {'facts': [], 'company_drafts_pending': True}
+    assert client.get(FACTS).json() == {'facts': []}
+    for card in details(client):
+        answer = card['answers']['story']
+        assert answer['needs_review'] and card['job']['company'] in answer['value']
     assert client.get(FACTS, params={'finder_id': 2}).json() == {'facts': []}
 
 

@@ -37,6 +37,10 @@ def residence_answer(field, q, profile, criteria, job):
     state = STATE_ABBREVIATIONS[name]
     city = profile.get('city') or ''
     reason = f'Based on your saved residence in {name}.'
+    if match := re.fullmatch(r'are you (?:currently )?a resident of ([a-z ]+)', q):
+        for label, code in STATE_ABBREVIATIONS.items():
+            if normalize(label) == match[1]:
+                return supported(field, ['Yes' if state == code else 'No'], reason)
     if re.fullmatch(r'are you (?:currently )?(?:based|located) in (?:a |an )?u\.?s\.?(?: or equivalent)? time ?zone', q):
         return supported(field, ['Yes'], reason)
     if re.fullmatch(r'(?:(?:what|which) time ?zone are you (?:currently )?in|(?:your |current )?time ?zone)', q):
@@ -48,9 +52,9 @@ def residence_answer(field, q, profile, criteria, job):
     if region := re.fullmatch(r'do you (?:currently )?(?:live|reside) (?:in|on) (?:the )?(?:u\.?s\.? )?'
                               r'(east|west) coast(?: region)?', q):
         return supported(field, ['Yes' if state in COASTS[region[1]].split() else 'No'], reason)
-    if metro := re.fullmatch(r'do you (?:currently )?(?:live|reside) in (?:the )?(.+)', q):
+    if metro := re.fullmatch(r'(?:do you (?:currently )?(?:live|reside)|are you (?:currently )?located) in (?:the )?(.+)', q):
         for place, aliases in CITIES.items():
-            if metro[1] == normalize(place):
+            if metro[1] == normalize(place) or metro[1].removesuffix(' city') in map(normalize, aliases):
                 region_state = place.partition(', ')[2] or METRO_STATES.get(place)
                 if not region_state:
                     return None

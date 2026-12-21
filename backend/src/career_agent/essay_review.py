@@ -32,6 +32,8 @@ supported. Read each question with its description. Respect requested length, in
 Otherwise 40 to 80 words. Use first person. Write the way you would speak to a smart future teammate.
 Keep sentences short enough to say aloud. Cite profile IDs in fact_ids only.
 
+For a question about interest or motivation, always propose an answer grounded in this employer's
+work and one related experience. The applicant will review it. No prior statement of interest is required.
 Why here? Start with a specific choice you would like to make in THIS job. Would you do A or B?
 Explain which, why the difference matters to one person, and what about this employer makes the
 choice interesting. If the applicant is changing fields, the interest can be new. Use at most ONE
@@ -59,7 +61,7 @@ For daily motivation say what I'd look forward to, not what I enjoy or have lear
 For a story keep one example, actor, decision, method, documented outcome. Do not pad a weak fit.
 Do not add context, results or frequency. Never treat separate projects as one or assert their order.
 Preserve numeric bounds. Speak to each part of the question and meet its length guidance.
-If a question requires an unsupported past fact or opinion, leave it empty.""",
+Leave unsupported past facts out. Keep proposed first-person interest in this work, even if new.""",
     None, 2400, 'structured_writing', 'CAREER_COVER_MODEL')
 
 
