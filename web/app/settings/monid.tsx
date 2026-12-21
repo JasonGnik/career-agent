@@ -78,7 +78,7 @@ export function Monid() {
         {connection.connected ? 'Connected' : 'Not connected'}
       </strong>}
     </header>
-    <p>Choose Yes in Review or Finder to look for a recruiter on LinkedIn. Copy the draft from Tracker when you’re ready. Career Agent never sends it.</p>
+    <p>Choose <strong>Find recruiter</strong> in Review or Tracker to check one job. Career Agent never sends your draft.</p>
     {connection?.managed && <p>Your installation manages this connection.</p>}
     {connection && !connection.managed && <>
       {!!connection.workspaces.length && <form className="settings-fields" onSubmit={event => {
@@ -120,9 +120,10 @@ export function Monid() {
       <label><input type="checkbox" role="switch" checked={preferences.enabled}
         disabled={!connection?.connected && !preferences.enabled}
         onChange={event => savePreferences({ enabled: event.target.checked })} /> Automatically find recruiters when I choose Yes</label>
-      <p>{preferences.searches_used} of {preferences.search_limit} free searches used today. The limit resets at 00:00 UTC. These optional checks use extra free calls.</p>
+      <p>{preferences.searches_used} of {preferences.search_limit} free searches used today. The limit resets at midnight UTC. Optional checks use extra free calls.</p>
       <label><input type="checkbox" checked={preferences.verify_work_email} disabled={!connection?.connected}
-        onChange={event => savePreferences({ verify_work_email: event.target.checked })} /> Check for a verified work email</label>
+        onChange={event => savePreferences({ verify_work_email: event.target.checked })} /> Show verified work email</label>
+      <p>Monid can return a work email when checking an employer. Career Agent saves it only if you turn this on.</p>
       <label><input type="checkbox" checked={preferences.shared_background} disabled={!connection?.connected}
         onChange={event => savePreferences({ shared_background: event.target.checked })} /> Show people with shared background</label>
       {preferences.shared_background && <p>Monid can look for people at the company who share your school or a past employer.</p>}
