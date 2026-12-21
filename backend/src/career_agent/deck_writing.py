@@ -263,6 +263,16 @@ def motivation_issue(text, quotes, posting):
         if match[0].casefold() not in posting.casefold():
             return 'Avoid unsourced market comparisons, scale or implied shortcomings.'
     for line in sentence_texts(text):
+        if (line.strip(' .').casefold() not in posting.casefold()
+                and not re.search(r'\b(?:if|whether|suppose|imagine)\b', line, re.I)):
+            if re.search(r'\b(?:all|every) (?:other )?(?:teams?|departments?|customers?|clients?|users?) '
+                         r'(?:rel(?:y|ies)|depend|use|need|want|expect|have|has)\w*\b', line, re.I):
+                return 'Limit the claim to the groups identified by the employer.'
+            if re.search(r"\bthey(?:['’]ve| have| (?:don['’]t|do not) have)\b", line, re.I):
+                return 'Do not infer third-party history or resources.'
+        if re.search(r"\b(?:their|(?:partner|client|customer)['’]s) (?:executive|leader|director|manager)['’]s "
+                     r"(?:calendar|travel|expenses|schedule|inbox)\b", line, re.I):
+            return 'Keep the proposed work within the reporting relationship in the posting.'
         if assumed_frequency(line, posting):
             return 'Describe a possible case without assuming how frequently it happens.'
         if (re.search(r'\b(?:is|are|makes? it) (?:easier|harder|cheaper|faster|slower|safer|more costly)\b', line, re.I)
@@ -285,7 +295,10 @@ def motivation_issue(text, quotes, posting):
 
 
 def restore_action(text, quotes):
-    """Use the cited action when a draft upgrades implementation to creation."""
+    """Keep both the action and the project chronology within the cited evidence."""
+    if quotes and not any(re.search(r'\blater\b', q, re.I) for q in quotes):
+        text = re.sub(r'\b([Oo]n a) later (?=(?:[\w-]+ ){0,4}(?:project|assignment|engagement)\b)', r'\1 ', text)
+
     boundary = r'(?=$|[.,;:]| (?:that|which|for|with|to|in|and|at|on)\b)'
 
     def original(match):
@@ -418,7 +431,7 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
         config = settings(store.app_path.parent)
         models = [config[key] for key in ('CAREER_MODEL_PROVIDER', 'CAREER_COVER_MODEL', 'CAREER_CHECK_MODEL',
                                            'CAREER_RECHECK_MODEL', 'CAREER_OPENAI_MODEL', 'CAREER_GEMINI_MODEL')]
-        inputs = ['actions-v2', facts, voice_sample, models, WRITE_ANSWERS.prompt, EDIT.prompt, VERIFY.prompt,
+        inputs = ['actions-v3', facts, voice_sample, models, WRITE_ANSWERS.prompt, EDIT.prompt, VERIFY.prompt,
                   DAILY.prompt, INTEREST.prompt, BRIEF.prompt, POLISH.prompt, CHECK_INTEREST.prompt,
                   REVISION, AUDIT.prompt, RECHECK_ANSWERS.prompt]
         profile = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()

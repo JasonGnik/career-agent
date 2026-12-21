@@ -529,3 +529,26 @@ def test_prospective_edit_rechecks_the_remaining_answer():
                                        include_letter=False, motivation_ids=['q'])
     assert reviewed == [text.replace('Stores often get bad data. ', '')]
     assert answers['q'].value == reviewed[0] and answers['q'].needs_review
+
+
+def test_customer_context_does_not_establish_team_scope_or_resources():
+    from career_agent.deck_writing import motivation_issue
+
+    posting = 'The inventory team uses this system. Support internal leadership.'
+    for line in ('Every department relies on these numbers.',
+                 'They have already lost time on the old system.',
+                 'They don’t have a team to manage the switch.',
+                 "I would rearrange their director’s travel."):
+        assert motivation_issue(line, [], posting)
+    for line in ('I would ask whether they have support.',
+                 'If every department uses the system, I would consult each one.',
+                 'The inventory team uses this system.'):
+        assert not motivation_issue(line, [], posting)
+
+
+def test_two_projects_do_not_imply_an_order():
+    from career_agent.deck_writing import restore_action
+
+    text = 'On a later warehouse project, I scheduled deliveries.'
+    assert restore_action(text, ['Scheduled deliveries.']) == 'On a warehouse project, I scheduled deliveries.'
+    assert restore_action(text, [text]) == text
