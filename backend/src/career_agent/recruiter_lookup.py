@@ -1,7 +1,7 @@
 """Local recruiter research queue, independent of application preparation and fill."""
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
-import fcntl
+from .file_io import lock_exclusive
 import json
 import logging
 import os
@@ -392,7 +392,7 @@ def run_worker(store, scope, stop):
     worker = RecruiterWorker(store, scope)
     with (store.app_path.parent / 'recruiter-worker.lock').open('a') as lease:
         try:
-            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lock_exclusive(lease, blocking=False)
         except BlockingIOError:
             return
         while not stop.is_set():

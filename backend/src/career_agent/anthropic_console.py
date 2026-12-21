@@ -65,7 +65,7 @@ def authorize(root, attempt):
 
 
 def access_token(root, profile_id):
-    from fcntl import LOCK_EX, flock
+    from .file_io import lock_exclusive
 
     executable = shutil.which('ant')
     if not executable:
@@ -74,7 +74,7 @@ def access_token(root, profile_id):
     cmd = [str(Path(executable).absolute()), 'auth', 'print-credentials', '--profile', PROFILE, '--access-token']
     try:
         with (config_dir / 'refresh.lock').open('a') as lock:
-            flock(lock, LOCK_EX)
+            lock_exclusive(lock)
             result = subprocess.run(cmd, cwd=config_dir, env=env, stdin=subprocess.DEVNULL,
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=12, text=True)
         token = result.stdout.strip()

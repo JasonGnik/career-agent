@@ -3,7 +3,7 @@
 Runs in its own local process under the shared worker lock. Never drains other queues.
 Each handoff is persisted; interrupted submissions must be reconciled, never replayed.
 """
-import fcntl
+from .file_io import lock_exclusive
 import hashlib
 import json
 import os
@@ -43,7 +43,7 @@ def view(store,row):
     lease_free=False
     with (store.app_path.parent/'worker.lock').open('a') as lock:
         try:
-            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            lock_exclusive(lock, blocking=False)
             lease_free=True
         except BlockingIOError:pass
     result['can_resume']=lease_free and row['status'] in ('needs_attention','queued','running') and row.get('resume_count',0)<row.get('resume_limit',3)
@@ -142,7 +142,7 @@ def save_answers(store,jid,answers):
 def resume(store,jid,*,job_ids=None):
     # Resume is explicit and cannot race a live worker or another browser owner.
     with (store.app_path.parent/'worker.lock').open('a') as lock:
-        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        try:lock_exclusive(lock, blocking=False)
         except BlockingIOError:raise ValueError('A worker still owns this workflow; wait before resuming')
         row=store.get(SCOPE,'journey',jid)
         if not row or row['status'] not in ('needs_attention','running','queued','ready_for_review'):raise ValueError('Only a stopped workflow can resume')
@@ -243,7 +243,7 @@ def run(store,jid):
         with (store.app_path.parent/'worker.lock').open('a') as lock:
             # A launched workflow may wait for an executing generic stage. The
             # daemon releases this lease before sleeping or claiming more work.
-            fcntl.flock(lock,fcntl.LOCK_EX)
+            lock_exclusive(lock)
             row=store.get(SCOPE,'journey',jid)
             if row['status'] not in ('queued','running'):return view(store,row)
             _capacity(store)

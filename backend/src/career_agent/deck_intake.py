@@ -1,5 +1,5 @@
 """Candidate edits to the existing private Apply profile and letter template."""
-import fcntl
+from .file_io import lock_exclusive
 import re
 from pathlib import Path
 
@@ -192,7 +192,7 @@ def save_intake(store, scope, key, value):
     value = value.strip()
     path = profile_path(store, scope)
     with private_apply_path(store, 'apply-profile.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        lock_exclusive(lock)
         private = private_profile(path)
         profile, _, cfg = load_profile(store, scope)
         rows = {r['id']: r for r in answer_rows(store, scope, profile, cfg, private, profile_facts(store, scope))}
