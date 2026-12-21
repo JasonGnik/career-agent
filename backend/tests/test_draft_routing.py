@@ -88,3 +88,20 @@ def test_new_writer_retries_missing_essays_once_without_replacing_saved_answers(
     for source in ('job_answer', 'model draft'):
         card['answers']['q'] = Answer(source=source, value='I would like to build the maps.').model_dump()
         assert not draft_questions(form, card)
+
+
+def test_refresh_only_versioned_unconfirmed_evidence_backed_prose():
+    from types import SimpleNamespace
+    from career_agent.apply_deck import ANSWER_DRAFT_VERSION
+
+    form = SimpleNamespace(fields=[prompt('Why Pine?')])
+    old = Answer(source='model draft', value='I would map trails.', evidence=[dict(id='a', quote='Mapped trails.')])
+    card = dict(job=JOB, answer_draft_version=ANSWER_DRAFT_VERSION - 1, answers={'q': old.model_dump()})
+    assert draft_questions(form, card) == form.fields
+    for key, value in [('source', 'job_answer'), ('needs_review', False), ('evidence', [])]:
+        card['answers']['q'] = {**old.model_dump(), key: value}
+        assert not draft_questions(form, card)
+    card['answers']['q'] = old.model_dump()
+    for version in (None, ANSWER_DRAFT_VERSION, ANSWER_DRAFT_VERSION + 1):
+        card['answer_draft_version'] = version
+        assert not draft_questions(form, card)

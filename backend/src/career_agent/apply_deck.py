@@ -884,17 +884,22 @@ def attachment(store, job_id, field_id, content):
     return digest
 
 
-ANSWER_DRAFT_VERSION = 5
+ANSWER_DRAFT_VERSION = 6
 
 
 def draft_questions(form, card):
     answers, job = card['answers'], card['job']
+    version = card.get('answer_draft_version')
     questions = []
     for index, field in enumerate(form.fields):
         answer = answers[field.id]
-        if (answer['source'] in ('profile draft', 'review draft', 'draft unavailable')
-                and card.get('answer_draft_version') != ANSWER_DRAFT_VERSION):
-            answer = {}
+        if version != ANSWER_DRAFT_VERSION:
+            if answer['source'] in ('profile draft', 'review draft', 'draft unavailable'):
+                answer = {}
+            elif (isinstance(version, int) and version < ANSWER_DRAFT_VERSION and answer['source'] == 'model draft'
+                  and answer.get('needs_review') and answer.get('evidence')):
+                # Only versioned, unconfirmed machine prose. A saved edit is a job_answer.
+                answer = {}
         if not model_question(field, job, answer):
             continue
         if normalize(field.label) == PROJECT_OUTCOME_QUESTION:
@@ -1041,6 +1046,9 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
                         examples=voice_examples(store, scope, questions, job['company']),
                         motivation_ids=[f.id for f in questions if motivation_question(f, job['company'])])
                     proposals.update(drafts)
+                elif questions:
+                    for field in questions:
+                        proposals[field.id] = Answer(source='draft unavailable', reason=DRAFT_ERROR)
                 if targets:
                     evidence = candidate[2]
                     try:
@@ -1082,6 +1090,12 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
                 if fact_sheet(store, scope) != candidate[2]['sheet']:
                     return result
                 current['answer_fact_inputs'] = fingerprint
+            # A provider failure is not an evidence rejection. Leave prior text and its citations intact.
+            for key in list(updated):
+                prior = current['answers'].get(key, {})
+                if (prior.get('source') == 'model draft' and prior.get('value')
+                        and updated[key]['reason'] == DRAFT_ERROR):
+                    del updated[key]
             current['answers'].update(updated)
             blanks = missing(ApplicationForm.model_validate(current['form']), current['answers'])
             status = current['status']
