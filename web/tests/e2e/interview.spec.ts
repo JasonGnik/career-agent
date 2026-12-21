@@ -199,6 +199,6 @@ test('single-job follow-ups stay available outside the shared interview', async 
   await expect(page.getByRole('heading', { name: 'Which degree have you completed?' })).toBeVisible();
   await page.getByRole('link', { name: 'Job-specific questions · 1' }).click();
   await expect(page.getByRole('heading', { name: 'Can you work the schedule for this opening?' })).toBeVisible();
-  await page.getByRole('link', { name: 'Missing facts · 1' }).click();
+  await page.getByRole('link', { name: 'Needs review · 1' }).click();
   await expect(page.getByRole('heading', { name: 'Which degree have you completed?' })).toBeVisible();
 });

@@ -2,7 +2,7 @@
 
 import { Button } from '@ui-sdk/react/button';
 import { Textarea } from '@ui-sdk/react/textarea';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { QuestionInstructions } from '../apply/question-instructions';
 import { api } from '../api';
 
@@ -12,11 +12,6 @@ export type Fact = Occurrence & {
   drafts: string[]; options: string[]; can_draft: boolean; can_polish?: boolean; occurrences: Occurrence[];
 };
 const endpoint = '/apply-deck/missing-facts';
-
-export async function loadFacts(finderId?: number) {
-  const path = finderId === undefined ? endpoint : endpoint + '?finder_id=' + finderId;
-  return (await api<{ facts: Fact[] }>(path)).facts;
-}
 
 export function DraftButton({finderId, fieldId, version, notes, onBusy, onChange}: {
   finderId: number; fieldId: string; version: number; notes: string;
@@ -101,36 +96,4 @@ export function MissingFact({ fact, onSaved, disabled, onBusy }: {
     {saving && <p role="status">Saving your answer…</p>}
     {error && <p role="alert">{error}</p>}
   </fieldset>;
-}
-
-export function CardFacts({ finderId, version, refresh, disabled, openAnswers, onBusy }: {
-  finderId: number; version: number; refresh: () => Promise<void>; disabled: boolean;
-  openAnswers: () => void; onBusy?: (busy: boolean) => void;
-}) {
-  const [facts, setFacts] = useState<Fact[]>();
-  const [saved, setSaved] = useState('');
-  const [error, setError] = useState('');
-  useEffect(() => {
-    let active = true;
-    setFacts(undefined);
-    setError('');
-    loadFacts(finderId)
-      .then(result => { if (active) setFacts(result.filter(fact => fact.required)); })
-      .catch(reason => { if (active) setError(reason.message); });
-    return () => { active = false; };
-  }, [finderId, version]);
-  const current = facts?.[0];
-  useEffect(() => {
-    if (facts && !current) openAnswers();
-  }, [facts, current, openAnswers]);
-  return <div className="card-facts">
-    {saved && <p role="status">Saved to your profile. {saved}</p>}
-    {error ? <p role="alert">{error}</p> : !facts ? <p role="status">Checking your profile…</p>
-      : current ? <MissingFact key={current.finder_id + '/' + current.field_id} fact={current}
-        disabled={disabled} onBusy={onBusy} onSaved={async answer => {
-          setSaved(answer);
-          setFacts(facts.slice(1));
-          await refresh();
-        }} /> : null}
-  </div>;
 }

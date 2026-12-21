@@ -398,9 +398,11 @@ test('review distinguishes editable draft choices from standing rules', async ({
     cards:[card], counts:{}, cost_usd:0, unprepared:0, submit_enabled:false,
   }}));
   await page.goto('/apply');
-  await page.getByRole('button', {name:/1 draft · Review or edit/}).click();
+  await page.getByRole('button', {name:/Needs review · 1/}).click();
   await expect(page.getByText('Draft · Needs review')).toBeVisible();
   await expect(page.getByText('Your profile does not mention Rust.')).toBeVisible();
+  await expect(page.getByText('Standing rule')).toHaveCount(0);
+  await page.getByRole('button', {name:/Application answers/}).click();
   await expect(page.getByText('Standing rule')).toBeVisible();
   await page.getByLabel('Have you used Rust?').selectOption('Yes');
   await expect(page.getByText('Your edit')).toBeVisible();
@@ -435,8 +437,8 @@ test('a prepared Greenhouse card shows every review question and the decision in
   await page.goto('/apply');
   const proposal = page.getByRole('region', {name:'Proposed application'});
   await expect(page.getByText('1 of 1')).toBeInViewport();
-  await page.getByRole('button', {name:/2 drafts · Review or edit/}).click();
-  await expect(proposal.getByText(/We drafted this answer/)).toHaveCount(2);
+  await page.getByRole('button', {name:/Needs review · 2/}).click();
+  await expect(proposal.getByText('Review draft')).toHaveCount(2);
   const responses = proposal.getByRole('textbox', {name:'Why this company?'});
   await expect(responses).toHaveValue('I built a reporting tool.');
   await expect(responses).toBeInViewport();
@@ -446,8 +448,8 @@ test('a prepared Greenhouse card shows every review question and the decision in
   await expect(requirements).toHaveValue('Yes');
   await expect(requirements).toBeInViewport();
   await requirements.selectOption('No');
-  await expect(proposal.getByText(/We drafted this answer/)).toHaveCount(1);
-  await expect(page.getByRole('button', {name:/1 draft · Review or edit/})).toBeVisible();
+  await expect(proposal.getByText('Review draft')).toHaveCount(1);
+  await expect(page.getByRole('button', {name:/Needs review · 1/})).toBeVisible();
   await expect(proposal.getByText('Your edit')).toBeVisible();
   const agreement = proposal.getByRole('link', {name:'applicant agreement'});
   await expect(agreement).toBeVisible();
@@ -666,10 +668,6 @@ test('dossier toggles details, keeps shortcuts out of drafts and sends the chose
     form:{fields:[{id:'story', label:'Describe a project', type:'textarea', required:true, options:[]}]},
     review_question_ids:['story']};
   await page.route('**/api/apply-deck', r => r.fulfill({json:{cards:[card], counts:{}, cost_usd:0, unprepared:0}}));
-  await page.route('**/api/apply-deck/missing-facts*', r => r.fulfill({json:{facts:[{
-    finder_id:8,version:1,field_id:'story',occurrences:[{finder_id:8,field_id:'story'}],
-    label:'Describe a project',required:true,drafts:['I built a reporting tool.'],options:[],can_draft:true,
-  }]}}));
   const decisions: unknown[] = [];
   await page.route('**/api/apply-deck/8/decision', r => {
     decisions.push(r.request().postDataJSON());
@@ -683,7 +681,7 @@ test('dossier toggles details, keeps shortcuts out of drafts and sends the chose
     await expect(chips.filter({hasText:skill})).toHaveCSS('color', 'rgb(130, 227, 168)');
   }
   await expect(chips.filter({hasText:'Python'})).toHaveCSS('border-style', 'dashed');
-  for (const name of ['Needs you (1)', 'Missing facts · 1']) {
+  for (const name of ['Needs you (1)', 'Needs review · 1']) {
     await expect(page.getByRole('button', {name})).toHaveCSS('color', 'rgb(255, 171, 92)');
   }
   await expect(page.getByRole('region',{name:'Required'})).toContainText('1/2');
@@ -708,14 +706,11 @@ test('dossier toggles details, keeps shortcuts out of drafts and sends the chose
     await chip.blur();
   }
   await page.keyboard.press('m');
-  await expect(page.getByRole('button',{name:'I built a reporting tool.'})).toBeVisible();
-  await page.getByLabel('Your answer').pressSequentially('many jobs');
-  await expect(page.getByLabel('Your answer')).toHaveValue('many jobs');
-  await expect(page.getByRole('button',{name:'Save',exact:true})).toBeEnabled();
-  await expect(page.getByRole('button',{name:'Review answers'})).toHaveCount(0);
-  await expect(page.getByRole('link',{name:/Answer across jobs/})).toHaveCount(0);
+  await page.getByLabel('Describe a project').pressSequentially('many jobs');
+  await expect(page.getByLabel('Describe a project')).toHaveValue('many jobs');
+  await expect(page.getByRole('button',{name:'Save edits',exact:true})).toBeEnabled();
   await page.keyboard.press('Escape');
-  await expect(page.getByLabel('Your answer')).toHaveCount(1);
+  await expect(page.getByLabel('Describe a project')).toHaveCount(1);
   const back = page.getByRole('button',{name:/Back to job/});
   await back.click();
   await expect(page.getByRole('article')).toBeFocused();
@@ -904,28 +899,24 @@ test('Review shows employer prompts on saved answers and lets a missing profile 
     job: {company: 'Studio', title: 'Engineer', location: 'Remote', url: 'https://job-boards.greenhouse.io/studio/jobs/9'},
     form: {fields: [
       {id: 'auth', label: 'Authorization', description, type: 'boolean', required: true, options: []},
-      {id: 'link', label: 'LinkedIn', type: 'url', required: true, options: []},
+      {id: 'link', label: 'LinkedIn', description:'<p>Please include your LinkedIn profile</p>', type: 'url', required: true, options: []},
     ]},
     answers: {auth: {value: 'Yes', source: 'profile.work_authorization', needs_review: false, reason: ''}},
     review_question_ids: ['link']};
   await page.route('**/api/apply-deck', r => r.fulfill({json: {cards: [card], counts: {}, cost_usd: 0, unprepared: 0}}));
   let saved = '';
-  await page.route('**/api/apply-deck/missing-facts*', r => {
-    if (r.request().method() === 'POST') {
-      saved = r.request().postDataJSON().raw_thoughts;
-      return r.fulfill({json: {answer: saved}});
-    }
-    return r.fulfill({json: {facts: [{finder_id: 9, version: 1, field_id: 'link', label: 'LinkedIn',
-      description: '<p>Please include your LinkedIn profile</p>', required: true, options: [], drafts: [], can_draft: false}]}});
+  await page.route('**/api/apply-deck/9/decision', r => {
+    saved = r.request().postDataJSON().edits.link;
+    return r.fulfill({json:{}});
   });
   await page.goto('/apply');
   await page.getByRole('button', {name: /Application answers/}).click();
   await expect(page.getByText('Are you legally authorized to work in the United States?')).toBeVisible();
-  await page.getByRole('button', {name: /Missing facts · 1/}).click();
+  await page.getByRole('button', {name: /Needs review · 1/}).click();
   await expect(page.getByText('Please include your LinkedIn profile')).toBeVisible();
   const url = 'https://www.linkedin.com/in/example';
-  await page.getByLabel('Your answer').fill(url);
-  await page.getByRole('button', {name: 'Save', exact: true}).click();
+  await page.getByLabel('LinkedIn').fill(url);
+  await page.getByRole('button', {name: 'Save edits', exact: true}).click();
   await expect.poll(() => saved).toBe(url);
 });
 

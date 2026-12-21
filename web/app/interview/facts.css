@@ -1,5 +1,4 @@
-.card-facts, .fact-editor { min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
-.fact-editor { margin: 0; border: 0; padding: 0; width: 100%; }
+.fact-editor { min-width: 0; font-size: 14px; overflow-wrap: anywhere; margin: 0; border: 0; padding: 0; width: 100%; }
 .fact-editor legend { padding: 0; margin-bottom: 12px; font: 500 15px/22px var(--font-body); }
 .fact-editor details { margin-bottom: 12px; color: var(--color-muted); }
 .fact-drafts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 8px; }
@@ -26,5 +25,5 @@
 .fact-compose textarea { flex: 1 1 240px; min-width: 0; padding: 8px; background: var(--color-bg); resize: vertical; }
 .fact-compose button { padding: 8px 12px; color: var(--color-bg); background: var(--color-ink); border: none; }
 .fact-editor button:disabled { opacity: .65; }
-.fact-editor [role=alert], .card-facts [role=alert] { color: var(--color-danger); }
-.fact-editor [role=status], .card-facts [role=status] { color: var(--color-success); }
+.fact-editor [role=alert] { color: var(--color-danger); }
+.fact-editor [role=status] { color: var(--color-success); }

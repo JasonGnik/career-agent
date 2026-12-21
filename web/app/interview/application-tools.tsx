@@ -188,7 +188,7 @@ export function JobQuestions({ individual }: { individual: boolean }) {
       <footer>
         {fact && <button disabled={busy} onClick={() => setIndex(index + 1)}>Skip question</button>}
         {individual && <a href="#missing">
-          Missing facts {sharedFacts && '· ' + (sharedFacts.length > roundSize ? 'Top ' + roundSize : sharedFacts.length)}</a>}
+          Needs review {sharedFacts && '· ' + (sharedFacts.length > roundSize ? 'Top ' + roundSize : sharedFacts.length)}</a>}
         {!individual && !!individualFacts?.length && <a href="#individual">
           Job-specific questions · {individualFacts.length}</a>}
       </footer>
