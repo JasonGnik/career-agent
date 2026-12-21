@@ -47,7 +47,7 @@ export function JobCard({ job, counter, busy, error, onDecide, children, mode = 
       {!labeling && job.overall !== null && <span className="rv-fit">Overall {job.overall}/100</span>}</header>
     <p className="finder-muted">{levelLabel(job.posting_level)}</p>
     {!labeling && job.rank_score != null && <p className="finder-cap">
-      <strong>Rank score {job.rank_score}/100</strong>{job.rank_reason && <span className="finder-muted"> · {job.rank_reason}</span>}
+      <strong>Rank score {job.rank_score} points</strong>{job.rank_reason && <span className="finder-muted"> · {job.rank_reason}</span>}
     </p>}
     {!labeling && job.rank_score == null && job.rank_reason && <p className="finder-muted">{job.rank_reason}</p>}
     {!labeling && job.summary && <p className="rv-why" title={job.summary} aria-label="Model summary">{job.summary}</p>}

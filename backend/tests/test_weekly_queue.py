@@ -54,10 +54,10 @@ def test_across_runs_before_checks_and_cap(store):
         return {4: None, 3: False}.get(job_id, True)
 
     result = queue_weekly_jobs(store, SCOPE, as_of=SUNDAY, verify_live=verify)
-    assert result == {'total': 6, 'picked': [2, 8, 1]}
-    assert checked == [2, 3, 4, 8, 10, 1]
+    assert result == {'total': 6, 'picked': [1, 2, 8]}
+    assert checked == [1, 10, 4, 3, 2, 8]
     assert store.get(SCOPE, 'apply_card', 'finder-7')['answers'] == prepared['answers']
-    assert [store.claim()['payload']['finder_id'] for _ in range(3)] == [2, 8, 1]
+    assert [store.claim()['payload']['finder_id'] for _ in range(3)] == [1, 2, 8]
     assert store.claim() is None
 
 

@@ -28,12 +28,13 @@ function Detail({children, detail, className}: {children: ReactNode; detail: Rea
 
 function posted(date?: string) {
   if (!date || !Number.isFinite(Date.parse(date))) return;
-  const days = Math.floor((Date.now() - Date.parse(date)) / 86400000);
+  const days = Math.floor(Date.now() / 86400000) - Math.floor(Date.parse(date) / 86400000);
+  if (days < 0) return;
   return days > 0 ? 'Posted ' + days + 'd ago' : 'Posted today';
 }
 
 export function DossierHeader({job}: {job: Card['job']}) {
-  const score = job.score ?? job.rank_score ?? job.overall;
+  const score = job.overall ?? job.score;
   const mode = job.snapshot?.work_arrangement || (job.remote_status !== 'unknown' && job.remote_status);
   const age = posted(job.posted_at);
   const locations = job.location?.split(';').map(s => s.trim()) ?? [];

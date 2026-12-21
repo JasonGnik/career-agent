@@ -1,4 +1,4 @@
-"""Rank postings by selected priorities, posting day, card fit and feedback."""
+"""Rank by fit, feedback and recent publication. Use saved criteria to break ties."""
 import json
 import re
 from collections import defaultdict
@@ -16,6 +16,7 @@ from .searches import DEFAULT_SEARCH
 
 HALF_LIFE_DAYS = 60
 MAX_ADJUSTMENT = 8
+RECENT_BONUS = 20
 FEATURES = {'Company': 'company', 'Location': 'location', 'Salary': 'salary', 'Too senior': 'seniority'}
 
 
@@ -167,10 +168,8 @@ def signals(db, scope, today, search_id=DEFAULT_SEARCH):
     return result
 
 
-def review_score(job, job_id, history):
+def review_score(job, job_id, history, today=None):
     base = job.get('overall')
-    if not history:
-        return {}
     features = {}
     changes = {}
     for signal in history:
@@ -196,25 +195,31 @@ def review_score(job, job_id, history):
                 changes = {feature: signal.weight}
                 break
             changes[feature] = changes.get(feature, 0) + signal.weight * match
-    adjustment = max(-MAX_ADJUSTMENT, min(MAX_ADJUSTMENT, sum(changes.values())))
-    delta = round(adjustment if base is None else max(-base, min(100 - base, adjustment)), 2)
-    if not adjustment:
+    adjustment = round(max(-MAX_ADJUSTMENT, min(MAX_ADJUSTMENT, sum(changes.values()))), 2)
+    reasons = []
+    if adjustment:
+        features = ', '.join(key for key, amount in changes.items() if amount)
+        reasons.append(f'{adjustment:+g} points from your feedback on {features}')
+    age = age_days(job.get('posted_at'), today) if today else None
+    if age is not None and 0 <= age <= 7:
+        adjustment += RECENT_BONUS
+        reasons.append(f'+{RECENT_BONUS} points for a posting from the past 7 days')
+    if not reasons:
         return {}
-    reasons = ', '.join(key for key, amount in changes.items() if amount)
-    reason = f'{delta:+g} points from your feedback on {reasons}'
-    if base is None:
-        return dict(rank_adjustment=delta, rank_reason=reason)
-    return dict(rank_score=round(base + delta, 2), rank_adjustment=adjustment, rank_reason=reason)
+    result = dict(rank_adjustment=adjustment, rank_reason=' · '.join(reasons))
+    if base is not None:
+        result['rank_score'] = round(base + adjustment, 2)
+    return result
 
 
-def review_sort_key(job, tie_breaker, today, profile, *, fit=None, outside=False):
+def review_sort_key(job, tie_breaker, today, *, outside=False):
     age = age_days(job.get('posted_at'), today)
-    freshness = age if age is not None and age >= 0 else float('inf')
-    rank = job.get('rule_rank', ())
-    # A day-first sort would undo the requested tier order across posting dates.
-    ranked_tiers = len(profile.locations.tiers) > 1 and 'location_tier' in profile.ranking.order
-    return (rank if ranked_tiers else (), freshness, -fit if fit is not None else float('inf'), outside,
-            rank, -job.get('rank_adjustment', 0), tie_breaker)
+    unknown = age is None or age < 0
+    score = job.get('rank_score')
+    if score is None:
+        score = job.get('overall')
+    return (-score if score is not None else float('inf'), unknown, outside,
+            -job.get('rank_adjustment', 0), job.get('rule_rank', ()), age if not unknown else 0, tie_breaker)
 
 
 def prioritize_titles(titles, history):

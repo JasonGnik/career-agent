@@ -89,7 +89,7 @@ function Ranking({rules, catalog, update}: Controls) {
   const keys = catalog.rank_key.oneOf;
   const available = keys.filter(o => !order.includes(o.const));
   return <Group label="Ranking">
-    <small>Sort by the first choice, then break ties with the next.</small>
+    <small>Finder ranks by fit and feedback. Jobs posted in the past 7 days get 20 extra ranking points. These choices break ties in order.</small>
     {rules.years && <small>Experience breaks ties {order.length > 1 && order.at(-1) === 'newer_posting'
       ? 'before Newer first' : 'after these choices'}. Jobs within your experience come first, then jobs
       with no stated years, then stretches.</small>}

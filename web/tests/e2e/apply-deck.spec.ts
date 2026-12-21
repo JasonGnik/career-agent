@@ -38,7 +38,7 @@ test('No refreshes review order and explains how skips changed the rank score', 
   await page.getByRole('button', {name: 'Next card'}).click();
   await expect(posting.getByRole('heading', {name: 'Data Analyst II'})).toBeVisible();
   await page.keyboard.press('j');
-  await expect(posting).toContainText('77/100 · Overall 79/100');
+  await expect(posting).toContainText('77 points · Overall 79/100');
   await expect(posting).toContainText('−2 points for similar roles you skipped');
 });
 
