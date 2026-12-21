@@ -266,6 +266,24 @@ test('search requires at least one source and uses the selected location order',
     locations: {tiers: [['chicago_il', 'new_york_ny'], ['austin_tx'], ['remote_us']]} }});
 });
 
+test('a PM choice survives reload alongside a saved preset and reaches the search', async ({page}) => {
+  const state = await mockFinder(page, true);
+  await editCriteria(page);
+  await page.getByRole('button', {name: '+ Add role'}).click();
+  const role = page.getByRole('combobox', {name: 'Search or add a role'});
+  await role.fill('pm');
+  await expect(page.getByRole('option', {name: 'Product Manager', exact: true})).toBeVisible();
+  await page.getByRole('option', {name: 'Project Manager', exact: true}).click();
+  await expect(page.getByRole('button', {name: 'Remove Project Manager'})).toBeVisible();
+  await editCriteria(page);
+  await page.getByRole('button', {name: 'Find new jobs'}).click();
+  await expect(page.getByText('39 of 40 jobs found')).toBeVisible();
+  expect(state.criteria).toMatchObject({
+    role_categories: ['Forward Deployed Engineer'], custom_roles: ['Project Manager'], family_mode: 'auto',
+  });
+  expect(state.criteria?.role_list).toContain('Project Manager');
+});
+
 test('custom discovery terms and fixed location choices persist with workplace and posting rules', async ({page}) => {
   const state = await mockFinder(page, true);
   await editCriteria(page);
