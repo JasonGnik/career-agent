@@ -80,7 +80,7 @@ def test_unprepared_expired_role_releases_company_for_fresh_opening(tmp_path):
     later.today = date(2026, 6, 1)
     later.criteria.posted_within_days = 30
     (row,), _ = later.run()
-    assert row['title'] == 'Data Analyst II' and 'rank_score' not in row
+    assert row['title'] == 'Data Analyst II' and row['rank_score'] == row['overall'] + 20
     assert later.backlog.agreement()['labels'] == 0
 
 

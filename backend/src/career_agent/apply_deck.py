@@ -1493,9 +1493,9 @@ def saved_ids(store, scope, *, include_new=False, run_id=None, as_of=None, searc
                 decision, excluded = review_decision(job, criteria, today, profile)
                 if status == 'new' and excluded:
                     continue
-                job.update(review_score(job, job_id, history), rule_rank=decision.rank)
+                job.update(review_score(job, job_id, history, today), rule_rank=decision.rank)
                 jobs.append((job_id, job))
-    jobs.sort(key=lambda row: review_sort_key(row[1], row[0], today, profile))
+    jobs.sort(key=lambda row: review_sort_key(row[1], row[0], today))
     return [job_id for job_id, _ in jobs]
 
 
@@ -1789,7 +1789,7 @@ def deck(store, scope, search_id=DEFAULT_SEARCH):
                                    excluded=feedback == 'no' or job_id in outside or labels.get(job_id, {}).get('label') == 'no'))
         skipped = {row[0] for row in db.execute("SELECT id FROM finder_jobs WHERE scope=? AND search_id=? AND status='skipped'",
                                                (scope, search_id))}
-    scores = {c['finder_id']: review_score(c['job'], c['finder_id'], history) for c in cards}
+    scores = {c['finder_id']: review_score(c['job'], c['finder_id'], history, today) for c in cards}
 
     for job_id, decision in decisions.items():
         scores[job_id].update(rule_rank=decision.rank,
@@ -1798,7 +1798,7 @@ def deck(store, scope, search_id=DEFAULT_SEARCH):
     def priority(card):
         job_id = card['finder_id']
         job = {**card['job'], **scores[job_id]}
-        return review_sort_key(job, job_id, today, profile, fit=job.get('overall'), outside=job_id in outside)
+        return review_sort_key(job, job_id, today, outside=job_id in outside)
 
     cards.sort(key=priority)
     skipped.update(rejected)

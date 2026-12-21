@@ -44,23 +44,23 @@ def test_weekly_picks_and_backlog_use_selected_resume_without_changing_answers(s
 
 def test_recent_postings_lead_finder_preparation_and_application_review(store):
     today = datetime.now(timezone.utc).date()
-    for job_id, age in enumerate((14, 3, None, 1, -1, 4), 1):
+    for job_id, (age, fit) in enumerate(((17, 95), (7, 70), (None, 69), (1, 65), (-1, 69), (8, 80)), 1):
         posted_at = (today - timedelta(days=age)).isoformat() if age is not None else None
-        add(store, job_id, posted_at=posted_at, score=95 if job_id == 1 else 70)
+        add(store, job_id, posted_at=posted_at, score=fit)
 
-    fresh, older = [4, 2], {1, 3, 5, 6}
     rows, _ = Backlog(store, LOCAL_SCOPE).rank(Criteria(enabled_routes=[]), today)
     order = [row['id'] for row in rows]
-    assert order[:2] == fresh and set(order[2:]) == older
-    preparation = saved_ids(store, LOCAL_SCOPE, include_new=True, as_of=today)
-    assert preparation[:2] == fresh and set(preparation[2:]) == older - {5}
+    assert order[:4] == [1, 2, 4, 6] and set(order[4:]) == {3, 5}
+    assert rows[1]['rank_score'] == 90 and rows[1]['overall'] == 70
+    assert '+20 points' in rows[1]['rank_reason']
+    assert saved_ids(store, LOCAL_SCOPE, include_new=True, as_of=today) == [1, 2, 4, 6, 3]
 
     for row in rows:
         job_id = row['id']
         store.put(LOCAL_SCOPE, 'apply_card', f'finder-{job_id}',
                   dict(finder_id=job_id, status='ready', version=1, job=row))
     review = [card['finder_id'] for card in deck(store, LOCAL_SCOPE)['cards']]
-    assert review[:2] == fresh and set(review[2:]) == older
+    assert review[:4] == order[:4] and set(review[4:]) == {3, 5}
 
 
 def test_no_reorders_close_matches_only_and_fades_without_changing_model_grade(store, tmp_path):

@@ -352,7 +352,7 @@ class Backlog:
                     'employment_type': row.get('employment_type'), 'salary': row.get('salary')})
                 if assessment:
                     row.update(json.loads(assessment))
-                row.update(review_score(row, row['id'], history))
+                row.update(review_score(row, row['id'], history, today))
                 row.update(rule_rank=decision.rank, rule_reasons=[r.model_dump() for r in decision.reasons],
                            company_history_tags=company_tags(applications, row['company'], row['id']))
                 if annotate_saved:
@@ -363,7 +363,7 @@ class Backlog:
                 for field in ('strengths', 'gaps'):
                     row[field] = json.loads(row[field]) if row[field] else []
                 rows.append(row)
-        rows.sort(key=lambda row: review_sort_key(row, row['id'], today, profile))
+        rows.sort(key=lambda row: review_sort_key(row, row['id'], today))
         return rows, []
 
     def recheck(self, criteria, today, *, apply=False):
