@@ -183,7 +183,8 @@ def test_policy_edits_invalidate_cached_reviews(tmp_path):
                     if item['id'] == 'confirm_policy_reading')['value'] == saved
         card, = deck(store, scope)['cards']
         assert card['answers'][field.id]['value'] == expected
-        assert (field.id in card['review_question_ids']) == (expected is None)
+        assert field.id in card['review_question_ids']
+        assert card['answers'][field.id]['needs_review']
 
 
 def test_drafting_and_cached_review_use_the_same_resume_evidence(tmp_path):
@@ -205,10 +206,11 @@ def test_drafting_and_cached_review_use_the_same_resume_evidence(tmp_path):
         draft, _ = draft_answers(store, scope, form(field), JOB, profile, files, cfg)
         card, = deck(store, scope)['cards']
         projected = card['answers'][field.id]
-        assert draft[field.id].model_dump() == projected
+        assert dict(draft[field.id].model_dump(), needs_review=True) == projected
+        assert field.id in card['review_question_ids']
         assert projected['value'] == expected
         assert projected['evidence'][0]['source_ref'] == 'fixture'
-        assert (field.id in card['confirmation_ids']) == (expected == '0')
+        assert field.id in card['confirmation_ids']
         assert not answer_memory(store, scope)
 
 

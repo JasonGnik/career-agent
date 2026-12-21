@@ -47,7 +47,11 @@ def test_cited_draft_is_reviewable_and_never_becomes_a_fact(client):
     store = client.app.state.store
     before = profile_facts(store, LOCAL_SCOPE)
     queue = client.get('/apply-deck/missing-facts').json()
-    assert not queue['facts'] and queue['company_drafts_pending']
+    assert queue == {'facts': []}
+    proposal = client.get('/apply-deck/1/detail').json()['answers']['why']
+    assert proposal['needs_review'] and 'Example Studio' in proposal['value']
+    assert proposal['evidence'][0]['id'] == 'sample-tool'
+    assert profile_facts(store, LOCAL_SCOPE) == before
     assert client.post(DRAFTS).json() == {'fields': 1}
     assert client.post(DRAFTS).json() == {'fields': 0}
     assert profile_facts(store, LOCAL_SCOPE) == before
