@@ -73,6 +73,17 @@ def test_hosted_ashby_verifies_local_file_and_named_survey_choice(dry_run):
     assert choice['value'] == ['decline']
 
 
+@pytest.mark.parametrize('host', ['jobs.lever.co', 'jobs.eu.lever.co'])
+def test_lever_dry_run_checks_the_file_without_triggering_parsing(dry_run, host):
+    markup = """
+        <input type=file name=resume required onchange="this.value='';document.body.append('Upload failed')">
+        <div class="resume-upload-success" hidden>Parsed</div>"""
+    result = dry_run('lever', markup, [RESUME], {'resume': 'resume'}, f'https://{host}/example/1/apply')
+    assert result['status'] == 'dry_run_filled'
+    assert result['readback'][0]['sha256']
+    assert result['readback'][0]['value'] == ['dry-run-resume.pdf']
+
+
 @pytest.mark.parametrize('message', ['dry-run-resume.pdf failed to upload', "Couldn’t auto-read resume."])
 def test_upload_error_beats_retained_file_and_matching_hash(dry_run, message):
     markup = f"""<input type="file" id="resume"><div data-state="pending"></div>
