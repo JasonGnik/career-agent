@@ -111,6 +111,13 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const confirmations = new Set(card.confirmation_ids);
   const {pending, summary, sensitiveMissing} = reviewSummary(fields, values, card, confirmed);
   const reviewIds = new Set(card.review_question_ids);
+  for (const field of fields) {
+    const answer = card.answers?.[field.id];
+    if (!field.required && !field.survey && !field.alternative_group && !letterFields.includes(field.id) &&
+        field.type !== 'unsupported' && answer?.needs_review && !hasValue(answer.value)) {
+      reviewIds.add(field.id);
+    }
+  }
   const questions = fields.filter(f => reviewIds.has(f.id));
   function priority(f: Field) {
     const answer = card.answers?.[f.id];
@@ -257,7 +264,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
             {flagged.includes(field) && <div className="answer-status">
               {!needsReview(field) ? 'Edited' :
               pending.has(field.id) && hasValue(values[field.id]) ? 'Confirm answer' :
-                hasValue(values[field.id]) ? 'Review draft' : 'Needs an answer'}
+                hasValue(values[field.id]) ? 'Review draft' : field.required ? 'Needs an answer' : 'Optional · Blank'}
             </div>}
             <h2><label htmlFor={'question-' + field.id}>{field.label || (field.options.length === 1 ? 'Employer acknowledgement' : field.id)}</label>
               {field.required && <small>Required</small>}

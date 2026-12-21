@@ -959,3 +959,23 @@ test('Clear review confirms the whole search even when only ready cards are visi
   await page.reload();
   await expect(page.getByRole('heading', {name:'No jobs to review.'})).toBeVisible();
 });
+
+test('flagged optional blanks stay editable without blocking approval or prompting for surveys', async ({page}) => {
+  const empty = {value:null, source:'', reason:'No matching fact.', needs_review:true};
+  const card: Card = {finder_id:1, version:1, status:'ready', reason:'',
+    job:{company:'Example Studio', title:'Engineer', location:'Remote', url:'https://jobs.lever.co/studio/1'},
+    form:{fields:[
+      {id:'month', type:'text', label:'Education start month', required:false, options:[]},
+      {id:'survey', type:'text', label:'Survey name', required:false, survey:true, options:[]},
+    ]}, answers:{month:empty, survey:empty}, review_question_ids:[]};
+  await page.route('**/api/apply-deck', r => r.fulfill({json:{
+    cards:[card], counts:{}, cost_usd:0, unprepared:0, submit_enabled:false,
+  }}));
+  await page.goto('/apply');
+  await page.getByRole('button', {name:/Needs review · 1/}).click();
+  await expect(page.getByText('Optional · Blank')).toBeVisible();
+  await expect(page.getByLabel('Survey name')).toHaveCount(0);
+  await expect(page.getByRole('button', {name:'Yes — Dry run'})).toBeEnabled();
+  await page.getByLabel('Education start month').fill('May');
+  await expect(page.getByRole('button', {name:'Save edits'})).toBeVisible();
+});
