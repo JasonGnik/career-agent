@@ -82,7 +82,7 @@ def uploaded(browser, tmp_path):
         def verified():
             rows = {row['id']: row for row in readback(page, attachments)}
             return verified_fields(attachments, draft, rows, report['verified_values'], hashes,
-                                   upload_error(page, form, live=True))
+                                   upload_error(page, form))
 
         yield page, verified
     finally:
