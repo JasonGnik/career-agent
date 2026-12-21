@@ -100,6 +100,11 @@ def test_lookup_ranks_relevant_employer_checks_profile_and_reuses_queries(tmp_pa
         assert lead['verified_email'] == 'taylor@example.test'
         assert lead['confidence'] == 'likely'
         assert 'Monid reports this work email as verified.' in lead['evidence']
+    store.put(SCOPE, 'settings', 'recruiter_lookup', {'enabled': True, 'verify_work_email': False})
+    for result in list_lookups(store, SCOPE):
+        contact, = result['contacts']
+        assert contact['draft'] and 'verified_email' not in contact
+        assert 'Monid reports this work email as verified.' not in contact['evidence']
 
 
 def test_reroutes_from_stale_employer_to_hiring_manager(tmp_path):
