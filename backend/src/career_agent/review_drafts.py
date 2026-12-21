@@ -4,7 +4,7 @@ import re
 from .application_judgment import normalize
 from .ats_drafting import Answer, _choice, _profile_choice
 from .ats_consent import human_only
-from .deck_profile_answers import evidence_rows
+from .deck_profile_answers import education_month, education_records, evidence_rows
 from .intake_claims import previous_interview
 from .interview_resume import experience_years, history
 from .posting_guard import clean_posting
@@ -97,6 +97,17 @@ def review_draft(field, profile, rows, today, category, *, company='') -> Answer
     question = normalize(field.label).rstrip('?.: ')
     if human_only(field):
         return None
+    recent = re.fullmatch(r"if you(?: are|['’]re) less than (\d{1,2}) years out of school,? what is your undergraduate gpa", question)
+    if recent and preferences.get('gpa') and field.type in ('number', 'text'):
+        schools = education_records([r for r in rows if r['key'].startswith('education.')])
+        if len(schools) == 1:
+            record = next(iter(schools.values()))
+            degrees, dates = record.get('degree', []), record.get('dates', [])
+            if len(degrees) == len(dates) == 1 and re.search(r'\bbachelor', degrees[0]['value'], re.I):
+                end = education_month(re.split(r'\s*(?:[–—]| - | to )\s*', dates[0]['value'])[-1])
+                if end and 0 < (today.year - end.year) * 12 + today.month - end.month < 12 * int(recent[1]):
+                    return draft(str(preferences['gpa']), 'Check the GPA against your recent undergraduate degree.',
+                                 degrees + dates)
     if previous_interview(question, normalize(company) or 'us'):
         if value := _choice(field, 'No'):
             return draft(value, 'Check whether you’ve interviewed with this company before.')

@@ -130,8 +130,8 @@ def test_mailing_address_requires_complete_profile():
 
 
 @pytest.mark.parametrize('company, title, task, detail', [
-    ('Sample lab', 'Research fellow', 'Manage studies.', 'Managed studies of seasonal changes in animal behavior.'),
-    ('Example press', 'Editor', 'Develop stories.', 'Developed stories on public housing for a local newspaper.'),
+    ('Sample lab', 'Research fellow', 'Manage studies of nesting birds.', 'Managed studies of seasonal changes in animal behavior.'),
+    ('Example press', 'Editor', 'Develop stories for a local audience.', 'Developed stories on public housing for a local newspaper.'),
 ])
 def test_motivation_uses_the_applicants_own_work_and_posted_responsibilities(company, title, task, detail):
     job = dict(company=company, title=title, description=task)
@@ -158,3 +158,14 @@ def test_motivation_does_not_substitute_for_an_unsupported_past_opinion():
     example = fact('experience.x.bullet.1', 'Developed tests for sampling water contamination.')
     question = field('past', 'What did you dislike about your last job? What interests you here?')
     assert not review_examples(job, [question], [example])
+
+
+def test_undergraduate_gpa_respects_graduation_cutoff_and_ambiguous_degrees():
+    question = "If you're less than 3 years out of school, what is your undergraduate GPA?"
+    rows = [fact('education.a.degree', 'Bachelor of Science'), fact('education.a.dates', 'May 2023')]
+    answer = draft(question, 'gpa', 'text', rows=rows, gpa='3.5')
+    assert answer.value == '3.5' and answer.needs_review
+    extra = fact('education.b.degree', 'Master of Science')
+    assert not draft(question, 'gpa', 'text', rows=[*rows, extra], gpa='3.5')
+    rows[1] = fact('education.a.dates', 'June 2021')
+    assert not draft(question, 'gpa', 'text', rows=rows, gpa='3.5')

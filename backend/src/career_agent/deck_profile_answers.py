@@ -154,7 +154,7 @@ def education_answer(field, question, rows):
     minor = data.get('minor') or (minor_match[1] if minor_match else '')
     graduated = data.get('dates', '')
     separate = completed_date(graduated)
-    school = data.get('school', '').removesuffix(', UP')
+    school = data.get('school', '').partition('|')[0].strip().removesuffix(', UP')
     values = {
         'degree_held': 'Yes' if degree and separate and (not bachelor_required or level == 2) else '',
         'school': school, 'degree': degree, 'major': major, 'minor': minor,

@@ -50,8 +50,8 @@ def interest(posting, company, text):
         verb, obj = match[1].lower(), match[2].strip()
         obj = obj.removeprefix('assigned ')
         obj = re.sub(r'^(\w+) and \w+ (\w+)$', r'\1 \2', obj)
-        if (verb in VERBS and len(obj.split()) <= 3 and terms(obj) & terms(text)
-                and not re.search(r'\b(?:you|your|our|we|and|without|no|not)\b', obj, re.I)):
+        if (verb in VERBS and len(obj.split()) <= 8 and terms(obj) & terms(text)
+                and not re.search(r'\b(?:you|your|our|we|and|without|no|not|must|should|will|can)\b', obj, re.I)):
             return f"I’d like to {verb} {obj} at {company}."
 
 
