@@ -28,7 +28,7 @@ from .candidate_memory import candidate_answer, private_evidence
 from .confirmed_memory import RESIDENCE_COMPONENTS, question_family
 from .config import answer_provider, settings as provider_settings
 from .deck_greenhouse import hosted_answer
-from .deck_choices import CHOICE_PROPOSAL, REVIEW_REQUIRED, automatic_salary
+from .deck_choices import CHOICE_PROPOSAL, automatic_salary
 from .deck_age import AGE_SOURCE, BIRTH_KEY, age_answer, age_requirement
 from .deck_defaults import default_file
 from .deck_profile_answers import (PROJECT_OUTCOME_QUESTION, ashby_education_answer, education_answer, experience_proposal,
@@ -225,7 +225,9 @@ def load_profile(store, scope, today=None, *, ats=None):
 
 
 def cover_field(field):
-    return bool(re.search(r'cover[\s_-]*letter', field.label + ' ' + field.name, re.I))
+    return bool(re.search(r'cover[\s_-]*letter', field.label + ' ' + field.name, re.I)
+                or field.file_upload and normalize(field.label) == 'additional attachments'
+                and 'cover letter' in normalize(field.description))
 
 
 def writable_letter(field):
@@ -1277,7 +1279,7 @@ def response_draft(field, fact):
         return Answer(value=fact['value'], source='profile.linkedin_url', needs_review=False,
                       reason='Matched your saved LinkedIn URL.', evidence=[fact])
     if fact['key'] == OFFICE_KEY and fact['value'] != 'Yes':
-        return Answer(source=REVIEW_REQUIRED, reason='Your work preference is to decide separately for each job.')
+        return None
     if value := remembered_choice(field, fact['value']):
         citation = {k: fact[k] for k in ('id', 'source_kind', 'source_ref', 'key')}
         observation = fact['key'].startswith(FACT_PREFIX)
@@ -1436,7 +1438,7 @@ def field_proposal(field, job, evidence):
 def policy_answer(field, cfg):
     if cfg and (value := policy_read_confirmation(field)):
         if not cfg.confirm_policy_reading:
-            return Answer(source='personal decision', reason='Policy confirmations are off in your application settings.')
+            return Answer(reason='Policy confirmations are off in your application settings.')
         return Answer(value=value, source='profile.confirm_policy_reading', needs_review=False,
                       reason='Your standing preference confirms reading and understanding policies.',
                       evidence=[dict(source_kind='standing_preference', source_ref='confirm_policy_reading', value=True)])
@@ -2052,7 +2054,7 @@ def resolve_follow_ups(form, answers, *, job=None, cfg=None):
         else:
             continue
         previous = answers.get(parent.id, {})
-        if not applies or not previous.get('value') or previous.get('needs_review'):
+        if not applies or not previous.get('value'):
             continue
         values = previous['value'] if isinstance(previous['value'], list) else [previous['value']]
         options = {o.value: o.label for o in parent.options}

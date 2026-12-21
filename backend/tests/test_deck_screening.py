@@ -4,7 +4,6 @@ from career_agent.ats_consent import human_only
 from career_agent.ats_drafting import Answer
 from career_agent.ats_schema import ApplicationForm, FormField
 from career_agent.deck_answers import ApplyProfile, draft_answers, refresh_profile_answers
-from career_agent.deck_choices import needs_confirmation
 from career_agent.store import Store
 
 
@@ -20,8 +19,6 @@ def review(field, profile, evidence=None, *, sites=(), previous=None, ai=False):
     answers = {'q': (previous or Answer()).model_dump()}
     job = {'company': 'Example', 'remote_status': 'remote'}
     refresh_profile_answers(form, job, answers, lambda: (profile, ApplyProfile(), evidence or {}), ai=ai)
-    if answers['q']['value']:
-        assert not needs_confirmation(field, answers['q'])
     return answers['q']
 
 

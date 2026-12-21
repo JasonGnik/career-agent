@@ -10,6 +10,7 @@ from .career_interview import parsed_edit
 from .posting_guard import clean_posting
 from .deck_age import age_answer, age_requirement
 from .deck_answers import NYC, SF, discovery_answer, salary_answer
+from .deck_profile_answers import completed_date
 from .employment_history import NEVER
 from .intake_claims import linkedin_question
 from .profile_import import STATE_ABBREVIATIONS, is_linkedin_profile
@@ -410,11 +411,18 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
         return Answer(value=f"I’m based in {profile['city']} and willing to relocate to work on site.",
                       source='review draft', reason='Check your location and willingness to relocate.')
     if key in ('sponsorship', 'authorization'):
+        if key == 'sponsorship' and 'willing to answer' in question:
+            return Answer(value=_choice(field, 'Yes'), source='review draft',
+                          reason='Willing to answer if sponsorship applies.')
         return eligibility_guess(field, question, key, profile, job)
     if key == 'residence':
         if re.search(r'\b(?:university|school|college)\b', question):
             schools = [r['value'] for r in rows if r['key'].startswith('education.') and r['key'].endswith('.school')]
             if schools and 'united states' in question:
+                dates = [r['value'] for r in rows if r['key'].startswith('education.') and r['key'].endswith('.dates')]
+                if 'currently attending' in question and dates and all(completed_date(d) for d in dates):
+                    return Answer(value=_choice(field, 'No'), source='review draft',
+                                  reason='Your recorded degrees are complete. Check for any current enrollment.')
                 us = any(re.search(r'\b' + re.escape(state) + r'\b', school, re.I)
                          for school in schools for state in STATE_ABBREVIATIONS)
                 return Answer(value=_choice(field, 'Yes' if us else 'No'), source='review draft',
@@ -426,7 +434,7 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
             value = disclosure(field, key, profile.get('eeo', {}).get(key))
             if not value and key == 'veteran' and normalize(profile.get('eeo', {}).get(key) or '') in (
                     'not a protected veteran', 'i am not a protected veteran', 'no'):
-                value = unique_option(field, lambda label: label == 'no military service' or label.startswith('no, i am not'))
+                value = disclosure(field, key, 'Decline to answer')
                 source, reason = 'review draft', 'Your protected veteran status does not establish military service. Check this choice.'
             if not value and key == 'race':
                 value = disclosure(field, 'ethnicity', profile.get('eeo', {}).get('ethnicity'))
@@ -543,6 +551,14 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
     elif rule.policy == 'no':
         if key == 'clearance' and re.search(r'eligible|able to obtain|qualified', question):
             return None
+        if key == 'conflict' and re.search(r'\b(?:government|public sector)\b', question):
+            public = next((row['value'] for row in rows
+                           if row['key'].startswith('experience.') and row['key'].endswith('.company')
+                           and re.search(r'\b(?:government|department of|city of|county of|public schools|authority)\b',
+                                         row['value'], re.I)), None)
+            if public:
+                source = 'review draft'
+                reason = f'Your default is No. Check whether your work at {public} counts under this definition.'
         details = key in ('referral', 'family') and re.search(
             r'who (?:referred|were you referred)|their name|referrer name|specify (?:name|who)|list all', question)
         if details and not field.required:

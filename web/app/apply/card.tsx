@@ -8,7 +8,7 @@ import { QuestionInstructions } from './question-instructions';
 import { Posting } from './posting';
 import { RecruiterContacts, type Lookup } from '../recruiters/contacts';
 import { useAnswerPreparation } from './answer-preparation';
-import { hasValue, reviewSummary, sourceLabel, type Answer, type Card, type Field, type Value } from './state';
+import { fieldSummary, hasValue, sourceLabel, type Answer, type Card, type Field, type Value } from './state';
 
 export function AnswerInput({field, value, change, upload, filename}: {
   field: Field; value: Value; change: (v: Value) => void; upload?: (file: File) => void; filename?: string
@@ -42,10 +42,13 @@ export function AnswerInput({field, value, change, upload, filename}: {
   return <input type={field.type === 'phone' ? 'tel' : ['number','email','url'].includes(field.type) ? field.type : 'text'} {...props}/>;
 }
 
-function AnswerNotes({answer, changed}: {answer?: Answer; changed: boolean}) {
+function AnswerNotes({answer, changed, file}: {answer?: Answer; changed: boolean; file: boolean}) {
   const reason = answer?.reason === 'No matching candidate fact or saved answer.' ? '' : answer?.reason;
+  if (file && !changed && (!answer?.value || answer.value === 'writing_sample')) {
+    return <p className="graphite-detail">{reason}</p>;
+  }
   const reviewReason = ['choice proposal', 'export status proposal', 'export follow-up proposal',
-    'personal decision', 'acknowledgement proposal'].includes(answer?.source ?? '');
+    'acknowledgement proposal'].includes(answer?.source ?? '');
   if (reviewReason && !changed && !answer?.evidence?.length) return <p className="graphite-detail">{reason}</p>;
   if (!reason && !answer?.evidence?.length && !changed) {
     return answer?.source === 'review draft' && hasValue(answer.value)
@@ -73,7 +76,6 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const article = useRef<HTMLElement>(null);
   const [edits, setEdits] = useState<Record<string,Value>>({});
   const [editing, setEditing] = useState<Set<string>>(new Set());
-  const [confirmed, setConfirmed] = useState<Set<string>>(new Set());
   const [names, setNames] = useState<Record<string,string>>({});
   const [editedLetter, setLetter] = useState<string>();
   const letter = editedLetter ?? card.letter ?? '';
@@ -99,6 +101,13 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const letterFields = card.letter_field_ids ?? fields.filter(f => ['file','text','textarea'].includes(f.type)
     && /cover[\s_-]*letter/i.test(f.label + ' ' + f.name)
     && !card.answers?.[f.id]?.reason.includes('personal acknowledgement')).map(f => f.id);
+  function attachmentName(field: Field) {
+    const value = values[field.id];
+    if (field.type !== 'file' || typeof value !== 'string') return;
+    if (value === 'writing_sample') return 'Writing sample · PDF generated on approval';
+    if (value === 'cover_letter') return 'Cover letter';
+    return card.attachments?.[value];
+  }
   const showLetter = letterFields.length > 0 || !!card.letter;
   const values = {...Object.fromEntries(Object.entries(card.answers ?? {}).map(([k,a]) => [k,a.value])), ...edits};
   if (letter !== (card.letter ?? '')) {
@@ -108,8 +117,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
       }
     }
   }
-  const confirmations = new Set(card.confirmation_ids);
-  const {pending, summary, sensitiveMissing} = reviewSummary(fields, values, card, confirmed);
+  const summary = fieldSummary(fields, values);
   const reviewIds = new Set(card.review_question_ids);
   for (const field of fields) {
     const answer = card.answers?.[field.id];
@@ -123,12 +131,11 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     const answer = card.answers?.[f.id];
     if (f.required && !hasValue(answer?.value)) return 0;
     if (f.type === 'textarea' || answer?.source === 'review draft') return 1;
-    if (confirmations.has(f.id)) return 2;
-    return 3;
+    return 2;
   }
-  const flagged = questions.filter(f => confirmations.has(f.id) || card.answers?.[f.id]?.needs_review ||
+  const flagged = questions.filter(f => card.answers?.[f.id]?.needs_review ||
     !hasValue(card.answers?.[f.id]?.value) || summary.missing.includes(f)).sort((a,b) => priority(a) - priority(b));
-  const needsReview = (f: Field) => summary.missing.includes(f) || pending.has(f.id) ||
+  const needsReview = (f: Field) => summary.missing.includes(f) ||
     flagged.includes(f) && !Object.hasOwn(edits, f.id);
   const reviewCount = flagged.filter(needsReview).length;
   const orderedQuestions = panel === 'review' ? flagged :
@@ -148,10 +155,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
       const approving = action === 'accept' || waiting && action === 'save';
       const reviewed_answers = approving && card.review_question_ids
         ? Object.fromEntries(questions.map(f => [f.id, card.answers?.[f.id]?.value ?? null])) : undefined;
-      const confirmed_fields = [...confirmed];
       await saveDecision({action, version:card.version, edits, letter: letter !== (card.letter ?? '') ? letter : undefined,
         anyway, note, live, remember:false, reviewed_answers,
-        confirmed_fields:confirmed_fields.length ? confirmed_fields : undefined,
         reviewed_snapshot:approving ? card.review_snapshot : undefined});
     });
   }
@@ -212,16 +217,17 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   });
-  function change(id: string, value: Value, confirm = false) {
-    if (confirmations.has(id)) {
-      setConfirmed(prev => {
-        const next = new Set(prev);
-        if (confirm) next.add(id);
-        else next.delete(id);
-        return next;
-      });
-    }
+  function change(id: string, value: Value) {
     setEdits(prev => ({...prev, [id]:value}));
+  }
+  function answerInput(field: Field) {
+    return <AnswerInput field={field} value={values[field.id]}
+      filename={names[field.id] || attachmentName(field)} change={value => change(field.id, value)}
+      upload={file => void perform(async () => {
+        const data = new FormData(); data.append('file',file);
+        const result = await api<{token:string}>(`/apply-deck/${card.finder_id}/attachment?field=${encodeURIComponent(field.id)}`,{method:'POST',body:data});
+        change(field.id, result.token); setNames(prev => ({...prev,[field.id]:file.name}));
+      })}/>;
   }
   return <article data-career-screen tabIndex={-1} ref={article} className="graphite-card" aria-busy={busy}
     onPointerDownCapture={onEngage} onFocusCapture={event => {
@@ -263,28 +269,19 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
           {orderedQuestions.map(field => <div className="graphite-question-item" key={field.id} data-review={needsReview(field)}>
             {flagged.includes(field) && <div className="answer-status">
               {!needsReview(field) ? 'Edited' :
-              pending.has(field.id) && hasValue(values[field.id]) ? 'Confirm answer' :
                 hasValue(values[field.id]) ? 'Review draft' : field.required ? 'Needs an answer' : 'Optional · Blank'}
             </div>}
             <h2><label htmlFor={'question-' + field.id}>{field.label || (field.options.length === 1 ? 'Employer acknowledgement' : field.id)}</label>
               {field.required && <small>Required</small>}
             </h2>
             {field.description && <QuestionInstructions description={field.description}/>}
-            <fieldset className="graphite-answer" disabled={busy}>
-              <AnswerInput field={field} value={values[field.id]}
-              filename={names[field.id] || card.attachments?.[String(values[field.id])]} change={value => change(field.id, value)}
-              upload={file => void perform(async () => {
-                const data = new FormData(); data.append('file',file);
-                const result = await api<{token:string}>(`/apply-deck/${card.finder_id}/attachment?field=${encodeURIComponent(field.id)}`,{method:'POST',body:data});
-                change(field.id, result.token); setNames(prev => ({...prev,[field.id]:file.name}));
-              })}/>
+            {card.answers?.[field.id]?.source !== 'recording required' && <fieldset className="graphite-answer" disabled={busy}>
+              {answerInput(field)}
               {card.note_draft_ids?.includes(field.id) && <DraftButton finderId={card.finder_id} version={card.version}
                 fieldId={field.id} notes={String(edits[field.id] ?? '')} onBusy={setFactBusy}
                 onChange={text => change(field.id, text)}/>}
-              {pending.has(field.id) && values[field.id] &&
-                <button type="button" onClick={() => change(field.id, values[field.id], true)}>Confirm this answer</button>}
-            </fieldset>
-            <AnswerNotes answer={card.answers?.[field.id]} changed={Object.hasOwn(edits, field.id)}/>
+            </fieldset>}
+            <AnswerNotes file={field.type === 'file'} answer={card.answers?.[field.id]} changed={Object.hasOwn(edits, field.id)}/>
           </div>)}
         </div> : <div className="graphite-question"><h2>No questions need your answer</h2></div>}
         <aside className="graphite-tools" aria-label="Application actions">
@@ -292,14 +289,14 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
             editing.has(f.id) ? <div className="graphite-question-item" key={f.id}>
               <h2><label htmlFor={'question-' + f.id}>{f.label || f.id}</label></h2>
               <fieldset className="graphite-answer" disabled={busy}>
-                <AnswerInput field={f} value={values[f.id]} change={value => change(f.id, value)}/>
+                {answerInput(f)}
               </fieldset>
             </div> :
             <div className="saved-answer" key={f.id}><div>{f.label || f.id}
               {f.description && <QuestionInstructions description={f.description}/>}</div>
-              <span>{card.attachments?.[String(values[f.id])] || [values[f.id]].flat().map(v =>
+              <span>{attachmentName(f) || [values[f.id]].flat().map(v =>
                 f.options.find(o => o.value === v)?.label ?? v).join(', ')}</span>
-              {['text','textarea','date','url','email','phone','number'].includes(f.type) &&
+              {['text','textarea','date','url','email','phone','number','file'].includes(f.type) &&
                 !letterFields.includes(f.id) && <button type="button" disabled={busy}
                 aria-label={'Edit ' + (f.label || f.id)} onClick={() => {
                   setEditing(prev => new Set(prev).add(f.id));
@@ -311,7 +308,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
             {showLetter && <button disabled={busy} onClick={editLetter}>Edit cover letter <kbd>E</kbd></button>}
             {isLetter && <Button disabled={busy} onClick={() => setIsLetter(false)}>Back to questions</Button>}
             {dirty && !waiting && <button disabled={busy} onClick={() => decide('save')}>Save edits</button>}
-            {!waiting && !live && !sensitiveMissing && !!summary.missing.length && <button disabled={busy} onClick={() => decide('accept', true)}>Preview with blanks</button>}
+            {!waiting && !live && !!summary.missing.length && <button disabled={busy} onClick={() => decide('accept', true)}>Preview with blanks</button>}
           </div>
       </section>}
       </div>}

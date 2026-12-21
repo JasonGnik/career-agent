@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { ApplyCard } from '../../app/apply/card';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { reviewSummary, type Card, boardName, fieldSummary, followUpStep, formatManualAnswers, pipelineStage, reviewable, sourceLabel, type Field } from '../../app/apply/state';
+import { type Card, boardName, fieldSummary, followUpStep, formatManualAnswers, pipelineStage, reviewable, sourceLabel, type Field } from '../../app/apply/state';
 
 test('required alternatives count once when satisfied and whitespace stays blank', () => {
   const resume:Field = {id:'resume',type:'file',label:'Resume',required:true,alternative_group:'cv',options:[]};
@@ -39,8 +39,8 @@ test('the resting dossier summarizes evidence and keeps individual answers priva
       ]},
       answers:{travel:{value:'Up to 25%', reason:'Check travel.', source:'standard answer', needs_review:true},
         why:{value:'I built reporting tools.', reason:'Based on the resume.', source:'model draft', needs_review:true},
-        schedule:{value:'No', reason:'Confirm your availability.', source:'choice proposal', needs_review:true},
-        arbitration:{value:null, reason:'Review this request and make your own selection.', source:'personal decision', needs_review:true},
+        schedule:{value:'Yes', reason:'Confirm your availability.', source:'choice proposal', needs_review:true},
+        arbitration:{value:['agree'], reason:'Check the terms.', source:'acknowledgement proposal', needs_review:true},
         name:{value:'Alex', reason:'Matched profile.', source:'profile.first_name', needs_review:false}},
       review_question_ids:['travel','why','schedule','arbitration']}
   }));
@@ -117,27 +117,12 @@ test('the decision stack requires prepared questions on a supported board', () =
   assert.ok(!reviewable({...ready, job:{...job, web_fill_supported:false}}));
 });
 
-test('a reverted history proposal still needs confirmation before an ordinary blank can be overridden', () => {
-  const fields = ['title', 'city'].map(id => ({id, label:id, type:'text', required:true, options:[]}));
-  const card: Card = {finder_id:1, version:1, reason:'', status:'needs_you',
-    job:{company:'Studio', title:'Engineer', location:'', url:''}, confirmation_ids:['title'],
-    answers:{title:{value:'Engineer', source:'work history proposal', reason:'', needs_review:true}}};
-  const review = (title:string, confirmed:string[] = []) =>
-    reviewSummary(fields, {title, city:null}, card, new Set(confirmed));
-  assert.equal(review(' Engineer ').sensitiveMissing, true);
-  assert.equal(review('Engineer', ['city']).sensitiveMissing, true);
-  assert.equal(review('', ['title']).sensitiveMissing, true);
-  assert.equal(review('Designer').sensitiveMissing, false);
-  assert.deepEqual(review('Engineer', ['title']).summary.missing, [fields[1]]);
-});
-
-
-test('a populated salary awaiting confirmation is not a missing fact', () => {
+test('a proposed salary counts as a review draft', () => {
   const card: Card = {finder_id:1, version:1, status:'needs_you', reason:'',
     job:{title:'Analyst', company:'Example', location:'Denver', url:'https://example.org'},
     form:{fields:[{id:'pay', label:'Expected base', required:true, options:[], type:'text'}]},
     answers:{pay:{value:'70000', reason:'Check salary.', source:'salary proposal', needs_review:true}},
-    review_question_ids:['pay'], confirmation_ids:['pay']};
+    review_question_ids:['pay']};
   const html = renderToStaticMarkup(createElement(ApplyCard, {
     card, live:false, saveDecision:async () => {}, refresh:async () => {}}));
   assert.match(html, /Needs review · 1/);

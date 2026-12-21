@@ -40,17 +40,17 @@ def test_prepared_card_uses_cited_review_examples_when_writer_is_off(tmp_path, m
         answer = card['answers'][key]
         assert answer['value'] and '15,000 records' in answer['value'], key
         assert answer['evidence'][0]['quote'] == quote and answer['needs_review']
-        assert key in card['review_question_ids'] and key not in card['confirmation_ids']
-    assert not card['answers']['gap']['value'] and not card['answers']['blocked']['value']
+        assert key in card['review_question_ids'] and [key] not in card['missing']
+    assert card['answers']['gap']['needs_review'] and not card['answers']['blocked']['value']
     assert 'insurance' in card['answers']['fit']['value']
     assert 'implementations' in card['answers']['interest']['value']
     assert 'together' in card['answers']['values']['value']
-    assert {key for group in card['missing'] for key in group} == {'gap', 'blocked'}
+    assert {key for group in card['missing'] for key in group} == {'blocked'}
     decide(store, scope, 1, action='save', version=card['version'], edits={'interest': 'My own wording.'},
            reviewed_snapshot=card['review_snapshot'])
     assert deck(store, scope)['cards'][0]['answers']['interest']['value'] == 'My own wording.'
     with store.db() as db:
         db.execute("UPDATE profile_facts SET status='superseded' WHERE id='sample-tool'")
     updated = deck(store, scope)['cards'][0]
-    assert not updated['answers']['tools']['value']
+    assert '15,000' not in (updated['answers']['tools']['value'] or '')
     assert updated['answers']['interest']['value'] == 'My own wording.'

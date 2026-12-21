@@ -17,7 +17,7 @@ from .intake_claims import LINKEDIN_KEY, intake_key, normalize_edit, shared_key,
 from .deck_answers import (answer_memory, eligibility_country, memory_key, model_question, qualification_key, remembered_choice, requisition_key,
                            response_draft, response_key, response_storage_key, review_question_ids, scoped_response_key)
 from .deck_age import BIRTH_KEY, age_requirement
-from .deck_choices import CHOICE_PROPOSAL, needs_confirmation
+from .deck_choices import CHOICE_PROPOSAL, sensitive_question
 from .finder.profile import interview_voice, profile_summary
 from .grounded_writing import grounded_run
 from .models import StrictModel
@@ -185,7 +185,7 @@ def open_fields(store, scope, finder_id=None, *, finder_ids=None, confirmations=
                     continue
                 personal = (confirmations is not None and not key and field.required
                             and field.type in ('boolean', 'single_select') and not field.alternative_group
-                            and not field.file_upload and form.ats != 'workday' and needs_confirmation(field, answer))
+                            and not field.file_upload and form.ats != 'workday' and sensitive_question(field))
                 if not key and not personal:
                     continue
                 if finder_id is None:
