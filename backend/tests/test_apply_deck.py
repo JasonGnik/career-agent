@@ -1490,9 +1490,10 @@ def test_saved_ashby_education_requires_school_and_worker_reads_the_selected_sch
     save_education({ASHBY_EDUCATION + '-isCurrent': 'No'})
     card, = deck(store, SCOPE)['cards']
     assert card['status'] == 'ready'
-    assert card['review_question_ids'] == []
-    for unit in ('month', 'year'):
-        assert card['answers'][ASHBY_EDUCATION + '-startDate-' + unit]['value'] is None
+    assert card['review_question_ids'] == [ASHBY_EDUCATION + '-startDate-' + unit for unit in ('month', 'year')]
+    for unit, value in [('month', '9'), ('year', '2018')]:
+        answer = card['answers'][ASHBY_EDUCATION + '-startDate-' + unit]
+        assert answer['value'] == value and answer['needs_review']
     seen = {key: card['answers'][key]['value'] for key in card['review_question_ids']}
     approved = decide(store, SCOPE, 1, action='accept', version=card['version'], live=True, reviewed_answers=seen,
                       reviewed_snapshot=card['review_snapshot'])
@@ -1509,7 +1510,8 @@ def test_saved_ashby_education_requires_school_and_worker_reads_the_selected_sch
           <input id="{ASHBY_EDUCATION}-degree">
           <input id="{ASHBY_EDUCATION}-major">
           <div id="{ASHBY_EDUCATION}-startDate">
-            <select><option value=""></option><option value="9">September</option></select><select><option value=""></option></select>
+            <select><option value=""></option><option value="9">September</option></select>
+            <select><option value=""></option><option value="2018">2018</option></select>
           </div>
           <div id="{ASHBY_EDUCATION}-endDate">
             <select><option value=""></option><option value="6">June</option></select>
@@ -1551,7 +1553,7 @@ def test_saved_ashby_education_requires_school_and_worker_reads_the_selected_sch
         assert result[ASHBY_EDUCATION + '-major'] == 'Mathematics'
         assert result[ASHBY_EDUCATION + '-endDate-month'] == ['6']
         assert result[ASHBY_EDUCATION + '-endDate-year'] == ['2022']
-        assert result[ASHBY_EDUCATION + '-startDate-year'] == ['']
+        assert result[ASHBY_EDUCATION + '-startDate-year'] == ['2018']
         page.get_by_role('combobox').and_(page.locator('input')).fill('Example University — Other Campus')
         assert readback(page, form)[0]['raw_value'] == ''
         browser.close()
