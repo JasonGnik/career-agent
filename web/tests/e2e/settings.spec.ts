@@ -17,19 +17,28 @@ test('guided setup checks a code and connects in one action without reading it b
   await page.goto('/');
   await page.getByRole('link', { name: 'Settings' }).click();
   await page.getByRole('radio', { name: 'Anthropic' }).check();
+  await page.getByRole('button', { name: 'Add Anthropic key' }).click();
   await expect(page.getByRole('link', { name: 'Open Claude Console' }))
     .toHaveAttribute('href', 'https://platform.claude.com/keys/api-keys');
   const code = page.getByLabel('Anthropic connection code');
   await code.fill('synthetic');
   await page.getByRole('button', { name: 'Connect Anthropic', exact: true }).click();
   await expect(page.getByText('Anthropic connected.', { exact: true })).toBeVisible();
-  await expect(code).toHaveValue('');
+  await expect(code).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole('radio', { name: 'Anthropic' })).toBeChecked();
   await expect(page.getByText('Dry-run · Submission disabled')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Enable real applications' })).toBeDisabled();
+  await expect(code).toHaveCount(0);
+  const replace = page.getByRole('button', { name: 'Replace Anthropic key' });
+  await replace.click();
   await expect(code).toHaveValue('');
-  await expect(code).toHaveAttribute('placeholder', 'Set');
+  await expect(code).toBeFocused();
+  await code.fill('replacement');
+  await code.press('Escape');
+  await expect(replace).toBeFocused();
+  await replace.click();
+  await expect(code).toHaveValue('');
 });
 
 test('Claude Console consent connects Anthropic without a pasted code', async ({ page, context }) => {
@@ -128,8 +137,13 @@ test('new providers show CLI login instructions and save OpenAI settings without
   };
   await page.route('**/api/settings', route => {
     if (route.request().method() === 'PATCH') {
+      if (!settings.openai_key_set) {
+        expect(route.request().postDataJSON()).toEqual({ openai_api_key: 'fixture' });
+        settings.openai_key_set = true;
+        return route.fulfill({ json: settings });
+      }
       expect(route.request().postDataJSON()).toEqual({
-        model_provider: 'openai', openai_api_key: 'fixture', run_cap_usd: 1, total_cap_usd: 5,
+        model_provider: 'openai', run_cap_usd: 1, total_cap_usd: 5,
         input_rate: 1, output_rate: 5,
       });
       Object.assign(settings, { model_provider: 'openai', openai_key_set: true });
@@ -139,20 +153,24 @@ test('new providers show CLI login instructions and save OpenAI settings without
   await page.goto('/settings');
   await expect(page.getByRole('radio', { name: 'Claude Code CLI' })).toBeChecked();
   await expect(page.getByText('claude auth login')).toBeVisible();
+  await page.getByRole('button', { name: 'Add OpenAI key' }).click();
+  const key = page.getByLabel('OpenAI connection code');
+  await key.fill('fixture');
+  await page.getByRole('button', { name: 'Save key' }).click();
+  await expect(key).toHaveCount(0);
+  await expect(page.getByRole('radio', { name: 'Claude Code CLI' })).toBeChecked();
   await page.getByRole('radio', { name: 'OpenAI' }).check();
   await page.getByText('Models and spending limits').click();
   await page.getByText('OpenAI rates per million tokens').click();
-  const key = page.getByLabel('OpenAI connection code');
-  await key.fill('fixture');
   for (const [label, value] of Object.entries({ 'Per run': '1', Total: '5', Input: '1', Output: '5' })) {
     await page.getByLabel(label + ' (USD)').fill(value);
   }
   await page.getByRole('button', { name: 'Save settings' }).click();
   await expect(page.getByText('Settings saved')).toBeVisible();
-  await expect(key).toHaveValue('');
+  await expect(key).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole('radio', { name: 'OpenAI' })).toBeChecked();
-  await expect(key).toHaveAttribute('placeholder', 'Set');
+  await expect(page.getByRole('button', { name: 'Replace OpenAI key' })).toBeVisible();
 });
 
 test('Gemini guides the user to AI Studio and connects with their private code', async ({ page }) => {
@@ -167,12 +185,13 @@ test('Gemini guides the user to AI Studio and connects with their private code',
   });
   await page.goto('/settings');
   await page.getByRole('radio', { name: 'Gemini' }).check();
+  await page.getByRole('button', { name: 'Add Gemini key' }).click();
   await expect(page.getByRole('link', { name: 'Open Google AI Studio' })).toHaveAttribute('href', 'https://aistudio.google.com/apikey');
   const code = page.getByLabel('Gemini connection code');
   await code.fill('fixture');
   await page.getByRole('button', { name: 'Connect Gemini', exact: true }).click();
   await expect(page.getByText('Gemini connected.', { exact: true })).toBeVisible();
-  await expect(code).toHaveValue('');
+  await expect(code).toHaveCount(0);
 });
 
 test('active provider and local CLI login state remain distinct from an unsaved selection', async ({page}) => {
@@ -207,24 +226,58 @@ test('Review saves Ember independently and clears the private key', async ({ pag
   await page.route('**/api/**', route => route.abort());
   await page.route('**/api/settings', route => {
     if (route.request().method() === 'PATCH') {
+      if (!settings.meta_model_key_set) {
+        expect(route.request().postDataJSON()).toEqual({ meta_model_api_key: 'fixture' });
+        settings.meta_model_key_set = true;
+        return route.fulfill({ json: settings });
+      }
       expect(route.request().postDataJSON()).toEqual({ model_provider: 'anthropic', answer_provider: 'meta',
-        answer_effort: 'medium', meta_model_api_key: 'fixture' });
+        answer_effort: 'medium' });
       Object.assign(settings, { answer_provider: 'meta', answer_effort: 'medium', meta_model_key_set: true });
     }
     return route.fulfill({ json: settings });
   });
   await page.goto('/settings');
-  await page.getByText('Models and spending limits').click();
-  const selector = page.getByLabel('Review answer provider');
-  await selector.selectOption('meta');
-  await page.getByLabel('Reasoning effort').selectOption('medium');
+  await page.getByRole('button', { name: 'Add Meta Muse key' }).click();
   const key = page.getByLabel('Meta API key');
   await key.fill('fixture');
+  await key.press('Enter');
+  await expect(key).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Replace Meta Muse key' })).toBeVisible();
+  await page.getByText('Models and spending limits').click();
+  const selector = page.getByLabel('Review answer provider');
+  await expect(selector).toHaveValue('anthropic');
+  await selector.selectOption('meta');
+  await page.getByLabel('Reasoning effort').selectOption('medium');
   await page.getByRole('button', { name: 'Save settings' }).click();
   await expect(page.getByText('Settings saved')).toBeVisible();
-  await expect(key).toHaveValue('');
+  await expect(key).toHaveCount(0);
   await page.reload();
   await expect(selector).toHaveValue('meta');
-  await expect(key).toHaveAttribute('placeholder', 'Set');
+  await expect(key).toHaveCount(0);
   await expect(page.getByRole('radio', { name: 'Anthropic' })).toBeChecked();
+});
+
+test('saved keys and connections have a status and a deliberate action', async ({ page }) => {
+  await page.route('**/api/**', route => route.abort());
+  await page.route('**/api/settings', route => route.fulfill({ json: {
+    model_provider: 'codex', locked: [], anthropic_key_set: true, openai_key_set: true,
+    gemini_key_set: true, meta_model_key_set: true, gmail_connected: true, gmail_configured: true,
+  } }));
+  await page.route('**/api/settings/monid', route => route.fulfill({ json: {
+    connected: true, managed: false, workspaces: [],
+  } }));
+  await page.goto('/settings');
+  for (const name of ['Anthropic', 'OpenAI', 'Gemini', 'Meta Muse']) {
+    const row = page.getByRole('group', { name: name + ' API key' });
+    await expect(row.getByText('Key set')).toBeVisible();
+    await expect(row.getByRole('button', { name: 'Replace ' + name + ' key' })).toBeVisible();
+  }
+  for (const name of ['Gmail', 'Monid']) {
+    const row = page.getByRole('region', { name });
+    await expect(row.getByText('Connected', { exact: true })).toBeVisible();
+    await expect(row.getByRole('button', { name: /Replace|Disconnect/ })).toBeVisible();
+  }
+  await expect(page.locator('input[type=password]')).toHaveCount(0);
 });

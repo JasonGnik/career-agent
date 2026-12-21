@@ -24,7 +24,9 @@ test('Anthropic shows the configured model and rates without exposing stored key
   assert.match(html, /sample-model/);
   assert.match(html, /name="input_rate" value="0.1"/);
   assert.match(html, /name="output_rate" value="0.5"/);
-  assert.match(html, /<input [^>]*disabled=""[^>]*placeholder="Set"[^>]*name="anthropic_api_key"/);
+  assert.match(html, /Key set/);
+  assert.match(html, /Managed/);
+  assert.doesNotMatch(html, /Replace Anthropic key|type="password"/);
   assert.match(html, /interview answers to prepare your profile/);
 });
 

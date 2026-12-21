@@ -26,7 +26,7 @@
 .settings-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .settings-actions button { background: var(--color-bg); border: 1px solid var(--color-ink); padding: 10px 16px; font-weight: 500; }
 .settings-actions button:is([type="submit"]:not([value=test]), .gmail-connect):enabled { background: var(--color-primary); color: var(--color-on-primary); padding-inline: 24px; }
-.settings-actions strong, .settings-panel .connected { color: var(--color-success); }
+.settings-actions strong { color: var(--color-success); }
 .settings-page aside { display: grid; min-width: 0; gap: 20px; }
 .settings-page aside a { display: inline-flex; gap: 4px; align-items: center; justify-self: center; font-weight: 500; text-underline-offset: 4px; }
 .settings-page #submission a { justify-self: start; font-size: 14px; color: var(--color-copy); }
@@ -50,3 +50,19 @@
 .settings-panel :is(summary, button, .provider label, label:has(input[type=checkbox])) { min-height: 44px; }
 .settings-panel .provider { gap: 8px; }
 .provider label { text-align: center; }
+.connection-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.api-keys { border: 0; padding: 0; margin: 0; min-width: 0; }
+.api-keys legend { padding: 0 0 8px; font-weight: 500; }
+.api-key { display: grid; grid-template-columns: minmax(0, 1fr) 86px 88px; gap: 8px; align-items: center; border-top: 1px solid var(--color-border); padding: 5px 0; font-size: 15px; }
+.api-key small { margin-left: 6px; color: var(--color-muted); }
+.api-key > button { background: none; font-weight: 500; }
+.api-key > form { grid-column: 1 / -1; padding: 6px 0 14px; }
+.api-key .managed { text-align: center; font-size: 14px; color: var(--color-muted); }
+.api-key > strong, .connection-heading strong { font-size: 14px; font-weight: 500; color: var(--color-muted); }
+.settings-panel .connected { color: #78d991; }
+.connected::before { content: ''; display: inline-block; margin: 0 7px 2px 0; width: 7px; height: 7px; background: currentColor; border-radius: 50%; }
+@media (max-width: 520px) {
+  .api-key { grid-template-columns: 1fr auto; gap: 0 8px; padding-block: 8px; }
+  .api-key > button, .api-key .managed { grid-area: 1 / 2 / 3; width: 78px; }
+  .api-key small { display: block; margin: 0; }
+}

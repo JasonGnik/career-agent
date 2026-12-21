@@ -72,11 +72,13 @@ export function Monid() {
   }
 
   return <section id="monid" className="settings-panel" aria-labelledby="monid-title">
-    <h2 id="monid-title"><ContactRound size={22} aria-hidden /> Monid</h2>
+    <header className="connection-heading">
+      <h2 id="monid-title"><ContactRound size={22} aria-hidden /> Monid</h2>
+      {connection && <strong className={connection.connected ? 'connected' : ''} aria-live="polite">
+        {connection.connected ? 'Connected' : 'Not connected'}
+      </strong>}
+    </header>
     <p>Choose Yes in Review or Finder to look for a recruiter on LinkedIn. Copy the draft from Tracker when you’re ready. Career Agent never sends it.</p>
-    {connection && <strong className={connection.connected ? 'connected' : ''} aria-live="polite">
-      {connection.connected ? 'Monid connected' : 'Monid disconnected'}
-    </strong>}
     {connection?.managed && <p>Your installation manages this connection.</p>}
     {connection && !connection.managed && <>
       {!!connection.workspaces.length && <form className="settings-fields" onSubmit={event => {
@@ -93,11 +95,11 @@ export function Monid() {
         </label>
         <div className="settings-actions"><button type="submit" disabled={busy}>Connect workspace</button></div>
       </form>}
-      {!connection.workspaces.length && <div className="settings-actions">
-        {connection.can_sign_in && <button type="button" disabled={busy} onClick={() => void act(async () => {
+      {!connection.workspaces.length && (connection.connected || connection.can_sign_in) && <div className="settings-actions">
+        {connection.can_sign_in && !connection.connected && <button type="button" disabled={busy} onClick={() => void act(async () => {
           const { url } = await api<{ url: string }>(endpoint + '/authorize', { method: 'POST' });
           window.location.assign(url);
-        })}>{connection.connected ? 'Reconnect Monid' : 'Sign in with Monid'}</button>}
+        })}>Sign in with Monid</button>}
         {connection.connected && <button type="button" disabled={busy} onClick={() => void act(async () => {
           setConnection(await api<Connection>(endpoint, { method: 'DELETE' }));
         })}>Disconnect</button>}
@@ -117,11 +119,11 @@ export function Monid() {
     {preferences?.available && <fieldset className="settings-fields" disabled={busy}>
       <label><input type="checkbox" role="switch" checked={preferences.enabled}
         disabled={!connection?.connected && !preferences.enabled}
-        onChange={event => savePreferences({ enabled: event.target.checked })} /> Find recruiters for jobs I say Yes to</label>
+        onChange={event => savePreferences({ enabled: event.target.checked })} /> Automatically find recruiters when I choose Yes</label>
       <p>{preferences.searches_used} of {preferences.search_limit} free searches used today. The limit resets at 00:00 UTC. These optional checks use extra free calls.</p>
-      <label><input type="checkbox" checked={preferences.verify_work_email} disabled={!preferences.enabled || !connection?.connected}
+      <label><input type="checkbox" checked={preferences.verify_work_email} disabled={!connection?.connected}
         onChange={event => savePreferences({ verify_work_email: event.target.checked })} /> Check for a verified work email</label>
-      <label><input type="checkbox" checked={preferences.shared_background} disabled={!preferences.enabled || !connection?.connected}
+      <label><input type="checkbox" checked={preferences.shared_background} disabled={!connection?.connected}
         onChange={event => savePreferences({ shared_background: event.target.checked })} /> Show people with shared background</label>
       {preferences.shared_background && <p>Monid can look for people at the company who share your school or a past employer.</p>}
     </fieldset>}

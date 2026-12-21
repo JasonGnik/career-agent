@@ -12,6 +12,7 @@ export function Gmail({ settings }: { settings: Settings }) {
     settings.gmail_connected ? active : !settings.gmail_configured && settings.composio_configured ? 'composio' : 'direct',
   );
   const [connected, setConnected] = useState(settings.gmail_connected);
+  const [replacing, setReplacing] = useState(false);
   const [imported, setImported] = useState(false);
   const [consent, setConsent] = useState<Consent>();
   const [busy, setBusy] = useState(false);
@@ -38,6 +39,7 @@ export function Gmail({ settings }: { settings: Settings }) {
         if (status === 'connected') {
           setActive(provider);
           setConnected(true);
+          setReplacing(false);
         } else {
           setError('Gmail sign-in ended. Try connecting again.');
         }
@@ -94,47 +96,58 @@ export function Gmail({ settings }: { settings: Settings }) {
 
   return (
     <section id="gmail" className="settings-panel" aria-labelledby="gmail-title">
-      <h2 id="gmail-title"><Mail size={22} aria-hidden /> Gmail</h2>
-      <strong aria-live="polite" className={connected ? 'connected' : ''}>
-        {connected ? 'Connected' : 'Not connected'}
-      </strong>
+      <header className="connection-heading">
+        <h2 id="gmail-title"><Mail size={22} aria-hidden /> Gmail</h2>
+        <strong aria-live="polite" className={connected ? 'connected' : ''}>
+          {connected ? 'Connected' : 'Not connected'}
+        </strong>
+      </header>
       <p>Career Agent reads application emails to find verification codes and track employer replies.</p>
       {composio
-        ? <p>Messages and codes pass through Composio. Approve read-only Gmail access.</p>
+        ? <p>Messages and codes pass through Composio. Gmail access is read-only.</p>
         : <p>Messages are processed on this computer. Google grants read access to your mailbox.</p>}
-      {configured && !consent && <div className="settings-actions">
-        <button className="gmail-connect" type="button" disabled={busy} onClick={start}>
-          {busy ? 'Opening sign-in…' : connected && active === provider ? 'Reconnect Gmail' : 'Connect Gmail'}
-        </button>
+      {connected && !consent && <div className="settings-actions">
+        <button type="button" disabled={busy} aria-expanded={replacing} onClick={() => {
+          setReplacing(!replacing);
+          setProvider(active);
+          setError('');
+        }}>{replacing ? 'Cancel' : 'Replace Gmail account'}</button>
       </div>}
-      {consent && <div>
-        <p role="status">Finish signing in with {service}. Gmail will connect here automatically.</p>
-        <a href={consent.url} target="_blank" rel="noopener noreferrer">
-          Open {service} sign-in <ArrowUpRight size={16} aria-hidden />
-        </a>
-      </div>}
-      {!configured && (composio
-        ? <p>Ask your workspace administrator to set up Composio.</p>
-        : <div>
-          <label>
-            Choose your Google setup file
-            <input type="file" accept=".json,application/json" onChange={importClient} disabled={busy} />
-          </label>
-          <p><a href="https://github.com/JasonGnik/career-agent/blob/main/docs/gmail.md"
-            target="_blank" rel="noopener noreferrer">Gmail setup guide <ArrowUpRight size={16} aria-hidden /></a></p>
-        </div>)}
-      {(settings.composio_configured || active === 'composio') && <details open={composio || undefined}>
-        <summary>Connection options</summary>
-        <fieldset className="provider" disabled={busy || !!consent}>
-          <legend>Gmail provider</legend>
-          {(['direct', 'composio'] as const).map(value => <label key={value}>
-            <input type="radio" name="gmail_provider" value={value} checked={provider === value}
-              onChange={() => { setProvider(value); setError(''); }} />
-            {value === 'direct' ? 'Direct OAuth' : 'Composio'}
-          </label>)}
-        </fieldset>
-        {connected && provider !== active && <p>{active === 'direct' ? 'Direct OAuth' : 'Composio'} stays active until the new connection passes its check.</p>}
-      </details>}
+      {(!connected || replacing) && <>
+        {configured && !consent && <div className="settings-actions">
+          <button className="gmail-connect" type="button" disabled={busy} onClick={start}>
+            {busy ? 'Opening sign-in…' : 'Connect Gmail'}
+          </button>
+        </div>}
+        {consent && <div>
+          <p role="status">Finish signing in with {service}. Gmail will connect here automatically.</p>
+          <a href={consent.url} target="_blank" rel="noopener noreferrer">
+            Open {service} sign-in <ArrowUpRight size={16} aria-hidden />
+          </a>
+        </div>}
+        {!configured && (composio
+          ? <p>Ask your workspace administrator to set up Composio.</p>
+          : <div>
+            <label>
+              Choose your Google setup file
+              <input type="file" accept=".json,application/json" onChange={importClient} disabled={busy} />
+            </label>
+            <p><a href="https://github.com/JasonGnik/career-agent/blob/main/docs/gmail.md"
+              target="_blank" rel="noopener noreferrer">Gmail setup guide <ArrowUpRight size={16} aria-hidden /></a></p>
+          </div>)}
+        {(settings.composio_configured || active === 'composio') && <details open={composio || undefined}>
+          <summary>Connection options</summary>
+          <fieldset className="provider" disabled={busy || !!consent}>
+            <legend>Gmail provider</legend>
+            {(['direct', 'composio'] as const).map(value => <label key={value}>
+              <input type="radio" name="gmail_provider" value={value} checked={provider === value}
+                onChange={() => { setProvider(value); setError(''); }} />
+              {value === 'direct' ? 'Direct OAuth' : 'Composio'}
+            </label>)}
+          </fieldset>
+        </details>}
+        {connected && <p>{active === 'direct' ? 'Direct OAuth' : 'Composio'} stays active until the new connection passes its check.</p>}
+      </>}
       {error && <p role="alert">{error}</p>}
     </section>
   );
