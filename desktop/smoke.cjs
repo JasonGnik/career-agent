@@ -1,6 +1,7 @@
 const { _electron } = require('playwright')
 const assert = require('node:assert/strict')
 const { execFileSync } = require('node:child_process')
+const { createHash } = require('node:crypto')
 const fs = require('node:fs')
 const http = require('node:http')
 const os = require('node:os')
@@ -11,7 +12,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 const executablePath = path.resolve(process.argv[2])
 const user = { id: '12345678-1234-1234-1234-123456789abc', email: 'demo@example.invalid' }
 const password = 'local test password'
-let manifest, backup, updateChecks = 0
+let manifest, backup, challenge, provider, updateChecks = 0
 
 const cloud = http.createServer(async (req, res) => {
   const url = req.url.split('?')[0]
@@ -23,14 +24,34 @@ const cloud = http.createServer(async (req, res) => {
     updateChecks++
     return res.end('version: 0.0.1\npath: unused.zip\nsha512: unused\n')
   }
+  if (url === '/auth/v1/authorize') {
+    const params = new URL(req.url, 'http://localhost').searchParams
+    assert.equal(params.get('provider'), 'google')
+    assert.equal(params.get('code_challenge_method'), 's256')
+    assert(!params.has('scopes') && !params.has('scope'))
+    challenge = params.get('code_challenge')
+    const redirect = new URL(params.get('redirect_to'))
+    assert.equal(redirect.hostname, '127.0.0.1')
+    redirect.searchParams.set('code', 'one-use')
+    return res.writeHead(302, { Location: redirect.href }).end()
+  }
   assert.equal(req.headers.apikey, 'offline')
   if (url === '/auth/v1/logout') return json({})
   if (url === '/auth/v1/signup' || req.url === '/auth/v1/token?grant_type=password') {
+    provider = 'email'
     assert.deepEqual(JSON.parse(data), { email: user.email, password })
     return json({ access_token: 'offline', refresh_token: 'offline', expires_in: 3600 })
   }
+  if (req.url === '/auth/v1/token?grant_type=pkce') {
+    const { auth_code, code_verifier } = JSON.parse(data)
+    assert.equal(auth_code, 'one-use')
+    assert.equal(createHash('sha256').update(code_verifier).digest('base64url'), challenge)
+    challenge = undefined
+    provider = 'google'
+    return json({ access_token: 'offline', refresh_token: 'offline', expires_in: 3600 })
+  }
   assert.equal(req.headers.authorization, 'Bearer offline')
-  if (url === '/auth/v1/user') return json(user)
+  if (url === '/auth/v1/user') return json({ ...user, app_metadata: { provider }, identities: [{ provider }] })
   if (url === '/rest/v1/profile_snapshots') {
     if (req.method === 'POST') manifest = JSON.parse(data)
     return json(manifest ? [manifest] : [])
@@ -125,13 +146,31 @@ if len(sys.argv) > 3:
       console.log('New account opened immediately. Signed out, signed in by password and signed out again.')
     } else if (mode !== 'smoke') {
       if (mode === 'restore') await button('Sign in').click()
-      await field('Email').fill(user.email)
-      await field('Password').fill(password)
+      async function startGoogle() {
+        await electron.evaluate(({ shell }) => {
+          const { promise, resolve } = Promise.withResolvers()
+          global.opened = promise
+          shell.openExternal = async url => resolve(url)
+        })
+        await button('Continue with Google').click()
+        return electron.evaluate(() => global.opened)
+      }
+      await startGoogle()
+      await button('Cancel').click()
+      await page.getByText(/Google sign-in canceled/).waitFor()
+      const url = await startGoogle()
+      await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].hide())
+      assert.equal(new URL(url).origin, env.CAREER_TEST_CLOUD)
+      const callback = await fetch(url)
+      assert.match(await callback.text(), /Return to Career Agent/)
+      await button(user.email + ' · Sign out').waitFor()
+      await page.waitForFunction(() => document.visibilityState === 'visible' && document.hasFocus())
+      assert(await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFocused()))
+      console.log('Google canceled, retried, exchanged PKCE and focused the app.')
       if (mode === 'migrate') {
-        await button('Create account').click()
         await field('Local password').fill(password)
         await button('Copy account').click()
-      } else await button('Sign in').click()
+      }
       await page.getByRole('link', { name: 'Settings' }).click()
       const local = path.join(dir, 'accounts', user.id, 'data')
       assert.equal(fs.readFileSync(path.join(local, 'letter-template.md'), 'utf8'), 'Synthetic letter')
@@ -176,6 +215,7 @@ async function main() {
   await once(cloud, 'listening')
   try {
     if (!process.argv.includes('--quick')) {
+      execFileSync(process.execPath, ['--test', path.join(__dirname, 'google.test.cjs')], { stdio: 'inherit', timeout: 15000 })
       await launch('email')
       manifest = backup = undefined
       await launch('migrate')
