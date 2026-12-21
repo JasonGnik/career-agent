@@ -1,6 +1,6 @@
 'use client';
 import { Button } from '@ui-sdk/react/button';
-import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { api } from '../api';
 import { DraftButton } from '../interview/missing-fact';
 import { Dossier, DossierHeader } from './dossier';
@@ -9,6 +9,24 @@ import { Posting } from './posting';
 import { RecruiterContacts, type Lookup } from '../recruiters/contacts';
 import { useAnswerPreparation } from './answer-preparation';
 import { fieldSummary, hasValue, sourceLabel, type Answer, type Card, type Field, type Value } from './state';
+
+function WrittenAnswer({ref, ...props}: React.ComponentProps<'textarea'> & {ref?: React.RefObject<HTMLTextAreaElement | null>}) {
+  const local = useRef<HTMLTextAreaElement>(null);
+  const editor = ref ?? local;
+  useLayoutEffect(() => {
+    if (CSS.supports('field-sizing', 'content')) return;
+    const element = editor.current!;
+    function fit() {
+      element.style.height = 'auto';
+      element.style.height = element.scrollHeight + 'px';
+    }
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [editor, props.value]);
+  return <textarea {...props} ref={editor}/>;
+}
 
 export function AnswerInput({field, value, change, upload, filename}: {
   field: Field; value: Value; change: (v: Value) => void; upload?: (file: File) => void; filename?: string
@@ -38,7 +56,9 @@ export function AnswerInput({field, value, change, upload, filename}: {
       {!multi && <option value="">Choose an answer</option>}{options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select>;
   }
   const props = {id, 'aria-label': field.label || field.id, 'aria-required': required, value: typeof value === 'string' ? value : '', onChange:(e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => change(e.target.value)};
-  if (field.type === 'textarea') return <textarea rows={3} {...props}/>;
+  if (field.type === 'textarea') return <WrittenAnswer rows={3} {...props}/>;
+  if (field.type === 'text') return <WrittenAnswer rows={props.value.length > 80 ? 3 : 1} {...props}
+    onChange={e => change(e.target.value.replace(/\n/g, ' '))}/>;
   return <input type={field.type === 'phone' ? 'tel' : ['number','email','url'].includes(field.type) ? field.type : 'text'} {...props}/>;
 }
 
@@ -262,7 +282,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
         </div> : isLetter ? <div className="graphite-question">
           <h2>Cover letter</h2>
           <fieldset className="graphite-answer" disabled={busy}>
-            <textarea ref={editRef} id="letter" rows={6} aria-label="Cover letter" value={letter}
+            <WrittenAnswer ref={editRef} id="letter" rows={6} aria-label="Cover letter" value={letter}
               onChange={e => setLetter(e.target.value)}/>
           </fieldset>
           {!publicWorkday && !letterFields.length && <p className="graphite-detail">This form has no cover letter field. Only the application answers will be filled.</p>}

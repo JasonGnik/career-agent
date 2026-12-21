@@ -979,3 +979,28 @@ test('flagged optional blanks stay editable without blocking approval or prompti
   await page.getByLabel('Education start month').fill('May');
   await expect(page.getByRole('button', {name:'Save edits'})).toBeVisible();
 });
+
+test('written answers grow across employer field types and keep keyboard focus', async ({page}) => {
+  const card: Card = {finder_id:1, version:1, status:'needs_you', reason:'',
+    job:{company:'Studio', title:'Builder', location:'Remote', url:'https://jobs.lever.co/studio/1'},
+    form:{fields:['text','textarea'].map(type => ({id:type, label:type, type, required:true, options:[]}))},
+    review_question_ids:['text', 'textarea']};
+  await page.route('**/api/apply-deck', r => r.fulfill({json:{cards:[card], counts:{}, submit_enabled:false}}));
+  await page.goto('/apply');
+  await page.getByRole('button', {name:'Application answers', exact:true}).click();
+  for (const name of ['text', 'textarea']) {
+    const editor = page.getByRole('textbox', {name, exact:true});
+    const paragraph = 'An example of my work. '.repeat(90);
+    await editor.fill(paragraph);
+    await editor.press('End');
+    await editor.press('y');
+    await expect(editor).toHaveValue(paragraph + 'y');
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({width, height:800});
+      await expect.poll(() => editor.evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
+        el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+    }
+    await editor.fill('Short');
+    await expect.poll(() => editor.evaluate(el => el.clientHeight)).toBeLessThan(100);
+  }
+});
