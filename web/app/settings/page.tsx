@@ -17,7 +17,7 @@ export default function SettingsPage() {
   const [submitError, setSubmitError] = useState('');
 
   async function setSubmission(enabled: boolean) {
-    if (enabled && !window.confirm('Enable real applications on this Mac? Pressing Apply will send your application to the employer.')) return;
+    if (enabled && !window.confirm('Enable real applications on this computer? Pressing Apply will send your application to the employer.')) return;
     setSavingSubmit(true);
     setSubmitError('');
     try {

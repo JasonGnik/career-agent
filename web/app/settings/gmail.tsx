@@ -59,14 +59,16 @@ export function Gmail({ settings }: { settings: Settings }) {
   }, [consent, provider]);
 
   async function start() {
-    const popup = window.open('about:blank', '_blank', 'popup,width=520,height=680');
+    const desktop = process.env.NEXT_PUBLIC_CAREER_DESKTOP === '1';
+    const popup = desktop ? null : window.open('about:blank', '_blank', 'popup,width=520,height=680');
     if (popup) popup.opener = null;
     setBusy(true);
     setError('');
     try {
       const path = '/settings/gmail/connect' + (composio ? '?provider=composio' : '');
       const result = await api<Consent>(path, { method: 'POST' });
-      if (popup && !popup.closed) popup.location.replace(result.url);
+      if (desktop) window.open(result.url, '_blank', 'noopener,noreferrer');
+      else if (popup && !popup.closed) popup.location.replace(result.url);
       setConsent(result);
     } catch (err) {
       popup?.close();
