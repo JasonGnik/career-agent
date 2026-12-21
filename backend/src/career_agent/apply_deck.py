@@ -507,7 +507,6 @@ def review_snapshot(card):
     return digest(answer_snapshot(card['answers']), card.get('letter'))
 
 
-def refresh_review_letter(card, job, form, profile, template):
 def reconcile_employer(card, board=None):
     """Prefer a self-identified board name over an uncorroborated directory expansion."""
     job = card['job']
@@ -532,6 +531,7 @@ def reconcile_employer(card, board=None):
             answer['value'] = card['letter']
 
 
+def refresh_review_letter(card, job, form, profile, template):
     if keeps_card_letter(card):
         return
     fields = [field for field in form.fields if writable_letter(field)]
@@ -878,6 +878,7 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
             raise ValueError(f'{posting.ats.capitalize()} application form request returned HTTP {exc.response.status_code}.') from None
     if form.apply_url != posting.apply_url or form.job_id != posting.job_id:
         raise ValueError('Employer form identity changed.')
+    reconcile_employer(card, form.board)
     profile, files, cfg = load_profile(store, scope, ats=form.ats)
     facts = profile_summary(store, scope)['facts']
     answers, _ = draft_answers(store, scope, form, job, profile,
@@ -886,7 +887,6 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
     letter_fields = [f for f in form.fields if writable_letter(f)]
     template = template_path(store)
     letter, flags = template_letter(template, job, profile, letter_fields)
-    reconcile_employer(card, form.board)
     if keeps_card_letter(card):
         letter, flags = card['letter'], []
     letter_needs_review = bool(flags)
@@ -1181,6 +1181,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         card = _card(db, scope, job_id)
         if card['version'] != version or card['status'] not in (*REVIEW, 'awaiting_answer'):
             raise ValueError('This card has changed. Reload the deck.')
+        reconcile_employer(card)
         waiting = card['status'] == 'awaiting_answer'
         if waiting and action == 'later':
             transition(db, scope, card, 'awaiting_answer', deferred_at=now())
@@ -1193,7 +1194,6 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             record_feedback(db, scope, job_id, 'card_rejection')
             transition(db, scope, card, 'rejected_by_user', reason=note)
             return card
-        reconcile_employer(card)
         if action not in ('accept','save') or card['status'] == 'unsupported':
             raise ValueError('This card requires a manual application.')
         if action == 'accept':
@@ -1675,6 +1675,8 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
         job_id = card['finder_id']
         eligible = bool(draftable_card(card, applications.get(card['id'])))
         fingerprint = None
+        if card['status'] in REVIEW:
+            reconcile_employer(card)
         applied = bool(company_tags(history, card['job']['company'], job_id))
         if card['status'] in ('ready', 'needs_you', 'awaiting_answer') or (card['status'] == 'needs_manual' and eligible):
             fingerprint = digest('applicant-prompts-v11', shared_inputs(), card, applied, eligible, assessments.get(job_id))
@@ -1690,8 +1692,6 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
         card['job']['posting_level'] = asdict(posting_level(job))
         form_to_review = None
         if card['status'] == 'needs_manual' and eligible and drafting:
-        if card['status'] in REVIEW:
-            reconcile_employer(card)
             form = prepared_review_form(card, job, candidate, memories, drafting=drafting)
             draft_card = {**card, 'job': job}
             if draft_questions(form, draft_card) or answer_fact_inputs(form, draft_card, candidate())[2]:
