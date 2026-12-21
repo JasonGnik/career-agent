@@ -97,6 +97,7 @@ def test_site_levels_and_rule_evidence_without_provider_calls(tmp_path):
 
 
 def test_freehire_scans_later_pages_and_all_configured_titles(tmp_path, monkeypatch):
+    Store(tmp_path).put('test', 'settings', 'weekly_target', {'limit': 210})
     monkeypatch.setattr('career_agent.finder.freehire.sleep', lambda _: None)
     titles = [f'Analyst Variant {i}' for i in range(10)]
     calls = []
@@ -209,6 +210,7 @@ def test_every_passing_job_saved_including_unknown_families_and_same_company(tmp
 
 
 def test_one_productive_branch_saves_every_eligible_job(tmp_path):
+    Store(tmp_path).put('test', 'settings', 'weekly_target', {'limit': 280})
     def rows(title):
         return [job(i) for i in range(30)] if title == 'Variant 7' else []
     routes = {'one': Source('one', rows), 'empty': Source('empty', lambda title: [])}
@@ -754,6 +756,8 @@ def test_repeated_us_location_eligible_and_demo_boards_filtered(mode):
 
 def test_freehire_saves_and_retains_over_100_after_filters(tmp_path, monkeypatch):
     from career_agent.finder.options import Selections, derive
+
+    Store(tmp_path).put('test', 'settings', 'weekly_target', {'limit': 1400})
     cities = ['Chicago, IL', 'New York, NY', 'San Francisco Bay Area', 'Austin, TX']
     config = derive(Selections(custom_roles=['Data Analyst'], cities=cities, experience_levels=['Entry', 'Associate'],
                                salary_min=70000, target_count=100))
@@ -1007,7 +1011,7 @@ def test_concurrent_branches_share_one_pool_and_stop_before_next_page(tmp_path):
         pytest.fail('read past the shared target')
 
     config = criteria(target_roles=[f'Variant {n}' for n in range(4)], seed_titles=[])
-    Store(tmp_path).put('test', 'settings', 'weekly_target', {'limit': 3})
+    Store(tmp_path).put('test', 'settings', 'weekly_target', {'limit': 42})
     runner = graph(tmp_path, registry={'one': Source('one', rows)}, config=config, verify=lambda _: True)
     ranked, summary = runner.run()
     assert len(ranked) == summary['overall']['good_saved'] == summary['target_count'] == 6

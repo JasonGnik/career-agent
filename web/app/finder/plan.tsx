@@ -39,6 +39,7 @@ export function SearchPlan({criteria, options, run, view, deck, busy, warning, e
   searchId: string; onCleared: (count: number) => Promise<void>; cleared: number;
 }) {
   const weekly = deck?.weekly;
+  const daily = weekly && Math.ceil(weekly.limit / 7);
   const saved = run?.outcome?.saved;
   const searching = run && active(run);
   const reviewing = deck?.cards.some(reviewable);
@@ -48,7 +49,8 @@ export function SearchPlan({criteria, options, run, view, deck, busy, warning, e
     {weekly && <div className="plan-target">
       <div>
         <h2 className="flow-label">Weekly target</h2>
-        <p><strong>{weekly.limit.toLocaleString('en-US')}</strong> {weekly.limit === 1 ? 'review' : 'reviews'}{weekly.daily_limit && ` · ${weekly.daily_limit} per day`}</p>
+        <p><strong>{weekly.limit.toLocaleString('en-US')}</strong> {weekly.limit === 1 ? 'review' : 'reviews'}</p>
+        <p>Finder looks for {daily} {daily === 1 ? 'job' : 'jobs'} per day.</p>
       </div>
       {searchId === defaultSearch && <Link href="/interview#target">Edit weekly target</Link>}
     </div>}

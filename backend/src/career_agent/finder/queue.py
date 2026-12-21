@@ -1,6 +1,6 @@
 """Finder jobs in the shared worker queue. Inputs are frozen at enqueue time."""
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from ..store import ident, now
@@ -10,7 +10,7 @@ from ..provider_retry import retry
 from .criteria import Criteria, upgrade_saved_routes
 from .options import DEFAULT_CITIES, DEFAULT_POSTED_WITHIN_DAYS, ROUTES, UI_LIMITS, Selections, derive, with_profile
 from .sources import MyGreenhouse
-from .pool import active_ids, daily_search, pace, pool_target, progress_count
+from .pool import active_ids, pool_target, progress_count
 from .preferences import private_preferences
 from .runtime import require_live, require_profile, run_live
 from .searches import DEFAULT_SEARCH, setting_key
@@ -54,7 +54,7 @@ def engine_criteria(value):
                                     'preference_checks': [], 'selection_guidance': []})
 
 
-def enqueue(store, scope, submitted=None, *, search_id=DEFAULT_SEARCH, scheduled_at=None):
+def enqueue(store, scope, submitted=None, *, search_id=DEFAULT_SEARCH, scheduled_at=None, replace_missing=False):
     require_profile(store, scope)
     settings = submitted or saved_settings(store, scope, search_id)
     criteria = engine_criteria(settings)
@@ -73,17 +73,14 @@ def enqueue(store, scope, submitted=None, *, search_id=DEFAULT_SEARCH, scheduled
             AND coalesce(json_extract(payload,'$.search_id'),'default')=?""", (scope, search_id)).fetchone()
         if active:
             return active['id']
-        discovery_day = None
-        if daily_search(db, scope, search_id):
-            instant = scheduled_at or datetime.now(timezone.utc)
-            day = instant.astimezone(ZoneInfo(store.preferences(scope)['timezone'])).date().isoformat()
-            already_ran = db.execute("""SELECT 1 FROM runs WHERE scope=?
-                AND json_extract(payload,'$.agent')='finder'
-                AND json_extract(payload,'$.discovery_day')=?""", (scope, day)).fetchone()
-            if scheduled_at is not None and already_ran:
-                return None
-            if not already_ran:
-                discovery_day = day
+        instant = scheduled_at or datetime.now(timezone.utc)
+        day = instant.astimezone(ZoneInfo(store.preferences(scope)['timezone'])).date().isoformat()
+        already_ran = db.execute("""SELECT 1 FROM runs WHERE scope=?
+            AND json_extract(payload,'$.agent')='finder'
+            AND coalesce(json_extract(payload,'$.search_id'),'default')=?
+            AND json_extract(payload,'$.discovery_day')=?""", (scope, search_id, day)).fetchone()
+        if scheduled_at is not None and already_ran and not replace_missing:
+            return None
         if submitted is not None:
             db.execute("""INSERT INTO records VALUES (?,?,?,?,?) ON CONFLICT(scope,kind,id)
                           DO UPDATE SET payload=excluded.payload""", (scope, 'settings', setting_key('finder_criteria', search_id),
@@ -92,8 +89,8 @@ def enqueue(store, scope, submitted=None, *, search_id=DEFAULT_SEARCH, scheduled
         payload = {'agent': 'finder', 'result_type': 'finder', 'search_id': search_id,
                    'pool_target': pool_target(db, scope, search_id), 'criteria': criteria.model_dump(),
                    'summary': 'Waiting for the local worker'}
-        if discovery_day:
-            payload['discovery_day'] = discovery_day
+        if not already_ran:
+            payload['discovery_day'] = day
         if isinstance(settings, Selections):
             payload['selections'] = settings.model_dump()
         db.execute('INSERT INTO runs VALUES (?,?,?,?,?)', (run_id, scope, 'queued', json.dumps(payload), now()))
@@ -113,20 +110,20 @@ def latest_run(db, scope, search_id=DEFAULT_SEARCH):
                 'pool_count': progress_count(active_ids(db, scope, search_id), row['status'])}
 
 
-def refill(store, scope, *, search_id=DEFAULT_SEARCH, weekly=False, lost=False):
+def refill(store, scope, *, search_id=DEFAULT_SEARCH, scheduled_at=None, lost=False):
     pool = store.get(scope, 'settings', setting_key('finder_pool', search_id))
     if not pool:
         return
     with store.db() as db:
         count = len(active_ids(db, scope, search_id))
-        low = count < pace(db, scope, search_id) and (lost or count < len(pool['ids']))
+        low = count < pool_target(db, scope, search_id) and (lost or count < len(pool['ids']))
         latest = latest_run(db, scope, search_id)
     if not latest or latest['status'] in ('queued', 'running'):
         return
-    if not low and not weekly and pool['run_id'] is not None:
+    if not low and scheduled_at is None and pool['run_id'] is not None:
         return
     try:
-        return enqueue(store, scope, search_id=search_id)
+        return enqueue(store, scope, search_id=search_id, scheduled_at=scheduled_at, replace_missing=low)
     except ValueError:
         # Offline, paused, or missing a profile. Keep the decision and retry on the next check.
         return
@@ -134,21 +131,20 @@ def refill(store, scope, *, search_id=DEFAULT_SEARCH, weekly=False, lost=False):
 
 def maintain_pools(store, *, at=None):
     instant = at or datetime.now(timezone.utc)
-    cutoff = instant - timedelta(days=7)
     with store.db() as db:
         interviewed = {row[0] for row in db.execute("""SELECT scope FROM records
             WHERE kind='settings' AND id='finder_profile'""")}
-        pools = db.execute("""SELECT scope,id,created_at FROM records
+        pools = db.execute("""SELECT scope,id FROM records
             WHERE kind='settings' AND (id='finder_pool' OR id GLOB 'finder_pool:*')""").fetchall()
     for scope in sorted(interviewed):
         try:
             enqueue(store, scope, scheduled_at=instant)
         except ValueError:
             continue
-    for scope, key, stamp in pools:
+    for scope, key in pools:
         search_id = key.partition(':')[2] or DEFAULT_SEARCH
         if search_id != DEFAULT_SEARCH or scope not in interviewed:
-            refill(store, scope, search_id=search_id, weekly=datetime.fromisoformat(stamp) <= cutoff)
+            refill(store, scope, search_id=search_id, scheduled_at=instant)
 
 
 def execute_finder(store, run):

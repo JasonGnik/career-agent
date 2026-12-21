@@ -139,7 +139,7 @@ def test_queued_run_streams_and_saves_labels(workspace, monkeypatch, offline_run
     assert all(e['id'] > cursor for e in last['events'])
     while last['has_more']:
         last = client.get(url, params={'after': last['events'][-1]['id']}).json()
-    assert last['run']['status'] == 'completed' and last['run']['target_count'] == 200
+    assert last['run']['status'] == 'completed' and last['run']['target_count'] == 15
     assert last['run']['pool_count'] is None
     final = last['events'][-1]
     assert final['kind'] == 'summary' and final['overall']['judged'] == 0
@@ -221,6 +221,7 @@ def test_events_paging_is_scoped_and_omits_provider_payloads(workspace, configur
 
 def test_incremental_job_decisions_explain_each_branch_outcome(workspace, monkeypatch, offline_runner):
     client, store = workspace
+    store.put(LOCAL_SCOPE, 'settings', 'weekly_target', {'limit': 140})
     route = 'ats_board_seed'
     monkeypatch.setattr(Demo, 'boards', lambda *_: [f'board-{i}' for i in range(15)])
     title = 'Data Analyst'
@@ -622,8 +623,8 @@ def test_saved_searches_keep_independent_pools_feedback_and_review_capacity(work
     assert client.get('/finder/searches').json() == [full, part]
     full_query, part_query = ({'search_id': search['id']} for search in (full, part))
     assert client.get('/finder/criteria', params={'search_id': 'missing'}).status_code == 404
-    assert client.put('/apply-deck/weekly-target', params=full_query, json={'limit': 2}).is_success
-    assert client.put('/apply-deck/weekly-target', params=part_query, json={'limit': 3}).is_success
+    assert client.put('/apply-deck/weekly-target', params=full_query, json={'limit': 28}).is_success
+    assert client.put('/apply-deck/weekly-target', params=part_query, json={'limit': 70}).is_success
 
     listings = [
         (1, 'Data Analyst', 'FullTime'),
@@ -649,7 +650,7 @@ def test_saved_searches_keep_independent_pools_feedback_and_review_capacity(work
         assert client.put('/finder/criteria', params=query, json=cfg).is_success
     first = client.post('/finder/runs', params=full_query).json()
     second = client.post('/finder/runs', params=part_query).json()
-    assert first['id'] != second['id'] and first['target_count'] == 4 and second['target_count'] == 6
+    assert first['id'] != second['id'] and first['target_count'] == 4 and second['target_count'] == 10
     assert client.post('/finder/runs', params=full_query).json()['id'] == first['id']
     assert client.post('/finder/runs', params=part_query).json()['id'] == second['id']
     assert tick(store) == tick(store) == (True, True)
@@ -662,7 +663,7 @@ def test_saved_searches_keep_independent_pools_feedback_and_review_capacity(work
     assert set(part_jobs) == {'Research Analyst', 'SQL Analyst', 'Reporting Analyst', 'Analytics Engineer'}
     first_deck = client.get('/apply-deck', params=full_query).json()
     second_deck = client.get('/apply-deck', params=part_query).json()
-    assert first_deck['weekly']['picked'] == 2 and second_deck['weekly']['picked'] == 3
+    assert first_deck['weekly']['picked'] == 3 and second_deck['weekly']['picked'] == 2
     first_ids = {card['finder_id'] for card in first_deck['cards']}
     second_ids = {card['finder_id'] for card in second_deck['cards']}
     assert first_ids.isdisjoint(second_ids)
@@ -672,7 +673,7 @@ def test_saved_searches_keep_independent_pools_feedback_and_review_capacity(work
     assert {row['finder_id'] for row in pipeline} == first_ids | second_ids
     assert {row['search_id'] for row in pipeline if row['finder_id'] in second_ids} == {part['id']}
     named_card = next(iter(second_ids))
-    assert client.get('/apply-deck', params={'card': named_card}).json()['weekly']['limit'] == 3
+    assert client.get('/apply-deck', params={'card': named_card}).json()['weekly']['limit'] == 70
     assert client.get(f'/apply-deck/{named_card}/detail').is_success
     assert not first_deck['submit_enabled'] and not second_deck['submit_enabled']
 
@@ -694,7 +695,9 @@ def test_saved_searches_keep_independent_pools_feedback_and_review_capacity(work
     for queued in store.runs(LOCAL_SCOPE):
         if queued['agent'] == 'apply_deck':
             store.finish(LOCAL_SCOPE, queued['id'], 'interrupted', {})
-    maintain_pools(store, at=datetime.now(timezone.utc) + timedelta(days=8))
+    assert client.get('/finder/runs/latest', params=part_query).json()['status'] == 'queued'
+    assert tick(store) == (True, True)
+    maintain_pools(store, at=datetime.now(timezone.utc) + timedelta(days=1))
     closed.add(2)
     for query, initial in ((full_query, first), (part_query, second)):
         latest = client.get('/finder/runs/latest', params=query).json()
@@ -705,8 +708,8 @@ def test_saved_searches_keep_independent_pools_feedback_and_review_capacity(work
     assert store.all(LOCAL_SCOPE, 'submission_attempt') == []
 
 
-@pytest.mark.parametrize('period,limit', [('day', 14), ('week', 2)])
-def test_verified_pool_refills_only_below_pace_and_refreshes_weekly(workspace, configured, monkeypatch, period, limit):
+@pytest.mark.parametrize('period,limit', [('day', 28), ('week', 22)])
+def test_verified_pool_refills_only_below_pace_and_refreshes_daily(workspace, configured, monkeypatch, period, limit):
     from datetime import timedelta
 
     from career_agent.finder.freehire import Freehire, opening
@@ -718,7 +721,7 @@ def test_verified_pool_refills_only_below_pace_and_refreshes_weekly(workspace, c
     def search(self, query, criteria, budget):
         calls.append(criteria.rule_profile.locations.tiers)
         remote = criteria.remote_ok
-        ids = [6, 4, 5, 7, 8, 9, 10] if remote else [3, 1, 2]
+        ids = [6, 4, 5, 7, 8, 9, 10, 11, 12] if remote else [3, 1, 2]
         jobs = [opening(dict(company=f'Company {i}', title='Data Analyst', work_mode='remote' if remote else 'hybrid',
                              location='Remote - US' if remote else 'Chicago, IL', countries=['us'],
                              posted_at=f'2026-01-{20-i:02}', source='greenhouse', external_id=f'board{i}:{i}',
@@ -753,29 +756,32 @@ def test_verified_pool_refills_only_below_pace_and_refreshes_weekly(workspace, c
     assert calls == [[['chicago_il']], [['remote_us']]]
     assert sorted(probes) == [1, 2, 3, 4, 5]
     assert [j['company'] for j in backlog()] == [f'Company {i}' for i in [2, 3, 4, 5]]
+    maintain_pools(store)
+    assert latest()['status'] == 'completed'
     for job in backlog()[:3]:
-        assert latest()['status'] == 'completed'
         assert client.post(f"/finder/jobs/{job['id']}/feedback", json={'feedback': 'no'}).is_success
     queued = latest()
     assert queued['status'] == 'queued' and queued['pool_count'] == 1
     maintain_pools(store)
     assert latest()['id'] == queued['id']
     assert tick(store) == (True, True)
+    assert latest()['outcome']['saved'] == 3
     assert {j['company'] for j in backlog()} == {f'Company {i}' for i in [5, 6, 7, 8]}
 
     closed.add(5)
     probes.clear()
-    maintain_pools(store, at=datetime.now(timezone.utc) + timedelta(days=6))
+    maintain_pools(store)
     assert latest()['status'] == 'completed'
-    maintain_pools(store, at=datetime.now(timezone.utc) + timedelta(days=8))
+    maintain_pools(store, at=datetime.now(timezone.utc) + timedelta(days=1))
     assert latest()['status'] == 'queued'
     assert tick(store) == (True, True)
-    assert {5, 6, 7, 8, 9} <= set(probes)
+    assert {5, 6, 7, 8, 9, 10, 11, 12} <= set(probes)
     assert {j['company'] for j in backlog()} == {f'Company {i}' for i in [6, 7, 8, 9]}
-    assert latest()['pool_count'] == 4 and latest()['outcome']['saved'] == 1
+    assert latest()['pool_count'] == 4 and latest()['outcome']['saved'] == 4
 
 
-def test_interviewed_search_discovers_fresh_jobs_daily_even_with_full_pool(workspace, configured, monkeypatch):
+@pytest.mark.parametrize('limit,pace,interviewed', [(400, 58, True), (400, 58, False), (70, 10, False), (1, 1, False)])
+def test_search_discovers_fresh_jobs_daily_even_with_full_pool(workspace, configured, monkeypatch, limit, pace, interviewed):
     from datetime import timedelta
 
     from career_agent.finder.freehire import Freehire, opening
@@ -784,8 +790,9 @@ def test_interviewed_search_discovers_fresh_jobs_daily_even_with_full_pool(works
     client, store = workspace
     scope = LOCAL_SCOPE
     instant = datetime.now(timezone.utc)
-    store.put(scope, 'settings', 'finder_profile', {'criteria': {}})
-    store.put(scope, 'settings', 'weekly_target', {'period': 'week', 'limit': 400})
+    if interviewed:
+        store.put(scope, 'settings', 'finder_profile', {'criteria': {}})
+    store.put(scope, 'settings', 'weekly_target', {'period': 'week', 'limit': limit})
     assert client.put('/finder/criteria', json=dict(custom_roles=['Data Analyst'], include_adjacent=False,
                                                   routes=['freehire_search'], workplace=['Remote'])).is_success
     assert not client.get('/apply-deck').json()['submit_enabled']
@@ -793,8 +800,8 @@ def test_interviewed_search_discovers_fresh_jobs_daily_even_with_full_pool(works
 
     def search(self, query, criteria, budget):
         jobs = []
-        for i in range(120):
-            key = 120 * phase + i
+        for i in range(60):
+            key = 60 * phase + i
             age = i % 3 if phase else 3
             posted = (instant - timedelta(days=age)).date().isoformat()
             jobs.append(opening(dict(company=f'Example {key}', title='Data Analyst', work_mode='remote',
@@ -810,11 +817,14 @@ def test_interviewed_search_discovers_fresh_jobs_daily_even_with_full_pool(works
     def latest():
         return client.get('/finder/runs/latest').json()
 
-    maintain_pools(store, at=instant)
+    if interviewed:
+        maintain_pools(store, at=instant)
+    else:
+        assert client.post('/finder/runs').is_success
     first = latest()
-    assert first['status'] == 'queued' and first['target_count'] == 115
+    assert first['status'] == 'queued' and first['target_count'] == pace
     assert tick(store) == (True, True)
-    assert latest()['outcome']['saved'] == latest()['pool_count'] == 115
+    assert latest()['outcome']['saved'] == latest()['pool_count'] == pace
     maintain_pools(store, at=instant)
     assert latest()['id'] == first['id']
 
@@ -827,9 +837,10 @@ def test_interviewed_search_discovers_fresh_jobs_daily_even_with_full_pool(works
     second = latest()
     assert second['id'] != first['id'] and second['status'] == 'queued'
     assert tick(store) == (True, True)
-    assert latest()['outcome']['saved'] == latest()['pool_count'] == 115
+    assert latest()['outcome']['saved'] == latest()['pool_count'] == pace
     rows = client.get('/finder/backlog').json()
-    assert len(rows) == 115 and all(int(row['company'].split()[-1]) >= 120 for row in rows)
+    assert len(rows) == pace and all(int(row['company'].split()[-1]) >= 60 for row in rows)
     ages = [row['posted_at'] for row in rows]
     assert ages == sorted(ages, reverse=True)
+    maintain_pools(store, at=tomorrow)
     assert sum(run['agent'] == 'finder' for run in store.runs(scope)) == 2
