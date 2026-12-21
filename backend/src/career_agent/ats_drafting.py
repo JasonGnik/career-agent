@@ -382,6 +382,9 @@ def outside_applicant_section(field):
     section = field.section.strip()
     if not section or _APPLICANT_SECTION.fullmatch(section):
         return False
+    if field.type in ('boolean', 'single_select', 'multi_select') and re.search(
+            r'\bpartner (?:acknowledg[e]?ment|consent)\b', section, re.I):
+        return False
     if field.name.startswith('_systemfield_') and not _OTHER_PERSON.search(section):
         return False
     if re.fullmatch(r'salary(?: [a-z]{2,3})?', normalize(section)) and residence_key(field.label):

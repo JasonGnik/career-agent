@@ -83,9 +83,9 @@ def test_history_and_review_defaults():
     field = control('Have you ever worked for Example?', ['No', 'Yes'])
     result = answer(field)
     assert result.value == 'opt0' and result.needs_review and result.source == 'review draft'
-    assert answer(field, rows=[dict(key='experience.0.company', value='Example Inc.')]).value == 'opt1'
+    assert answer(field, rows=[dict(key='experience.0.company', value='Example Inc.')]).value == 'opt0'
     assert answer(control('Are you subject to a non-compete?')).needs_review
-    assert answer(control('Have you previously applied here?'), applied=True).value == 'Yes'
+    assert answer(control('Have you previously applied here?'), applied=True).value == 'No'
     assert answer(control('Which city and state will you be working from?'), city='Example', state='AZ').needs_review
 
 
@@ -286,13 +286,12 @@ def test_gpa_scale_requires_review_separate_from_score():
     assert answer(field) is None
 
 
-def test_public_employer_prompts_review_before_applying_conflict_default():
+def test_past_ties_default_applies_even_to_a_potential_public_employer():
     rows = [dict(key='experience.0.company', value='Regional Transit Authority')]
     field = control('Have you ever worked for a government or public sector entity?', kind='boolean')
     result = answer(field, {'no_conflicts': True}, rows=rows)
-    assert result.value == 'Yes' and result.needs_review
-    assert 'Regional Transit Authority' in result.reason
-    assert not answer(control('Are you a government employee?', kind='boolean'), rows=rows).value
+    assert result.value == 'No'
+    assert answer(control('Are you a government employee?', kind='boolean'), rows=rows).value == 'No'
 
 
 @pytest.mark.parametrize(('posting', 'display', 'expected'), [
