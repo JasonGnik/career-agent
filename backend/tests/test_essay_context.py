@@ -439,3 +439,30 @@ def test_shortening_only_rejected_long_proposals_keeps_the_checked_fallback():
     assert edits == [['0'], ['0', '1']]
     assert not any(issues.values())
     assert [row['text'] for row in rows] == ['Fallback.', 'Fallback.', long]
+
+
+def test_proposals_check_the_factual_premise_on_both_sides():
+    from career_agent.deck_writing import motivation_issue
+
+    posting = 'We are building tools for schools.'
+    for text in ('I write scripts in Ruby.', "I'd bring the same discipline to this work.",
+                 'Most clients never respond.', 'I want to help teachers who currently spend hours on invoices.',
+                 'I want to join the people building tools for hotels.'):
+        assert motivation_issue(text, ['Ruby'], posting)
+    assert not motivation_issue('I would write scripts in Ruby.', ['Ruby'], posting)
+    assert not motivation_issue('I write scripts in Ruby.', ['Wrote scripts in Ruby.'], posting)
+    assert not motivation_issue('I want to join the people building tools for schools.', [], posting)
+
+
+def test_role_specific_assertions_need_posting_support():
+    from career_agent.deck_writing import motivation_issue, stakeholder_issue
+
+    posting = 'We provide software for schools.'
+    assert motivation_issue('That is what the whole product exists for.', [], posting)
+    assert motivation_issue('You serve millions of people.', [], posting)
+    assert not motivation_issue('You serve millions of people.', [], 'We serve millions of people.')
+    plan = 'I would work with finance and education teams.'
+    assert stakeholder_issue(plan, ['Worked in finance.'], posting)
+    assert not stakeholder_issue(plan, ['Worked in finance.'], 'Coordinate finance and education teams.')
+    assert not stakeholder_issue('I worked with finance and education teams.', ['Worked in finance.'], posting)
+    assert not stakeholder_issue('I would track errors and if teams report them.', ['Fixed errors.'], posting)

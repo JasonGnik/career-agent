@@ -231,6 +231,51 @@ UNSOURCED_HISTORY = re.compile(
     r"\b|\bi(?:['’]ve| have) (?:[a-z]+ed|been|done|built|led|seen)\b|\bmy (?:previous|current|last) (?:role|job)\b", re.I)
 
 
+def stakeholder_issue(text, quotes, posting):
+    prior = set(re.findall(r'\w+', ' '.join(quotes).casefold()))
+    current = set(re.findall(r'\w+', posting.casefold()))
+    for line in sentence_texts(text):
+        if not re.search(r"\b(?:would|will|if I|I['’]d)\b", line, re.I):
+            continue
+        groups = re.finditer(r'\b(\w+(?:, \w+)*,? and \w+) (?:stakeholders|departments|teams)\b', line, re.I)
+        for group in groups:
+            terms = set(re.findall(r'\w+', group[1].casefold())) - {'and'}
+            if terms & {'the', 'if', 'our', 'your', 'their', 'its', 'all'}:
+                continue
+            if (terms & prior) - current:
+                return 'Do not assume the same stakeholder groups are involved in this role.'
+    return ''
+
+
+def motivation_issue(text, quotes, posting):
+    """A proposed next step can still contain a factual premise about either side."""
+    if match := re.search(
+            r'\b(?:(?:faster|slower|better|worse|more|less) than (?:most|other|all) \w+'
+            r'|(?:thousands|millions|billions) of (?:people|users|customers|clients)'
+            r'|(?:the )?(?:whole|entire) (?:business|company|product|platform) (?:exists|depends|relies)'
+            r'|(?:would|could|will) finally \w+)\b', text, re.I):
+        if match[0].casefold() not in posting.casefold():
+            return 'Avoid unsourced market comparisons, scale or implied shortcomings.'
+    for line in sentence_texts(text):
+        if (re.search(r'\b(?:is|are|makes? it) (?:easier|harder|cheaper|faster|slower|safer|more costly)\b', line, re.I)
+                and not re.search(r'\b(?:if|could|may|might|would)\b', line, re.I)):
+            return 'Make the comparison conditional and explain the assumption.'
+        if match := re.match(r'I (?:write|build|design|implement|manage|develop|maintain|run|use) '
+                             r'(?:\w+ ){1,4}(?:in|with|using) (\w+)', line):
+            if not any(match[1].casefold() in q.casefold() and len(q.split()) > 2 for q in quotes):
+                return 'A listed skill does not establish a work practice. Describe a future use instead.'
+        if re.search(r"\b(?:carry|bring|apply|transfer) (?:that|the) same (?:\w+ )?(?:care|skill|habit|discipline|approach)"
+                     r"|\b(?:standard|approach|practice) I(?:['’]ve| have) (?:worked|used|followed)\b", line, re.I):
+            return 'Describe the future action without implying that it was part of a previous project.'
+        if match := re.search(r'\b(?:who currently \w+ \w+|(?:most|many|all) \w+ (?:never|always) \w+)\b', line, re.I):
+            if match[0].casefold() not in posting.casefold():
+                return 'Do not assume current behavior. Describe a possible situation without generalizing.'
+        if match := re.search(r'\b(?:building|providing|selling|developing) (?:software|tools|products|services) for (\w+)', line, re.I):
+            if match[1].casefold().rstrip('s') not in posting.casefold():
+                return 'Name only customers or markets that the employer identifies.'
+    return ''
+
+
 def restore_bounds(text, quotes):
     # A plus sign includes the boundary. Restore it only for the same measured object.
     def original(match):
@@ -531,11 +576,10 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
             quoted = [evidence[k]['quote'] for k in ids]
             if re.search(r"\b(?:the|your) (?:job )?(?:posting|job description)\b", text, re.I):
                 return 'Speak to the hiring manager directly without referring to the job description.'
-            if target in motivations:
-                for line in sentence_texts(text):
-                    if (re.search(r'\b(?:is|are|makes? it) (?:easier|harder|cheaper|faster|slower|safer|more costly)\b', line, re.I)
-                            and not re.search(r'\b(?:if|could|may|might|would)\b', line, re.I)):
-                        return 'Make the comparison conditional and explain the assumption.'
+            if issue := stakeholder_issue(text, quoted, description):
+                return issue
+            if target in motivations and (issue := motivation_issue(text, quoted, description)):
+                return issue
             if issue := narrative_issue(question, text, quoted):
                 if issue == PROJECT_SCOPE:
                     repairable.add(target)
