@@ -61,10 +61,6 @@ class Login:
     refresh: str | None
 
 
-class ConfirmationRequired(Exception):
-    pass
-
-
 class Supabase:
     def __init__(self, url, publishable_key, transport=None, *, test=False):
         loopback = test and httpx.URL(url).host == '127.0.0.1'
@@ -93,41 +89,23 @@ class Supabase:
         if result.status_code == 429:
             raise HTTPException(429, 'Too many attempts. Wait a minute, then retry.')
         if path.startswith('/auth/'):
-            if path.endswith('grant_type=password') and b'email_not_confirmed' in result.content:
-                raise ConfirmationRequired
-            if path.endswith('/verify'):
-                raise HTTPException(400, 'Invalid or expired code. Request a new code and try again.')
-            raise HTTPException(401, 'Check your email, password and email confirmation.')
+            if path.endswith('/signup'):
+                raise HTTPException(400, 'Could not create this account. If you already have one, sign in.')
+            raise HTTPException(401, 'Incorrect email or password.')
         raise HTTPException(503, 'Supabase could not access your private profile. Retry or check storage limits.')
 
     async def authenticate(self, action, body):
-        email, password, code = body.get('name'), body.get('password'), body.get('token')
+        email, password = body.get('name'), body.get('password')
         if not isinstance(email, str) or '@' not in email or len(email) > 254:
             raise HTTPException(400, 'Enter your email address.')
-        if action in ('register', 'login', 'reset') and (not isinstance(password, str) or not 12 <= len(password) <= 256):
+        if not isinstance(password, str) or not 12 <= len(password) <= 256:
             raise HTTPException(400, 'Enter a password of at least 12 characters.')
-        if action == 'resend':
-            await self.request('POST', '/auth/v1/resend', json={'email': email, 'type': 'signup'})
-            return
-        if action == 'recover':
-            await self.request('POST', '/auth/v1/recover', json={'email': email})
-            return
-        if action in ('verify', 'reset'):
-            if not isinstance(code, str) or not code.isdigit() or len(code) > 16:
-                raise HTTPException(400, 'Enter the code from your email.')
-            kind = 'recovery' if action == 'reset' else 'email'
-            result = await self.request('POST', '/auth/v1/verify', json={'email': email, 'token': code, 'type': kind})
-        else:
-            path = 'signup' if action == 'register' else 'token?grant_type=password'
-            result = await self.request('POST', '/auth/v1/' + path, json={'email': email, 'password': password})
+        path = 'signup' if action == 'register' else 'token?grant_type=password'
+        result = await self.request('POST', '/auth/v1/' + path, json={'email': email, 'password': password})
         auth = result.json()
         bearer = auth.get('access_token')
         if not bearer:
-            raise ConfirmationRequired
-        if action == 'reset':
-            await self.request('PUT', '/auth/v1/user', bearer, json={'password': password})
-            await self.request('POST', '/auth/v1/logout?scope=local', bearer)
-            return
+            raise HTTPException(503, 'Could not start a session. Try signing in again.')
         user = (await self.request('GET', '/auth/v1/user', bearer)).json()
         return Login(str(UUID(user['id'])), user.get('email', email), bearer, secrets.token_hex(16),
                      time.monotonic() + min(3600, int(auth['expires_in'])), auth.get('refresh_token'))
