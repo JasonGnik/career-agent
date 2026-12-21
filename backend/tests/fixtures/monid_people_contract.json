@@ -2,7 +2,10 @@
   "provenance": "Synthetic responses from the public Monid Run schema and sft endpoint documentation. No authenticated API response was captured.",
   "sources": [
     "https://monid.ai/docs/guide/quickstart-api.md",
-    "https://monid.ai/lp/free-people-api"
+    "https://monid.ai/lp/free-people-api",
+    "https://monid.ai/docs/api-reference/runs/start-an-endpoint-run.md",
+    "https://monid.ai/free-linkedin-scraper",
+    "https://monid.ai/blog/guides/linkedin-employee-search"
   ],
   "calls": {
     "/free/linkedin/search": {
@@ -50,7 +53,7 @@
               "headline": "Backend and platform hiring",
               "company": "Example Studio",
               "location": "Chicago",
-              "linkedinUrl": "https://www.linkedin.com/in/platform-placeholder"
+              "profile_url": "https://www.linkedin.com/in/platform-placeholder"
             }
           ]
         },
@@ -67,7 +70,13 @@
             "value": 0,
             "unit": "MICRO_DOLLAR"
           }
-        }
+        },
+        "cost": {
+          "currency": "USD",
+          "value": 0
+        },
+        "createdAt": "2026-12-16T13:00:00.000Z",
+        "completedAt": "2026-12-16T13:00:01.000Z"
       }
     },
     "/free/linkedin/enrich": {

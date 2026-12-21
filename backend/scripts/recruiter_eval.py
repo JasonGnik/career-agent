@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 import time
 
 import httpx
@@ -76,7 +77,8 @@ def execute(cases, client, *, offline):
         started = time.monotonic()
         job_ids = [str(i) for i in range(len(cases))]
         for job_id, case in zip(job_ids, cases, strict=True):
-            enqueue(store, SCOPE, job_id, case['job'])
+            with patch.dict(os.environ, MONID_API_KEY='evaluation-only'):
+                enqueue(store, SCOPE, job_id, case['job'])
         api = MonidPeople(client)
         for _ in range(len(cases) * 12):
             if not offline:

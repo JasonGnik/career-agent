@@ -98,6 +98,15 @@ def exchange(client_id, data, refresh_token=None):
     return {'access_token': access, 'refresh_token': refresh, 'expires_at': time() + seconds}
 
 
+def monid_connected(root):
+    if os.getenv('CAREER_ISOLATED_PROFILE') == '1':
+        return False
+    if environment_key():
+        return True
+    saved = saved_credential(root)
+    return bool(valid_token(saved.get('key')) or (oauth_config() and saved.get('workspace_id') and saved.get('refresh_token')))
+
+
 def monid_headers(data_dir):
     """Resolve a server-only credential. Refresh rotating tokens before use."""
     if key := environment_key():
@@ -166,9 +175,8 @@ def monid_connection_router(root):
 
     @router.get('')
     def state():
-        saved = saved_credential(root)
         managed = bool(environment_key()) or os.getenv('CAREER_CONFIG_ENV_ONLY') == '1'
-        connected = bool(environment_key() or saved.get('key') or (oauth_config() and saved.get('workspace_id')))
+        connected = monid_connected(root)
         with flow_lock:
             choices = workspace_choice[2] if workspace_choice and workspace_choice[0] > time() else []
         return {'connected': connected, 'managed': managed,

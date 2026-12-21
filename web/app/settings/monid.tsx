@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowUpRight, ContactRound } from 'lucide-react';
 import { api } from '../api';
+import { preferencesPath, saveOutreach, type LookupPreferences } from '../recruiters/toggle';
 
 type Connection = {
   connected: boolean;
@@ -10,14 +11,6 @@ type Connection = {
 };
 
 const endpoint = '/settings/monid';
-const preferencesPath = '/recruiters/preferences';
-
-type LookupPreferences = {
-  enabled: boolean;
-  shared_background: boolean;
-  job_limit: number;
-  available: boolean;
-};
 
 export function Monid() {
   const [connection, setConnection] = useState<Connection>();
@@ -55,15 +48,12 @@ export function Monid() {
     }
   }
 
-  function savePreferences(changes: Partial<Pick<LookupPreferences, 'enabled' | 'shared_background'>>) {
+  function savePreferences(changes: Partial<Pick<LookupPreferences, 'enabled' | 'shared_background' | 'verify_work_email'>>) {
     if (!preferences) return;
-    const { enabled, shared_background } = preferences;
     setPreferences({ ...preferences, ...changes });
     void act(async () => {
       try {
-        setPreferences(await api<LookupPreferences>(preferencesPath, {
-          method: 'PUT', body: JSON.stringify({ enabled, shared_background, ...changes }),
-        }));
+        setPreferences(await saveOutreach({ ...preferences, ...changes }));
       } catch (cause) {
         setPreferences(preferences);
         throw cause;
@@ -83,7 +73,7 @@ export function Monid() {
 
   return <section id="monid" className="settings-panel" aria-labelledby="monid-title">
     <h2 id="monid-title"><ContactRound size={22} aria-hidden /> Monid</h2>
-    <p>Monid finds recruiters and hiring managers, their LinkedIn profiles, and work emails it can verify. Career Agent uses Monid’s free tools only.</p>
+    <p>Choose Yes in Review or Finder to look for a recruiter on LinkedIn. Copy the draft from Tracker when you’re ready. Career Agent never sends it.</p>
     {connection && <strong className={connection.connected ? 'connected' : ''} aria-live="polite">
       {connection.connected ? 'Monid connected' : 'Monid disconnected'}
     </strong>}
@@ -128,7 +118,9 @@ export function Monid() {
       <label><input type="checkbox" role="switch" checked={preferences.enabled}
         disabled={!connection?.connected && !preferences.enabled}
         onChange={event => savePreferences({ enabled: event.target.checked })} /> Find recruiters for jobs I say Yes to</label>
-      <p>Up to {preferences.job_limit} jobs a day, using free lookups. The daily limits reset at midnight UTC.</p>
+      <p>{preferences.searches_used} of {preferences.search_limit} free searches used today. The limit resets at 00:00 UTC. These optional checks use extra free calls.</p>
+      <label><input type="checkbox" checked={preferences.verify_work_email} disabled={!preferences.enabled || !connection?.connected}
+        onChange={event => savePreferences({ verify_work_email: event.target.checked })} /> Check for a verified work email</label>
       <label><input type="checkbox" checked={preferences.shared_background} disabled={!preferences.enabled || !connection?.connected}
         onChange={event => savePreferences({ shared_background: event.target.checked })} /> Show people with shared background</label>
       {preferences.shared_background && <p>Monid can look for people at the company who share your school or a past employer.</p>}
