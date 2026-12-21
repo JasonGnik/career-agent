@@ -501,6 +501,21 @@ def test_model_drafts_are_checked_and_remain_in_review(store, monkeypatch):
         decide(store, SCOPE, 1, action='accept', version=reviewed['version'], anyway=True)
     assert not store.claim()
 
+    # A transient failure during an upgrade must preserve the earlier answer and evidence.
+    card = store.get(SCOPE, 'apply_card', 'finder-1')
+    card['answer_draft_version'] -= 1
+    store.put(SCOPE, 'apply_card', card['id'], card)
+
+    def failed(*args, **kwargs):
+        raise RuntimeError('Provider unavailable')
+
+    monkeypatch.setattr('career_agent.apply_deck.write_materials', failed)
+    assert draft_card_answers(store, SCOPE, 1)['draftable'] == 2
+    refreshed = store.get(SCOPE, 'apply_card', card['id'])
+    assert refreshed['answers'][question] == card['answers'][question]
+    assert refreshed['citations'] == [c for c in card['citations'] if c['target'] != unsupported]
+    assert not draft_card_answers(store, SCOPE, 1)['draftable']
+
 
 @pytest.mark.parametrize('required', [False, True])
 def test_opening_card_drafts_prose_independently_of_review_flag(store, monkeypatch, required):
