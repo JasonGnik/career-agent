@@ -11,6 +11,7 @@ await db.exec(`
   create role authenticated;
   create schema auth;
   create table auth.users(id uuid primary key);
+  create table auth.identities(user_id uuid references auth.users, provider text);
   insert into auth.users values ('${alice}'), ('${bob}');
   create function auth.uid() returns uuid language sql stable as
     $$ select current_setting('test.uid')::uuid $$;
@@ -22,6 +23,13 @@ await db.exec(`
   grant select, insert, update, delete on storage.objects to authenticated;
 `);
 await db.exec(await readFile(new URL('./migrations/202612140001_profiles.sql', import.meta.url), 'utf8'));
+const identity = (id, provider) => db.exec(`insert into auth.identities values ('${id}', '${provider}')`);
+await identity(alice, 'email');
+await db.exec(await readFile(new URL('./migrations/202612210001_single_identity.sql', import.meta.url), 'utf8'));
+await identity(bob, 'google');
+await assert.rejects(identity(alice, 'google'), /original sign-in method/);
+await assert.rejects(identity(bob, 'email'), /original sign-in method/);
+console.log('Blocked same-user linking in both directions.');
 await db.exec('set role authenticated');
 const write = id => db.exec(`insert into public.profile_snapshots(user_id,sha256,counts) values ('${id}','${hash}','{}')`);
 const upload = id => db.exec(`insert into storage.objects values ('career-profiles','${id}/${hash}.careerprofile')`);
