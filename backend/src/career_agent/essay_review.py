@@ -131,6 +131,17 @@ def verify_details(call, rows, posting, facts, issues, repairable):
             issues[i] = checks[0].comparison or 'An unsupported claim remains in the answer.'
 
 
+DAILY = Step('draft_apply_answers', Responses,
+    """What would make an ordinary day in this job satisfying? Write as the applicant.
+Start with "I'd look forward to" followed by a specific small success. Tell the person reading
+exactly what someone could do afterwards. Explain why that change would make the work rewarding.
+Stay with the same example in three plain sentences, unless asked for a different length.
+Write confidently in the conditional. Cut probably, I think, invented dialogue, slogans and hedges.
+No claims about present preferences, history, employer practices or what users normally do.
+No biography, job summary or closing pitch. Leave fact_ids empty.""",
+    None, 1000, 'structured_writing', 'CAREER_COVER_MODEL')
+
+
 INTEREST = Step('draft_apply_answers', Responses,
     """Draft an application answer as the applicant. The question asks why I want to do this work.
 Use the profile as background only. Return an empty fact_ids array. Write a proposal, not a bio.
