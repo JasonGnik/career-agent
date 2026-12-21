@@ -137,7 +137,7 @@ def main():
     args = parser.parse_args()
     dataset = json.loads(args.labels.read_text()) if args.labels else None
     if args.live:
-        cases = dataset['cases'] if dataset else [{'job': {'company': 'Ashby', 'title': 'Software Engineer'}}]
+        cases = dataset['cases'] if dataset else [{'job': {'company': 'Ashby', 'company_url': 'https://www.ashbyhq.com', 'title': 'Software Engineer'}}]
         key = os.getenv('MONID_API_KEY') or getpass('Paste your Monid connection code: ').strip()
         if not key:
             raise SystemExit('A Monid connection code is required.')

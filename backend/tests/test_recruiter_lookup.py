@@ -12,7 +12,7 @@ from career_agent.recruiter_ranking import verified_email
 from career_agent.store import Store, now
 
 SCOPE = 'local-candidate'
-JOB = {'company': 'Example Studio', 'title': 'Backend Platform Engineer', 'location': 'Chicago, IL'}
+JOB = {'company': 'Example Studio', 'company_url': 'https://www.example.test/', 'title': 'Backend Platform Engineer', 'location': 'Chicago, IL'}
 URL = 'https://www.linkedin.com/in/platform-placeholder'
 OTHER_URL = 'https://www.linkedin.com/in/recruiter-placeholder'
 FIXTURE = Path(__file__).parent / 'fixtures' / 'monid_people_contract.json'
@@ -86,7 +86,7 @@ def test_lookup_ranks_relevant_employer_checks_profile_and_reuses_queries(tmp_pa
     worker = RecruiterWorker(store, SCOPE)
     with api_for(transport) as client:
         api = MonidPeople(client)
-        for _ in range(6):
+        for _ in range(4):
             assert worker.tick(api)
         assert not worker.tick(api)
         with pytest.raises(ValueError, match='approved free people endpoint'):
@@ -95,10 +95,10 @@ def test_lookup_ranks_relevant_employer_checks_profile_and_reuses_queries(tmp_pa
     for i in (1, 2):
         result = lookup_view(store, SCOPE, i)
         assert result['status'] == 'found'
-        lead, second = result['contacts']
-        assert lead['linkedin_url'] == URL and second['linkedin_url'] == OTHER_URL
+        lead, = result['contacts']
+        assert lead['linkedin_url'] == URL
         assert lead['verified_email'] == 'taylor@example.test'
-        assert lead['confidence'] == 'likely' and second['confidence'] == 'possible'
+        assert lead['confidence'] == 'likely'
         assert 'Monid reports this work email as verified.' in lead['evidence']
 
 
@@ -123,7 +123,7 @@ def test_reroutes_from_stale_employer_to_hiring_manager(tmp_path):
                 return envelope(endpoint, {'name': 'First Fixture', 'currentTitle': 'Technical Recruiter',
                                            'currentCompany': 'Rest of the World'})
             return envelope(endpoint, {'name': 'Manager Fixture', 'currentTitle': 'Backend Engineering Manager',
-                                       'currentCompany': JOB['company'], 'linkedinUrl': manager_url})
+                                       'currentCompany': JOB['company'], 'companyDomain': 'example.test', 'linkedinUrl': manager_url})
         return envelope(endpoint, status=404)
 
     worker = RecruiterWorker(store, SCOPE)
@@ -151,7 +151,7 @@ def test_shared_background_requires_opt_in_and_profile_evidence(tmp_path):
                                         'linkedinUrl': OTHER_URL}])
         if endpoint == PROFILE and inputs['url'] == OTHER_URL:
             return envelope(endpoint, {'name': 'Alumni Fixture', 'currentTitle': 'Designer', 'currentCompany': JOB['company'],
-                                       'education': [{'school': 'Example Polytechnic'}]})
+                                       'companyDomain': 'example.test', 'education': [{'school': 'Example Polytechnic'}]})
         return envelope(endpoint, status=404)
 
     worker = RecruiterWorker(store, SCOPE)
@@ -332,7 +332,12 @@ def test_search_once_per_company_across_restarts_draft_per_job(tmp_path):
     calls = []
     recording = json.loads(FIXTURE.read_text())['calls'][SEARCH]
     def transport(request):
-        calls.append(request_payload(request))
+        endpoint, body = request_payload(request)
+        calls.append((endpoint, body))
+        if endpoint == PROFILE:
+            profile = next(person for person in recording['response']['output']['people']
+                           if (person.get('linkedinUrl') or person.get('profile_url')) == body['url'])
+            return envelope(PROFILE, {**profile, 'companyDomain': 'example.test'})
         return httpx.Response(200, json=recording['response'])
 
     with api_for(transport) as client:
@@ -341,11 +346,12 @@ def test_search_once_per_company_across_restarts_draft_per_job(tmp_path):
             enqueue(store, SCOPE, i, job)
             worker = RecruiterWorker(store, SCOPE)
             assert worker.tick(MonidPeople(client))
+            assert worker.tick(MonidPeople(client))
             assert not worker.tick(MonidPeople(client))
-    assert calls == [(SEARCH, recording['input'])]
+    assert calls == [(SEARCH, recording['input']), (PROFILE, {'url': URL}), (PROFILE, {'url': OTHER_URL})]
     first, second = (lookup_view(store, SCOPE, key) for key in (0, 1))
     assert first['cost_usd'] == second['cost_usd'] == 0
-    assert first['calls'] == 1 and second['calls'] == 0
+    assert first['calls'] == 2 and second['calls'] == 1
     assert first['contacts'][0]['linkedin_url'] == URL
     assert second['contacts'][0]['linkedin_url'] == OTHER_URL
     draft = first['contacts'][0]['draft']
@@ -366,20 +372,25 @@ def test_cap_blocks_new_searches_but_cached_contacts_still_work(tmp_path):
     calls = []
     def transport(request):
         calls.append(request_payload(request))
+        if calls[-1][0] == PROFILE:
+            return envelope(PROFILE, {'name': 'Quinn Fixture', 'title': 'Engineering Manager',
+                                      'company': JOB['company'], 'companyDomain': 'example.test'})
         return envelope(SEARCH, {'people': [{'name': 'Quinn Fixture', 'title': 'Engineering Manager',
                                             'company': JOB['company'], 'profile_url': URL}]})
     with api_for(transport) as client:
         for i, job in enumerate([JOB, JOB, {**JOB, 'company': 'Second Company'}]):
             enqueue(store, SCOPE, i, job)
             assert worker.tick(MonidPeople(client))
-        assert len(calls) == 1
+            if i < 2:
+                assert worker.tick(MonidPeople(client))
+        assert len(calls) == 2
         assert lookup_view(store, SCOPE, 1)['contacts'][0]['kind'] == 'hiring_manager'
         waiting = lookup_view(store, SCOPE, 2)
         assert waiting['status'] == 'waiting' and 'midnight UTC' in waiting['message']
         assert not worker.tick(MonidPeople(client))
         stamp += 15
         assert worker.tick(MonidPeople(client))
-        assert len(calls) == 2
+        assert len(calls) == 3
 
 
 @pytest.mark.parametrize('field', ['cost', 'actualCost', 'reportedCost'])
@@ -403,3 +414,125 @@ def test_nonzero_reported_cost_is_recorded_and_stops_further_calls(tmp_path, fie
     first = lookup_view(store, SCOPE, 0)
     assert first['status'] == 'error' and first['cost_usd'] == 0.0005
     assert lookup_view(store, SCOPE, 1)['calls'] == 0
+
+
+def test_manual_lookup_is_scoped_deduplicated_and_independent_of_decisions(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from career_agent.api import create_app
+
+    store = Store(tmp_path)
+    client = TestClient(create_app(tmp_path))
+    store.put(SCOPE, 'apply_card', 'finder-8', {'finder_id': 8, 'job': JOB, 'status': 'ready'})
+    store.put('another-workspace', 'application', 'hidden', {'job': JOB})
+    store.put(SCOPE, 'application', 'historic', {'job': JOB, 'status': 'submitted'})
+    assert client.post('/recruiters/hidden').status_code == 404
+    assert client.post('/recruiters/finder-8', json={'company': 'Injected'}).status_code == 422
+    assert client.post('/recruiters/finder-8').json()['status'] == 'queued'
+    assert client.post('/recruiters/finder-8').json()['job_id'] == '8'
+    assert len(client.get('/recruiters').json()) == 1
+    assert not client.get('/recruiters/preferences').json()['enabled']
+    assert client.post('/recruiters/historic').json()['status'] == 'queued'
+    assert store.get(SCOPE, 'apply_card', 'finder-8')['status'] == 'ready'
+    assert store.get(SCOPE, 'application', 'historic')['status'] == 'submitted'
+    assert not store.all(SCOPE, 'submission_attempt')
+    worker = RecruiterWorker(store, SCOPE)
+    with api_for(lambda req: envelope(request_payload(req)[0], status=404)) as provider:
+        assert worker.tick(MonidPeople(provider))
+        assert worker.tick(MonidPeople(provider))
+        assert not worker.tick(MonidPeople(provider))
+    assert [row['status'] for row in client.get('/recruiters').json()] == ['no_match', 'no_match']
+    monkeypatch.delenv('MONID_API_KEY')
+    assert client.post('/recruiters/historic').status_code == 409
+
+
+def test_missing_posting_identity_costs_no_calls_and_hides_legacy_drafts(tmp_path):
+    from fastapi.testclient import TestClient
+    from career_agent.api import create_app
+
+    store = connected(tmp_path)
+    client = TestClient(create_app(tmp_path))
+    job = dict(company='Example Studio', title='Engineer', url='https://jobs.ashbyhq.com/example-studio/123',
+               description='We partner with Other Company. Contact jobs@other.test.')
+    store.put(SCOPE, 'application', 'historic', {'job': job})
+    store.put(SCOPE, 'recruiter_lookup', 'application:historic',
+              dict(job_id='application:historic', company='Example Studio', job_title='Engineer', status='found', stage='email',
+                   ready_at=0, contacts=[{'draft': 'wrong company'}], shared_background=[{'name': 'wrong company'}]))
+    assert 'wrong company' not in client.get('/recruiters').text
+    assert not RecruiterWorker(store, SCOPE).tick(None)
+    path = '/recruiters/historic'
+    state = client.post(path).json()
+    assert state['status'] == 'needs_company' and not state['contacts']
+    assert not RecruiterWorker(store, SCOPE).tick(None)
+    assert client.post(path, json={'company_url': job['url']}).status_code == 422
+    assert client.post(path, json={'company_url': 'https://www.example.test'}).json()['status'] == 'queued'
+
+
+@pytest.mark.parametrize('domain', ['another.test', 'example.test.invalid', ''])
+def test_namesake_and_past_employer_cannot_earn_a_draft(tmp_path, domain):
+    store = connected(tmp_path)
+    enqueue(store, SCOPE, 1, JOB)
+    worker = RecruiterWorker(store, SCOPE)
+    person = dict(name='Old Fixture', title='Recruiter', company=JOB['company'], linkedinUrl=URL)
+    def transport(request):
+        endpoint, _ = request_payload(request)
+        if endpoint == SEARCH:
+            return envelope(SEARCH, [person])
+        if endpoint == PROFILE:
+            return envelope(PROFILE, {**person, 'experience': [
+                dict(company=JOB['company'], companyDomain='example.test', endDate='2024')]})
+        return envelope(EMAIL, {'employer': {'name': JOB['company'], 'domain': domain}})
+    with api_for(transport) as client:
+        assert worker.tick(MonidPeople(client))
+        assert worker.tick(MonidPeople(client))
+    result = lookup_view(store, SCOPE, 1)
+    assert result['status'] == 'no_match' and 'verify' in result['message']
+    assert not result['contacts'] and not result['shared_background']
+
+
+def test_domain_proof_does_not_save_email_when_disabled(tmp_path):
+    store = connected(tmp_path)
+    enqueue(store, SCOPE, 1, JOB)
+    worker = RecruiterWorker(store, SCOPE)
+    calls = json.loads(FIXTURE.read_text())['calls']
+    calls[EMAIL]['response']['output']['employer']['name'] = None
+    with api_for(lambda req: httpx.Response(200, json=calls[request_payload(req)[0]]['response'])) as client:
+        assert worker.tick(MonidPeople(client))
+        assert worker.tick(MonidPeople(client))
+    contact, = lookup_view(store, SCOPE, 1)['contacts']
+    assert 'example.test' in contact['evidence'][0] and 'draft' in contact
+    assert 'taylor@' not in json.dumps(store.all(SCOPE, 'recruiter_lookup'))
+
+
+def test_linkedin_identity_skips_namesake_and_needs_no_email_call(tmp_path):
+    store = connected(tmp_path)
+    job = {**JOB, 'company_url': 'https://linkedin.com/company/example-studio/about/'}
+    enqueue(store, SCOPE, 1, job)
+    worker = RecruiterWorker(store, SCOPE)
+    calls = []
+    def transport(request):
+        endpoint, body = request_payload(request)
+        calls.append(endpoint)
+        if endpoint == SEARCH:
+            return envelope(SEARCH, json.loads(FIXTURE.read_text())['calls'][SEARCH]['response']['output'])
+        url = body['url']
+        company = 'example-studio-2' if url == URL else 'example-studio'
+        return envelope(PROFILE, {'name': 'Linked Fixture', 'title': 'Recruiter', 'currentCompany': {
+            'name': JOB['company'], 'linkedinUrl': f'https://www.linkedin.com/company/{company}/'}})
+    with api_for(transport) as client:
+        while worker.tick(MonidPeople(client)):
+            assert len(calls) <= 3
+    contact, = lookup_view(store, SCOPE, 1)['contacts']
+    assert contact['linkedin_url'] == OTHER_URL
+    assert calls == [SEARCH, PROFILE, PROFILE]
+
+
+def test_posting_domains_come_from_observed_first_party_evidence():
+    from career_agent.recruiter_identity import posting_identity
+    from career_agent.finder.freehire import opening
+    from dataclasses import asdict
+
+    job = opening(dict(company='Acme', title='Engineer', url='https://jobs.ashbyhq.com/acme/123',
+                       company_website='https://www.joinacme.test/about'))
+    assert posting_identity(asdict(job)) == {'domain': 'joinacme.test'}
+    assert posting_identity(dict(company='Acme', description='Email jobs@acme.com.')) == {'domain': 'acme.com'}
+    assert not posting_identity(dict(company='Acme', description='Email jobs@acme.com or jobs@acme.io.'))

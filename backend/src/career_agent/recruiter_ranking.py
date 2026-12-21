@@ -97,9 +97,10 @@ def profile_person(output, requested_url):
     row = output.get('profile', output)
     if not isinstance(row, dict):
         return None
-    candidate = person({**row, 'linkedinUrl': row.get('linkedinUrl') or requested_url,
+    company = row.get('currentCompany') or row.get('company')
+    candidate = person({**row, 'linkedinUrl': row.get('linkedinUrl') or row.get('profileUrl') or row.get('profile_url') or requested_url,
                         'title': row.get('currentTitle') or row.get('title'),
-                        'company': row.get('currentCompany') or row.get('company')})
+                        'company': company.get('name') if isinstance(company, dict) else company})
     if not candidate or candidate['linkedin_url'] != requested_url:
         return None
     for field in ('experience', 'education'):
@@ -154,7 +155,7 @@ def rank(job, candidates):
     return sorted(output.values(), key=lambda entry: (-entry[0], entry[1]['linkedin_url']))
 
 
-def verified_email(output, company):
+def verified_email(output, company, expected_domain=None):
     if not isinstance(output, dict) or output.get('verified') is not True:
         return ''
     email = clean(output.get('email'), 255)
@@ -167,7 +168,7 @@ def verified_email(output, company):
     if domain in PUBLIC_MAIL or domain != reported_domain or (name and not employer_match(name, company)):
         return ''
     # Without an employer name, a domain alone can establish the match only if it names the company.
-    return email if name or employer_match(domain, company) else ''
+    return email if name or domain == expected_domain or employer_match(domain, company) else ''
 
 
 def shared_evidence(profile, background, current_company):

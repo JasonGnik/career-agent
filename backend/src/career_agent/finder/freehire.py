@@ -149,6 +149,8 @@ def opening(row: dict) -> JobRecord | None:
                      source_location=source_location, country_codes=country_codes,
                      salary=freehire_salary(row, enrichment),
                      experience_years_min=minimum_years(enrichment.get('experience_years_min')),
+                     company_url=field_text(row.get('company_website') or row.get('company_domain') or row.get('company_url')),
+                     company_linkedin_url=field_text(row.get('company_linkedin_url')),
                      company_token=token if isinstance(token, str) else None,
                      company_type=enrichment.get('company_type'), company_size=enrichment.get('company_size'),
                      apply_url=row.get('apply_url') if isinstance(row.get('apply_url'), str) else '',

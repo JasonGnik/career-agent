@@ -4,7 +4,8 @@
     {
       "job": {
         "company": "Ashby",
-        "title": "Backend Platform Engineer"
+        "title": "Backend Platform Engineer",
+        "company_domain": "ashby.example"
       },
       "source": "https://www.ashbyhq.com/blog/culture/anyone-can-drive-change-at-ashby",
       "expected_names": [
@@ -14,7 +15,8 @@
     {
       "job": {
         "company": "Ashby",
-        "title": "Customer Support Engineer"
+        "title": "Customer Support Engineer",
+        "company_domain": "ashby.example"
       },
       "source": "https://www.ashbyhq.com/team/people-and-talent-acquisition",
       "expected_names": [
@@ -24,7 +26,8 @@
     {
       "job": {
         "company": "PostHog",
-        "title": "Technical Customer Success Manager"
+        "title": "Technical Customer Success Manager",
+        "company_domain": "posthog.example"
       },
       "source": "https://posthog.com/careers/talent-partner",
       "expected_names": [
@@ -34,7 +37,8 @@
     {
       "job": {
         "company": "Uber",
-        "title": "Senior Platform Software Engineer"
+        "title": "Senior Platform Software Engineer",
+        "company_domain": "uber.example"
       },
       "source": "https://jobs.uber.com/en/teams/people-places/?id=43",
       "expected_names": [
@@ -44,7 +48,8 @@
     {
       "job": {
         "company": "Legora",
-        "title": "Machine Learning Engineer"
+        "title": "Machine Learning Engineer",
+        "company_domain": "legora.example"
       },
       "source": "https://www.ashbyhq.com/ashby-one/2026/london/hiring-excellence",
       "expected_names": [
@@ -54,7 +59,8 @@
     {
       "job": {
         "company": "Zapier",
-        "title": "Platform Engineer"
+        "title": "Platform Engineer",
+        "company_domain": "zapier.example"
       },
       "source": "https://zapier.com/blog/ai-recruiter-insights/",
       "expected_names": [
@@ -197,7 +203,8 @@
       "company": "Ashby",
       "headline": "",
       "location": "United States",
-      "linkedinUrl": "https://www.linkedin.com/in/gray-fixture-synthetic"
+      "linkedinUrl": "https://www.linkedin.com/in/gray-fixture-synthetic",
+      "companyDomain": "ashby.example"
     },
     "https://www.linkedin.com/in/indigo-fixture-synthetic": {
       "name": "Indigo Fixture",
@@ -205,7 +212,8 @@
       "company": "Ashby",
       "headline": "Engineering and infrastructure hiring",
       "location": "United States",
-      "linkedinUrl": "https://www.linkedin.com/in/indigo-fixture-synthetic"
+      "linkedinUrl": "https://www.linkedin.com/in/indigo-fixture-synthetic",
+      "companyDomain": "ashby.example"
     },
     "https://www.linkedin.com/in/sage-fixture-synthetic": {
       "name": "Sage Fixture",
@@ -213,7 +221,8 @@
       "company": "Ashby",
       "headline": "Support Engineering and Customer Support hiring",
       "location": "United States",
-      "linkedinUrl": "https://www.linkedin.com/in/sage-fixture-synthetic"
+      "linkedinUrl": "https://www.linkedin.com/in/sage-fixture-synthetic",
+      "companyDomain": "ashby.example"
     },
     "https://www.linkedin.com/in/rowan-fixture-synthetic": {
       "name": "Rowan Fixture",
@@ -221,7 +230,8 @@
       "company": "PostHog Services",
       "headline": "Customer Success hiring",
       "location": "United States",
-      "linkedinUrl": "https://www.linkedin.com/in/rowan-fixture-synthetic"
+      "linkedinUrl": "https://www.linkedin.com/in/rowan-fixture-synthetic",
+      "companyDomain": "posthogservices.example"
     },
     "https://www.linkedin.com/in/slate-fixture-synthetic": {
       "name": "Slate Fixture",
@@ -229,7 +239,8 @@
       "company": "PostHog",
       "headline": "Technical Customer Success hiring, Americas",
       "location": "United States",
-      "linkedinUrl": "https://www.linkedin.com/in/slate-fixture-synthetic"
+      "linkedinUrl": "https://www.linkedin.com/in/slate-fixture-synthetic",
+      "companyDomain": "posthog.example"
     },
     "https://www.linkedin.com/in/ruby-fixture-synthetic": {
       "name": "Ruby Fixture",
@@ -237,7 +248,8 @@
       "company": "Uber",
       "headline": "Software engineering and platform recruiting",
       "location": "United States",
-      "linkedinUrl": "https://www.linkedin.com/in/ruby-fixture-synthetic"
+      "linkedinUrl": "https://www.linkedin.com/in/ruby-fixture-synthetic",
+      "companyDomain": "uber.example"
     },
     "https://www.linkedin.com/in/teal-fixture-synthetic": {
       "name": "Teal Fixture",
@@ -245,7 +257,8 @@
       "company": "Uber",
       "headline": "",
       "location": "United States",
-      "linkedinUrl": "https://www.linkedin.com/in/teal-fixture-synthetic"
+      "linkedinUrl": "https://www.linkedin.com/in/teal-fixture-synthetic",
+      "companyDomain": "uber.example"
     },
     "https://www.linkedin.com/in/ochre-fixture-synthetic": {
       "name": "Ochre Fixture",
@@ -253,7 +266,8 @@
       "company": "Uber Eats Delivery Services",
       "headline": "Enterprise recruiting",
       "location": "United States",
-      "linkedinUrl": "https://www.linkedin.com/in/ochre-fixture-synthetic"
+      "linkedinUrl": "https://www.linkedin.com/in/ochre-fixture-synthetic",
+      "companyDomain": "ubereatsdeliveryservices.example"
     },
     "https://www.linkedin.com/in/aster-fixture-synthetic": {
       "name": "Aster Fixture",
@@ -261,7 +275,8 @@
       "company": "Legora",
       "headline": "Go-to-market and Engineering teams",
       "location": "London",
-      "linkedinUrl": "https://www.linkedin.com/in/aster-fixture-synthetic"
+      "linkedinUrl": "https://www.linkedin.com/in/aster-fixture-synthetic",
+      "companyDomain": "legora.example"
     },
     "https://www.linkedin.com/in/lake-fixture-synthetic": {
       "name": "Lake Fixture",
@@ -269,7 +284,8 @@
       "company": "Zapier",
       "headline": "",
       "location": "United States",
-      "linkedinUrl": "https://www.linkedin.com/in/lake-fixture-synthetic"
+      "linkedinUrl": "https://www.linkedin.com/in/lake-fixture-synthetic",
+      "companyDomain": "zapier.example"
     },
     "https://www.linkedin.com/in/cedar-fixture-synthetic": {
       "name": "Cedar Fixture",
@@ -277,7 +293,8 @@
       "company": "Zapier",
       "headline": "Infrastructure Engineering",
       "location": "United States",
-      "linkedinUrl": "https://www.linkedin.com/in/cedar-fixture-synthetic"
+      "linkedinUrl": "https://www.linkedin.com/in/cedar-fixture-synthetic",
+      "companyDomain": "zapier.example"
     }
   },
   "emails": {
