@@ -508,6 +508,30 @@ def review_snapshot(card):
 
 
 def refresh_review_letter(card, job, form, profile, template):
+def reconcile_employer(card, board=None):
+    """Prefer a self-identified board name over an uncorroborated directory expansion."""
+    job = card['job']
+    company = job['company']
+    board = board or (card.get('form') or {}).get('board', '')
+    text = job.get('description') or ''
+    if (not board or not company.casefold().startswith(board.casefold() + ' ')
+            or company.casefold() in text.casefold() or job.get('posting_flag')):
+        return
+    brand = re.escape(board)
+    match = re.search(rf'\bat ({brand})(?=[,!?]|[’\']s\b)', text, re.I)
+    if not match or not re.search(rf'\b{brand} (?:is|does|will|has)\b', text, re.I):
+        return
+    job['company'] = match[1]
+    if keeps_card_letter(card) or not card.get('letter'):
+        return
+    card['letter'] = card['letter'].replace(company, match[1])
+    for key in ('files', 'hashes'):
+        card.get(key, {}).pop('cover_letter', None)
+    for answer in (card.get('answers') or {}).values():
+        if answer['source'] == 'letter template' and answer['value'] and answer['value'] != 'cover_letter':
+            answer['value'] = card['letter']
+
+
     if keeps_card_letter(card):
         return
     fields = [field for field in form.fields if writable_letter(field)]
@@ -862,6 +886,7 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
     letter_fields = [f for f in form.fields if writable_letter(f)]
     template = template_path(store)
     letter, flags = template_letter(template, job, profile, letter_fields)
+    reconcile_employer(card, form.board)
     if keeps_card_letter(card):
         letter, flags = card['letter'], []
     letter_needs_review = bool(flags)
@@ -1168,6 +1193,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             record_feedback(db, scope, job_id, 'card_rejection')
             transition(db, scope, card, 'rejected_by_user', reason=note)
             return card
+        reconcile_employer(card)
         if action not in ('accept','save') or card['status'] == 'unsupported':
             raise ValueError('This card requires a manual application.')
         if action == 'accept':
@@ -1664,6 +1690,8 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
         card['job']['posting_level'] = asdict(posting_level(job))
         form_to_review = None
         if card['status'] == 'needs_manual' and eligible and drafting:
+        if card['status'] in REVIEW:
+            reconcile_employer(card)
             form = prepared_review_form(card, job, candidate, memories, drafting=drafting)
             draft_card = {**card, 'job': job}
             if draft_questions(form, draft_card) or answer_fact_inputs(form, draft_card, candidate())[2]:

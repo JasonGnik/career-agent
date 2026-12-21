@@ -335,3 +335,20 @@ def test_embedded_greenhouse_reaches_its_own_submit_control(tmp_path, monkeypatc
     assert deck_browser.submission_confirmed(form, 'Thanks for applying', 'Example', receipt)
     assert not deck_browser.submission_confirmed(form, 'Thanks for applying', 'Example', receipt.replace('123', '124'))
     assert not deck_browser.submission_confirmed(form, 'Please enter your security code', 'Example', receipt)
+
+
+def test_directory_name_conflicting_with_the_board_and_posting():
+    from career_agent.apply_deck import reconcile_employer
+
+    letter = 'Dear Example Education hiring team,'
+    card = {'job': {'company': 'Example Education',
+                    'description': 'At EXAMPLE, we build bridges. EXAMPLE is hiring engineers.'},
+            'letter': letter, 'form': {'board': 'example'},
+            'answers': {'letter': {'source': 'letter template', 'reason': '', 'value': letter}}}
+    reconcile_employer(card)
+    assert card['job']['company'] == 'EXAMPLE'
+    assert card['letter'] == card['answers']['letter']['value'] == 'Dear EXAMPLE hiring team,'
+    card['job']['company'] = 'Example Construction'
+    card['job']['description'] += ' Example Construction is an equal opportunity employer.'
+    reconcile_employer(card)
+    assert card['job']['company'] == 'Example Construction'
