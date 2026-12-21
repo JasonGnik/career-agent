@@ -23,6 +23,11 @@ def ident():
     return uuid.uuid4().hex
 
 
+def run_cleared(db, scope, run_id):
+    return db.execute("""SELECT 1 FROM runs WHERE scope=? AND id=?
+                         AND json_extract(payload,'$.cleared_at') IS NOT NULL""", (scope, run_id)).fetchone() is not None
+
+
 class Store:
     def __init__(self, root: Path):
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -302,7 +307,9 @@ class Store:
             if not row:
                 raise ValueError("Run not found")
             payload = {**json.loads(row["payload"]), **updates}
-            db.execute("UPDATE runs SET status=?,payload=? WHERE scope=? AND id=?", (status, json.dumps(payload), scope, id))
+            db.execute("""UPDATE runs SET status=?,payload=? WHERE scope=? AND id=?
+                          AND json_extract(payload,'$.cleared_at') IS NULL""",
+                       (status, json.dumps(payload), scope, id))
 
     def recover(self):
         # Single worker only. Uncertain paid calls are not replayed automatically.
@@ -482,6 +489,8 @@ class Store:
         id = ident()
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
+            if run_cleared(db, scope, run_id):
+                raise ValueError("Run cleared. No paid request sent.")
             # Every provider and every candidate shares this installation ledger.
             total = db.execute("SELECT COALESCE(SUM(COALESCE(actual,reserved)),0) FROM charges").fetchone()[0]
             run = db.execute("SELECT COALESCE(SUM(COALESCE(actual,reserved)),0) FROM charges WHERE run_id=?", (run_id,)).fetchone()[0]

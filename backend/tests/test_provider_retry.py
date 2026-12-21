@@ -177,3 +177,38 @@ def test_finder_yes_prioritizes_prep_and_draft_without_spending_on_card_open(tmp
     apply_deck.execute_deck(store, run, reader=fixture_schema)
     assert worker.tick(store)[0]
     assert calls == [1] and store.claim()['id'] == older
+
+
+def test_clear_stops_followup_calls_and_late_draft_retries(tmp_path, monkeypatch):
+    from career_agent.grounded_writing import grounded_run
+    from career_agent.provider_retry import request_after_prep
+
+    store = Store(tmp_path / 'deck-offline')
+    Backlog(store, SCOPE)
+    seed(store, SCOPE)
+    monkeypatch.setattr(apply_deck, 'can_draft', lambda: True)
+    card = dict(finder_id=1, status='ready')
+    store.put(SCOPE, 'apply_card', 'finder-1', card)
+    request_after_prep(store, SCOPE, card)
+    run = store.claim()
+    rid = run['payload']['draft_run_id']
+
+    def request(store, scope, job_id, *, run_id):
+        with grounded_run(store, scope, {'id': 'finder-1'}, {}, run_id,
+                          result_type='answer_draft', summary='test'):
+            charge = store.reserve(scope, run_id, 0.5, 2, 2)
+            assert apply_deck.clear_found_jobs(store, scope, 'default', 1) == 1
+            store.settle(scope, charge, 0.2)
+            with pytest.raises(ValueError, match='cleared'):
+                store.reserve(scope, run_id, 0.5, 2, 2)
+            raise ProviderLimit(60)
+
+    monkeypatch.setattr(apply_deck, 'draft_card_answers', request)
+    draft(store, SCOPE, 1, run)
+    request_after_prep(store, SCOPE, card)
+    store.recover()
+    assert store.claim() is None
+    assert store.get_run(SCOPE, rid)['status'] == 'interrupted'
+    assert store.get_run(SCOPE, run['id'])['status'] == 'interrupted'
+    assert store.run_cost(SCOPE, rid)['estimated_usd'] == 0.2
+    assert not [r for r in store.runs(SCOPE) if r['status'] == 'queued']

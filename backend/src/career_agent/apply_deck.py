@@ -93,16 +93,21 @@ def web_fill_supported(job, form=None, answers=None):
     return bool(fields) and all(isinstance((answers or {}).get(f['id']), dict) for f in fields)
 
 
-def _card(db, scope, job_id):
+def _find_card(db, scope, job_id):
     row = db.execute('SELECT payload FROM records WHERE scope=? AND kind=? AND id=?',
                      (scope, KIND, app_id(job_id))).fetchone()
-    if not row:
+    return json.loads(row[0]) if row else None
+
+
+def _card(db, scope, job_id):
+    card = _find_card(db, scope, job_id)
+    if card is None:
         raise ValueError('Apply card not found.')
-    return json.loads(row[0])
+    return card
 
 
 def clearable_ids(db, scope, search_id):
-    unapproved = [*PENDING_REVIEW, 'closed', 'rejected_by_user']
+    clearable = [*PENDING_REVIEW, 'closed', 'rejected_by_user', 'dry_run_filled']
     return [row[0] for row in db.execute("""
         SELECT f.id FROM finder_jobs f
         WHERE f.scope=? AND f.search_id=? AND f.status!='applied'
@@ -110,15 +115,17 @@ def clearable_ids(db, scope, search_id):
             SELECT 1 FROM records r WHERE r.scope=f.scope AND r.id='finder-'||f.id
             AND r.kind IN ('application','apply_card','submission_attempt') AND (
                 r.kind='submission_attempt' OR json_extract(r.payload,'$.submitted_at') IS NOT NULL
-                OR json_extract(r.payload,'$.accepted_at') IS NOT NULL
+                OR (json_extract(r.payload,'$.accepted_at') IS NOT NULL
+                    AND json_extract(r.payload,'$.authorized_submit') IS NOT 0
+                    AND json_extract(r.payload,'$.status') IS NOT 'dry_run_filled')
                 OR json_extract(r.payload,'$.authorized_submit') OR json_extract(r.payload,'$.submit_clicked')
                 OR coalesce(json_extract(r.payload,'$.status'),'') NOT IN (SELECT value FROM json_each(?))
             ))
-        """, (scope, search_id, json.dumps(unapproved)))]
+        """, (scope, search_id, json.dumps(clearable)))]
 
 
 def clear_found_jobs(store, scope, search_id, confirmed_count):
-    """Forget a search's unapproved jobs without rewriting application history."""
+    """Forget a search's unapplied jobs without rewriting application history."""
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
         ids = clearable_ids(db, scope, search_id)
@@ -126,17 +133,24 @@ def clear_found_jobs(store, scope, search_id, confirmed_count):
             raise ValueError('Found jobs changed. Reload to review the new count.')
         selection = dict(scope=scope, search=search_id, ids=json.dumps(ids), stamp=now())
         runs = db.execute("""
-            UPDATE runs SET payload=json_set(payload,'$.cleared_at',:stamp),
-                status=CASE WHEN status='queued' AND json_extract(payload,'$.agent')!='finder'
-                            THEN 'interrupted' ELSE status END
-            WHERE scope=:scope AND json_extract(payload,'$.cleared_at') IS NULL AND (
-                (json_extract(payload,'$.agent')='finder'
-                 AND coalesce(json_extract(payload,'$.search_id'),'default')=:search)
-                OR (json_extract(payload,'$.agent') IN ('apply_deck','draft_answers')
-                    AND json_extract(payload,'$.finder_id') IN (SELECT value FROM json_each(:ids))))
+            UPDATE runs SET payload=json_set(payload,'$.cleared_at',:stamp)
+            WHERE scope=:scope AND json_extract(payload,'$.cleared_at') IS NULL
+                AND json_extract(payload,'$.agent')='finder'
+                AND coalesce(json_extract(payload,'$.search_id'),'default')=:search
             RETURNING status""", selection)
         if any(row[0] in ('queued', 'running') for row in runs):
-            raise ValueError('Wait for the current search or preparation to finish, then try again.')
+            raise ValueError('Wait for the current search to finish, then try again.')
+        db.execute("""
+            WITH jobs AS (SELECT value AS id FROM json_each(:ids))
+            UPDATE runs SET payload=json_set(payload,'$.cleared_at',:stamp),
+                status=CASE WHEN status IN ('queued','running') THEN 'interrupted' ELSE status END
+            WHERE scope=:scope AND json_extract(payload,'$.cleared_at') IS NULL
+                AND json_extract(payload,'$.agent') IN ('apply_deck','draft_answers','writing')
+                AND (json_extract(payload,'$.finder_id') IN (SELECT id FROM jobs)
+                    OR json_extract(payload,'$.job.id') IN (SELECT 'finder-'||id FROM jobs)
+                    OR id IN (SELECT json_extract(payload,'$.draft_run_id') FROM runs
+                        WHERE scope=:scope AND json_extract(payload,'$.agent')='draft_answers'
+                        AND json_extract(payload,'$.finder_id') IN (SELECT id FROM jobs)))""", selection)
         db.execute("DELETE FROM records WHERE scope=? AND kind='settings' AND id=?",
                    (scope, setting_key('finder_pool', search_id)))
         db.execute("""DELETE FROM records WHERE scope=:scope AND kind='apply_card'
@@ -1083,8 +1097,8 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
         cost = store.run_cost(scope, run_id)
         with store.db() as db:
             db.execute('BEGIN IMMEDIATE')
-            current = _card(db, scope, job_id)
-            if current['version'] != card['version'] or not can_write_drafts(db, scope, current):
+            current = _find_card(db, scope, job_id)
+            if not current or current['version'] != card['version'] or not can_write_drafts(db, scope, current):
                 return result
             if targets:
                 if fact_sheet(store, scope) != candidate[2]['sheet']:
@@ -1356,6 +1370,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
 def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, transport=None):
     payload, scope = run['payload'], run['scope']
     card = store.get(scope, KIND, app_id(payload['finder_id']))
+    if not card:
+        return
     stage = payload['stage']
     if stage == 'prepare' and (card['status'] != 'preparing' or card['prep_run_id'] != run['id']):
         return card
@@ -1429,7 +1445,9 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
         updates = dict(reason=reason)
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
-        current = _card(db, scope, payload['finder_id'])
+        current = _find_card(db, scope, payload['finder_id'])
+        if not current:
+            return
         if stage == 'prepare':
             if current['status'] != 'preparing' or current['prep_run_id'] != run['id']:
                 return current
@@ -1704,6 +1722,8 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
 
 def cache_prepared_review(store, scope, job_id):
     card = store.get(scope, KIND, app_id(job_id))
+    if not card:
+        return {}
     with store.db() as db:
         row = db.execute("SELECT search_id,assessment,strengths,gaps,overall FROM finder_jobs WHERE scope=? AND id=?",
                          (scope, job_id)).fetchone()
