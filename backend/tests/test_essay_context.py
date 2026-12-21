@@ -392,3 +392,23 @@ def test_ai_story_preserves_number_of_tools_used():
     assert narrative_issue('How did you help?', 'I trained AI models.', single)
     assert not narrative_issue('How did you help?', 'I trained an AI model.', single)
     assert not narrative_issue('How did you help?', 'I trained AI models.', ['Trained two AI models.'])
+
+
+def test_unsupported_extra_example_is_cut_before_reviewing_the_rest():
+    facts = [dict(id='f', key='experience.qa.bullet', quote='I tested orders.')]
+    text = 'I want to prevent duplicate orders. I tested orders.'
+    seen = []
+
+    def call(step, context):
+        if step.name == 'draft_apply_answers':
+            return dict(responses=[dict(field_id='q', answer=dict(
+                text=text + ' I also built a warehouse.', fact_ids=['f']))])
+        assert step.name == 'check_apply_card'
+        seen.append(context['units'][0]['text'])
+        return dict(supported_indices=[0])
+
+    _, answers, refs, _ = write_materials(
+        call, dict(company='Pine', description='Prevent duplicate orders.'), facts,
+        [question('Why this role?')], include_letter=False)
+    assert seen == [text] and refs[0]['text'] == text
+    assert answers['q'].value == text and answers['q'].needs_review
