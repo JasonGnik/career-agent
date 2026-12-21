@@ -17,12 +17,14 @@ The integration uses the application's authorization-code flow. Monid publishes 
 
 ## Draft recruiter outreach
 
-Set `MONID_API_KEY` before starting the local app or connect in **Settings → Monid**. Turn on **Recruiter outreach** in **Review** or **Find jobs**. The switch applies to both pages. Without a key or connected workspace it stays off.
+Choose **Find recruiter** on a Review card or in Tracker. This checks one job without approving the application. To run the same check when you choose **Yes**, turn on **Auto recruiter outreach** in Review or Find jobs.
 
-Choose **Yes** on a job. Open **Tracker → Recruiter outreach** and expand the job to see the best match, their LinkedIn profile, why they matched, a short draft and the lookup cost. Check the person and edit the text before choosing **Copy draft**. The original draft survives reloads. Edits stay on the page. Career Agent never sends messages.
+Career Agent checks the person's current employer against the posting's domain or LinkedIn company page. If the posting lacks a clear employer link, paste one from the posting. Career Agent withholds contacts and drafts when it cannot confirm a match.
 
-By default, Career Agent requests one [free LinkedIn search](https://monid.ai/free-linkedin-scraper) per company per UTC day. It sends the company name and the title “Recruiter” to Monid and ranks up to ten people locally for each role. The draft can use your first name and a skill from your profile that appears in the posting. These stay local. If the results lack a plausible match at that employer, Tracker says so.
+Open **Tracker → Recruiter outreach** to see the result and lookup cost. Check **Why this person** and edit the message before choosing **Copy draft**. The original draft survives reloads. Edits stay on the page. Career Agent never sends messages.
 
-Hover over or focus the switch for the local search count. Monid allows 30 searches per workspace each day. Uncached searches wait until 00:00 UTC at the daily limit. Other tools using the same Monid account can exhaust the allowance earlier. Optional work email and shared background checks in Settings use extra free calls. Shared background may send a school or prior employer as a search keyword.
+Career Agent sends the company name and role to [Monid's free search](https://monid.ai/free-linkedin-scraper). It reuses results for the same company and query until midnight UTC. It checks shortlisted profiles and can request employer domains by LinkedIn profile URL. Employer checks can return a work email. Career Agent only saves verified addresses if you enable that option in Settings. Your first name and skills stay local when drafting.
+
+Hover over or focus the switch to see the local search count. Career Agent limits each endpoint to 30 calls per day. Uncached calls wait until 00:00 UTC at the daily limit. Other tools using the same Monid account can exhaust the allowance earlier. Optional shared background checks may send a school or prior employer as a search keyword.
 
 The worker allows only free `sft` tools and sets [the run cap](https://monid.ai/docs/api-reference/runs/start-an-endpoint-run.md) to zero. To replay the synthetic contract tests without a key, run `uv run --locked pytest tests/test_recruiter_lookup.py tests/test_monid_connection.py` from `backend`.

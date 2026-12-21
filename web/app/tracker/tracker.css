@@ -94,6 +94,9 @@
 .tracker-table .date-col { width: 10.175%; }
 .tracker-table .status-col { width: 160px; }
 .tracker-table .source-col { width: 80px; }
+.tracker-table .recruiter-col { width: 126px; }
+.tracker-table .tracker-recruiter { text-align: right; }
+.tracker-recruiter button { min-height: 44px; padding-inline: 10px; font: 500 13px var(--font-body); }
 .tracker-table th, .tracker-table td { text-align: left; padding: 0; overflow-wrap: anywhere; }
 .tracker-table tbody tr { height: 72px; border-bottom: 1px solid var(--color-border); }
 .tracker-table tbody th { font: 500 18px/28px var(--font-display); letter-spacing: -.01em; }
@@ -137,7 +140,7 @@
   .tracker-table tbody tr {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "company status" "role role" "date source";
+    grid-template-areas: "company status" "role role" "date source" "recruiter recruiter";
     gap: 4px 12px;
     height: auto;
     padding-block: 14px;
@@ -145,6 +148,7 @@
   }
   .tracker-table tbody th { grid-area: company; }
   .tracker-table .tracker-role { grid-area: role; }
+  .tracker-table .tracker-recruiter { grid-area: recruiter; text-align: left; }
   .tracker-table .tracker-date { grid-area: date; }
   .tracker-table .tracker-status { grid-area: status; justify-self: end; }
   .tracker-table .tracker-source { grid-area: source; justify-self: end; }

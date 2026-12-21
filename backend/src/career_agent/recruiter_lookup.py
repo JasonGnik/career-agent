@@ -22,6 +22,7 @@ from .store import now
 from .tailoring_keywords import extract_keywords
 
 KIND = 'recruiter_lookup'
+EMAIL_PROOF = 'Monid reports this work email as verified.'
 SEND_LIMITS = {SEARCH: 30, PROFILE: 30, EMAIL: 30}
 LOOKUP_FIELDS = ('status', 'job_id', 'company', 'job_title', 'contacts', 'shared_background', 'message',
                  'calls', 'cost_usd')
@@ -98,6 +99,10 @@ def public_lookup(row, settings, connection):
         return result
     if not settings.get('shared_background'):
         result['shared_background'] = []
+    if not settings.get('verify_work_email'):
+        for contact in result['contacts']:
+            if contact.pop('verified_email', None):
+                contact['evidence'] = [line for line in contact['evidence'] if line != EMAIL_PROOF]
     if not row.get('manual') and not settings.get('enabled') and row.get('stage'):
         result.update(status='paused', message='Recruiter lookup is turned off.')
     elif row.get('stage') and connection.get('message'):
@@ -302,7 +307,7 @@ class RecruiterWorker:
             contact['evidence'].insert(0, f"Current employer matches {current['matched_employer']}.")
             if email := current.get('verified_email'):
                 contact['verified_email'] = email
-                contact['evidence'].append('Monid reports this work email as verified.')
+                contact['evidence'].append(EMAIL_PROOF)
             task['contacts'] = [contact]
             if settings.get('shared_background'):
                 evidence = shared_evidence(current, self.background(job['company']), job['company'])

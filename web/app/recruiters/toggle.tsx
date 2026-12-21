@@ -62,10 +62,10 @@ export function OutreachToggle() {
 
   return <div className="outreach-switch" onPointerEnter={refreshCount}>
     <button type="button" role="switch" aria-checked={enabled} aria-disabled={!connected || busy}
-      aria-describedby={hint} onFocus={refreshCount} onClick={toggle}>Recruiter outreach</button>
+      aria-describedby={hint} onFocus={refreshCount} onClick={toggle}>Auto recruiter outreach</button>
     <div id={hint} className="outreach-tip">
       {error ? <p role="alert">{error}</p> : connected ? <>
-        <p>Choose Yes to find a recruiter on LinkedIn and draft a message in Tracker. Nothing is sent.</p>
+        <p>Automatically look for a recruiter when you choose Yes. You can also use Find recruiter for one job. Nothing is sent.</p>
         <p>{searches_used} of {search_limit} free Monid searches used today. Resets at 00:00 UTC.</p>
       </> : <p>Connect Monid in <Link href="/settings#monid">Settings</Link> or set MONID_API_KEY to draft messages in Tracker.</p>}
     </div>

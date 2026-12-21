@@ -7,7 +7,7 @@ import { CommandBar } from '../shell';
 import type { AppState } from '../types';
 import { trackerRows, type TrackerRow, type TrackerStatus } from './activity';
 import { TrackerChart } from './chart';
-import { TrackedRecruiters, useRecruiterLookups } from '../recruiters/contacts';
+import { TrackedRecruiters, useRecruiterLookups, type FindRecruiter } from '../recruiters/contacts';
 import '../recruiters/contacts.css';
 import './tracker.css';
 
@@ -32,12 +32,14 @@ function Outcome({ row, mark, busy }: { row: TrackerRow; mark: Mark; busy: boole
   ) : <span className={chip}>{row.label}</span>;
 }
 
-function ApplicationList({ rows, mark, busy }: { rows: TrackerRow[]; mark: Mark; busy: boolean }) {
+function ApplicationList({ rows, mark, busy, findRecruiter }: {
+  rows: TrackerRow[]; mark: Mark; busy: boolean; findRecruiter: FindRecruiter;
+}) {
   return (
     <table className="tracker-table" aria-label="Applications">
-      <colgroup><col className="company-col" /><col /><col className="date-col" /><col className="status-col" /><col className="source-col" /></colgroup>
+      <colgroup><col className="company-col" /><col /><col className="date-col" /><col className="status-col" /><col className="source-col" /><col className="recruiter-col" /></colgroup>
       <thead>
-        <tr>{['Company', 'Role', 'Last update', 'Status', 'Source'].map(label =>
+        <tr>{['Company', 'Role', 'Last update', 'Status', 'Source', 'Recruiter'].map(label =>
           <th key={label} scope="col"><span className="sr-only">{label}</span></th>)}</tr>
       </thead>
       <tbody>{rows.map(row =>
@@ -51,6 +53,12 @@ function ApplicationList({ rows, mark, busy }: { rows: TrackerRow[]; mark: Mark;
           <td className="tracker-source">{row.sourceUrl
             ? <a href={row.sourceUrl} target="_blank" rel="noopener noreferrer" aria-label={`${row.source} evidence for ${row.company}`}>{row.source}</a>
             : row.source}</td>
+          <td className="tracker-recruiter">
+            <button type="button" aria-haspopup="dialog" disabled={busy}
+              onClick={() => findRecruiter({id: row.id, job: {company: row.company, title: row.role}})}>
+              Find recruiter
+            </button>
+          </td>
         </tr>
       )}</tbody>
     </table>
@@ -58,7 +66,7 @@ function ApplicationList({ rows, mark, busy }: { rows: TrackerRow[]; mark: Mark;
 }
 
 export default function TrackerPage() {
-  const { lookups } = useRecruiterLookups();
+  const { lookups, findRecruiter, recruiterDialog, busy: finding } = useRecruiterLookups();
   const [history, setHistory] = useState<TrackerState>();
   const [phase, setPhase] = useState<'idle' | 'saving' | 'refreshing'>('idle');
   const saving = phase === 'saving';
@@ -124,6 +132,7 @@ export default function TrackerPage() {
   const visible = rows?.filter(row => filter === 'All' || row.status === filter) ?? [];
   return (
     <div className="tracker">
+      {recruiterDialog}
       <CommandBar current="Tracker">
         {history?.gmail_connected && !!rows?.length &&
           <button className="tracker-sync" disabled={busy} onClick={() => void update()}>Sync Gmail</button>}
@@ -149,10 +158,11 @@ export default function TrackerPage() {
             <Link className="primary-button" href="/finder?view=applications">Find jobs</Link></section> : <>
             <TrackerChart rows={rows} noResponse={history?.application_tracker?.no_response ?? 0} />
             <p className="sr-only" role="status">{visible.length} {visible.length === 1 ? 'application' : 'applications'} shown.</p>
-            {visible.length > 0 ? <ApplicationList rows={visible} mark={update} busy={busy} /> : <p className="tracker-no-results">No matching applications.{' '}
+            {visible.length > 0 ? <ApplicationList rows={visible} mark={update} busy={busy || finding} findRecruiter={findRecruiter} /> : <p className="tracker-no-results">No matching applications.{' '}
               <button className="tracker-chip" onClick={() => { setFilter('All'); }}>Clear filters</button></p>}
           </>}
-        <TrackedRecruiters lookups={lookups} />
+        <TrackedRecruiters lookups={lookups} findRecruiter={findRecruiter} busy={finding}
+          jobs={history?.applications.filter(item => ['ready', 'needs_you', 'needs_manual'].includes(item.status)) ?? []} />
       </main>
     </div>
   );
