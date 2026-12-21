@@ -928,3 +928,40 @@ test('Review shows employer prompts on saved answers and lets a missing profile 
   await page.getByRole('button', {name: 'Save', exact: true}).click();
   await expect.poll(() => saved).toBe(url);
 });
+
+test('Clear review confirms the whole search even when only ready cards are visible', async ({page}) => {
+  const ready = {finder_id:1, status:'ready', version:1, reason:'',
+    form:{fields:[{id:'city', type:'text', label:'City', required:false, options:[]}]},
+    job:{company:'Studio', title:'Designer', location:'Remote', url:'https://jobs.lever.co/studio/1'}};
+  let count = 140;
+  await page.route('**/api/apply-deck?search_id=design', route => route.fulfill({json:{
+    cards:count ? [ready] : [], counts:count ? {preparing:139} : {}, clearable_count:count,
+    unprepared:0, submit_enabled:false, cost_usd:0, version:String(count),
+  }}));
+  await page.route('**/api/apply-deck/version', route => route.fulfill({json:{version:String(count)}}));
+  await page.route('**/api/finder/backlog?*', route => {
+    expect(route.request().method()).toBe('DELETE');
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get('search_id')).toBe('design');
+    expect(params.get('confirmed_count')).toBe('140');
+    count = 0;
+    return route.fulfill({json:{cleared:140}});
+  });
+  await page.goto('/apply?search_id=design');
+  await page.getByRole('button', {name:'Ready (1)'}).click();
+  const clear = page.getByRole('button', {name:'Clear review'});
+  await clear.click();
+  const dialog = page.getByRole('dialog', {name:'Clear 140 found jobs?'});
+  await expect(dialog).toContainText('profile, interview answers');
+  await expect(dialog).toContainText('application history');
+  await expect(dialog).toContainText('future searches');
+  await dialog.getByRole('button', {name:'Cancel'}).click();
+  await expect(page.getByRole('article')).toContainText('Designer');
+  expect(count).toBe(140);
+  await clear.click();
+  await dialog.getByRole('button', {name:'Clear review'}).click();
+  await expect(page.getByRole('heading', {name:'No jobs to review.'})).toBeVisible();
+  await expect(clear).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('heading', {name:'No jobs to review.'})).toBeVisible();
+});
