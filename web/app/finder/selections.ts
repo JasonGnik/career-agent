@@ -22,10 +22,6 @@ export function removeRole(s: FinderCriteria, role: string): FinderCriteria {
     custom_roles: s.custom_roles.filter(keep)};
 }
 
-export function resetRoles(s: FinderCriteria, presets: string[]): FinderCriteria {
-  return {...s, role_list: [...presets], role_categories: [], custom_roles: []};
-}
-
 export function suggestions(choices: string[], selected: string[], input: string) {
   const query = input.trim();
   const available = [...new Set(choices)].filter(value => !selected.some(item => same(item, value)));
@@ -42,7 +38,7 @@ export function selectionWarning(s: FinderCriteria, hasProfile: boolean) {
   const hasPlace = locations.tiers.flat().some(place => place.startsWith('remote_')
     ? work_modes.includes('remote') : work_modes.some(mode => mode !== 'remote'));
   if (!(s.role_categories.length || s.custom_roles.length || families.wanted.length || families.nearby.length))
-    return 'Add a target role or a wanted or nearby job family.';
+    return 'Add a target role to start searching.';
   if (!hasPlace) return 'Choose a location that matches your workplace selection.';
   if (!s.routes.length) return 'Select at least one search route.';
   return '';

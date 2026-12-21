@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from career_agent.finder.criteria import Criteria, JobRecord, display_location, rejection, rule_checks
 from career_agent.finder.options import LEVELS, Selections, derive, migrate, options
+from career_agent.finder.queue import parse_settings
 from career_agent.finder.rule_profile import FAMILIES, Profile
 
 NOW = datetime(2026, 10, 2, 12, tzinfo=timezone.utc)
@@ -62,6 +63,34 @@ def test_every_family_can_reach_the_search_worker_together():
     queued = Criteria.model_validate_json(engine.model_dump_json())
     queued.validate_for_run()
     assert len(set(queued.seed_titles)) >= len(FAMILIES)
+
+
+def test_legacy_manual_and_interview_families_stay_distinct_on_role_edits():
+    old = dict(role_categories=['Data Analyst', 'Software Engineer'], rule_profile={
+        'families': {'wanted': ['data_analyst'], 'nearby': ['software_engineer_fullstack']}})
+    manual = parse_settings({'selections': old})
+    assert manual.family_mode == 'manual'
+    assert manual.rule_profile.families.nearby == ['software_engineer_fullstack']
+    interview = parse_settings({'selections': old, 'from_interview': True})
+    assert interview.family_mode == 'auto' and interview.nearby_roles == ['Software Engineer']
+    assert interview.rule_profile.families.wanted == ['data_analyst']
+    assert 'software_engineer_fullstack' in interview.rule_profile.families.nearby
+    edited = Selections.model_validate({**interview.model_dump(), 'role_categories': ['Product Manager']})
+    assert edited.nearby_roles == [] and edited.rule_profile.families.wanted == ['product_manager']
+
+
+def test_custom_title_variants_preserve_modifiers_and_only_expand_known_roles():
+    roles = ['Senior AI implementation manager', 'Analytics Specialist', 'NEW implementation partner']
+    selected = Selections(custom_roles=roles)
+    assert selected.search_titles[roles[0]] == [roles[0], 'Senior AI strategy manager',
+                                               'Senior AI deployment manager', 'Senior AI solutions manager']
+    assert selected.search_titles[roles[1]] == [roles[1], 'Data Analyst', 'Business Intelligence Analyst']
+    assert selected.search_titles[roles[2]] == [roles[2]]
+    assert derive(selected).profile.families.wanted == ['implementation_onboarding', 'data_analyst']
+    exact = Selections(custom_roles=roles, include_adjacent=False)
+    assert derive(exact).seed_titles == roles and derive(exact).profile.families.nearby == []
+    restored = migrate(derive(exact))
+    assert not restored.include_adjacent and derive(restored).seed_titles == roles
 
 
 def test_profile_round_trip_supersedes_old_selections_and_drives_discovery():

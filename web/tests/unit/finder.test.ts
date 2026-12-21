@@ -9,7 +9,7 @@ import { criteria, opening, profile, options } from '../fixtures/finder';
 import { CriteriaForm } from '../../app/finder/criteria-form';
 import { SearchPlan } from '../../app/finder/plan';
 
-import { addRole, removeRole, resetRoles, selectionWarning, suggestions, toggle } from '../../app/finder/selections';
+import { addRole, removeRole, selectionWarning, suggestions, toggle } from '../../app/finder/selections';
 
 test('chip selection and autocomplete preserve custom names and suppress duplicate selections', () => {
   assert.deepEqual(toggle(['Chicago, IL'], 'chicago, il'), []);
@@ -20,7 +20,7 @@ test('chip selection and autocomplete preserve custom names and suppress duplica
   assert.deepEqual(suggestions([], ['Field Analyst'], 'field analyst'), []);
 });
 
-test('role library distinguishes deselection, removal, adding a custom role and restoring presets', () => {
+test('role library distinguishes deselection, removal, adding a custom role and reselecting presets', () => {
   const presets = Object.keys(options.roles);
   const removed = removeRole(criteria, 'Forward Deployed Engineer');
   assert.deepEqual(removed.role_list, ['Data Analyst']);
@@ -35,7 +35,6 @@ test('role library distinguishes deselection, removal, adding a custom role and 
   assert.deepEqual(addRole(unchecked, 'Data Mapper', presets), custom);
   assert.deepEqual(removeRole(custom, 'data mapper'), removed);
   assert.deepEqual(addRole(custom, 'Forward Deployed Engineer', presets).role_categories, ['Forward Deployed Engineer']);
-  assert.deepEqual(resetRoles(custom, presets), {...criteria, role_categories: []});
 });
 
 test('search steps and latest decision survive incremental and overlapping polls', () => {
@@ -135,11 +134,14 @@ test('structured controls show the current selections and enforce profile, role,
   const props = { criteria, options, profile, status: {live_enabled: true, ready: true, message: '', run_cap_usd: 1},
     busy: false, error: '', onBack() {}, onImport: async () => {}, onFind() {} };
   const card = renderToStaticMarkup(createElement(CriteriaForm, props));
-  assert.match(card, /aria-pressed="true">Forward Deployed Engineer/);
+  assert.match(card, /Titles Finder searches/);
+  assert.match(card, /Forward Deployed Engineer · Deployment Engineer/);
+  assert.match(card, /Families follow your roles/);
+  assert.doesNotMatch(card, /Remove Data Analyst|Add family/);
   assert.match(card, /Profile facts/);
   for (const label of ['Target roles', 'Job families', 'Locations', 'Workplace', 'Site levels', 'Pay and age', 'Exclusions', 'Ranking'])
     assert.ok(card.includes('aria-label="' + label + '"'));
-  for (const text of ['Remove Forward Deployed Engineer', 'Remove Data Analyst', 'Remove Chicago, IL', 'Reset roles', 'Posted within'])
+  for (const text of ['Remove Forward Deployed Engineer', 'Remove Chicago, IL', 'Posted within'])
     assert.ok(card.includes(text), text);
   assert.doesNotMatch(card, /Max jobs to score|fit judge|title term/);
   assert.equal(selectionWarning(criteria, false), 'Upload your resume first.');

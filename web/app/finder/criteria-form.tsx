@@ -5,7 +5,7 @@ import { AddChoice, Chip, Group, RemovableChip } from './criteria-controls';
 import { RuleControls } from './rule-controls';
 import { ProfileSection } from './profile-section';
 import { searchPath } from './search-path';
-import { addRole, removeRole, resetRoles, selectionWarning, toggle } from './selections';
+import { addRole, removeRole, selectionWarning, toggle } from './selections';
 
 export function CriteriaForm({criteria, options, onBack, status, profile, busy, onFind, onImport, error, searchId}: {
   criteria: FinderCriteria; options: FinderOptions; status: FinderStatus; profile: FinderProfile; busy: boolean;
@@ -17,7 +17,6 @@ export function CriteriaForm({criteria, options, onBack, status, profile, busy, 
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState('');
-  const [allRoles, setAllRoles] = useState(false);
   const [showSetup] = useState(!profile.facts.length);
   const writePending = useRef(false);
   async function persist(next: FinderCriteria) {
@@ -35,8 +34,7 @@ export function CriteriaForm({criteria, options, onBack, status, profile, busy, 
   const disabled = busy || saving || uploading || !!warning || !status.ready;
   const roleNames = Object.keys(options.roles);
   const selected = [...s.role_categories, ...s.custom_roles];
-  const compact = !allRoles && s.role_list.length > 5;
-  const shown = compact ? (selected.length ? selected : s.role_list).slice(0, 3) : s.role_list;
+  const searches = Object.entries(s.search_titles);
   const profileSection = <details className="finder-more" open={showSetup}>
     <summary>Résumé and profile<span>{profile.facts.length} saved {profile.facts.length === 1 ? 'fact' : 'facts'}</span></summary>
     <ProfileSection profile={profile} live={status.live_enabled} busy={busy || uploading} onBusy={setUploading} onImport={onImport} />
@@ -48,19 +46,18 @@ export function CriteriaForm({criteria, options, onBack, status, profile, busy, 
     <form onSubmit={e => {e.preventDefault(); if (!disabled) onFind(s);}}>
       <fieldset disabled={busy || saving} className="finder-controls" aria-busy={saving}>
         <Group label="Target roles">
-          <small>Optional search terms for job boards. Missing details never remove a job.</small>
-          {shown.map(role => {
-            const key = roleNames.includes(role) ? 'role_categories' : 'custom_roles';
-            return <RemovableChip key={role} label={role} pressed={s[key].includes(role)}
-              onToggle={() => persist({...s, [key]: toggle(s[key], role)})} onRemove={() => persist(removeRole(s, role))} />;
-          })}
-          {s.role_list.length > 5 && <button type="button" aria-expanded={allRoles} onClick={() => setAllRoles(!allRoles)}>
-            {allRoles ? 'Show less' : selected.length > shown.length ? '+' + (selected.length - shown.length) + ' more' : 'All roles'}</button>}
+          {selected.map(role => <RemovableChip key={role} label={role} onRemove={() => persist(removeRole(s, role))} />)}
           <AddChoice noun="role" choices={[...s.role_list, ...roleNames, ...Object.values(options.roles).flat()]} selected={selected}
             onAdd={v => persist(addRole(s, v, roleNames))} />
-          {!compact && <button type="button" className="finder-reset" onClick={() => persist(resetRoles(s, roleNames))}>Reset roles</button>}
+          {searches.length > 0 && <details className="finder-preview">
+            <summary>Titles Finder searches</summary>
+            <dl>{searches.map(([role, titles]) => <div key={role}>
+              <dt>{role}</dt><dd>{titles.join(' · ')}</dd>
+            </div>)}</dl>
+          </details>}
         </Group>
-        <RuleControls rules={s.rule_profile} catalog={options.rule_schema.$defs}
+        <RuleControls mode={s.family_mode} onMode={family_mode => persist({...s, family_mode})}
+          rules={s.rule_profile} catalog={options.rule_schema.$defs}
           update={changes => persist({...s, rule_profile: {...s.rule_profile, ...changes}})} />
         <details className="finder-more">
           <summary>Search settings<span>{s.routes.length} {s.routes.length === 1 ? 'source' : 'sources'}</span></summary>

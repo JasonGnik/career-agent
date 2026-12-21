@@ -47,6 +47,8 @@ export type FinderRules = {
   ranking: {order: string[]};
 };
 export type FinderCriteria = {
+  family_mode: 'auto' | 'manual';
+  search_titles: Record<string, string[]>;
   role_list: string[]; role_categories: string[]; custom_roles: string[];
   rule_profile: FinderRules; auto_apply_only: boolean; routes: string[];
 };

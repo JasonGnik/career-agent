@@ -485,10 +485,13 @@ def test_structured_controls_round_trip_and_freeze_derived_rules_in_queued_run(w
     profile = {**migrated['rule_profile'], 'locations': {'tiers': [['boston_ma'], ['remote_us']]},
                'work_modes': ['hybrid', 'remote'], 'years': {'experience': 1, 'stretch': 1.5, 'read_range_as': 'low_end'},
                'families': {'wanted': ['implementation_onboarding'], 'nearby': [], 'excluded': [], 'unlisted_action': 'rank_lower'}}
-    selection = {**migrated, 'role_categories': ['Implementation Manager / Consultant'], 'custom_roles': ['Field Partner'],
+    selection = {**migrated, 'family_mode': 'manual', 'role_categories': ['Implementation Manager / Consultant'], 'custom_roles': ['Field Partner'],
                  'role_list': [*migrated['role_list'], 'Field Partner'], 'rule_profile': profile}
-    assert client.put('/finder/criteria', json=selection).json() == selection
-    assert client.get('/finder/criteria?view=selections').json() == selection
+    selection.pop('search_titles')
+    role = 'Implementation Manager / Consultant'
+    visible = {**selection, 'search_titles': {role: catalog['roles'][role], 'Field Partner': ['Field Partner']}}
+    assert client.put('/finder/criteria', json=selection).json() == visible
+    assert client.get('/finder/criteria?view=selections').json() == visible
     assert store.get(LOCAL_SCOPE, 'settings', 'finder_criteria')['selections'] == selection
     engine = client.get('/finder/criteria').json()
     assert engine['rule_profile'] == profile and engine['locations'] == ['Boston']
@@ -512,7 +515,7 @@ def test_role_library_moves_independently_of_selection_and_persists_without_live
     original = client.get(path).json()
     assert len(presets) == 16 and original['role_list'] == presets and not original['role_categories']
     custom = 'Sample integration specialist'
-    edited = {**original, 'role_list': [*presets[1:], custom], 'custom_roles': [custom]}
+    edited = {**original, 'role_list': [*presets[1:], custom], 'custom_roles': [custom], 'search_titles': {custom: [custom]}}
     assert client.put('/finder/criteria', json=edited).json() == edited
     client = TestClient(create_app(tmp_path))
     assert client.get(path).json() == edited
@@ -521,6 +524,42 @@ def test_role_library_moves_independently_of_selection_and_persists_without_live
     assert client.get(path).json()['role_list'] == []
     assert client.put('/finder/criteria', json=original).json() == client.get(path).json() == original
     assert app.state.store.runs(LOCAL_SCOPE) == []
+
+
+def test_titles_and_families_follow_role_edits_until_manually_overridden(workspace, configured):
+    client, store = workspace
+    path = '/finder/criteria?view=selections'
+    initial = client.get(path).json()
+    assert initial['family_mode'] == 'auto'
+    assert initial['rule_profile']['families']['wanted'] == ['data_analyst']
+    role = 'AI implementation'
+    request = {**initial, 'role_categories': [], 'custom_roles': [role], 'role_list': [role],
+               'search_titles': {role: ['Injected title']}}
+    updated = client.put('/finder/criteria', json=request).raise_for_status().json()
+    expected = [role, 'AI strategy', 'AI deployment', 'AI solutions']
+    assert updated['search_titles'] == {role: expected}
+    assert updated['rule_profile']['families']['wanted'] == ['implementation_onboarding']
+    assert updated['rule_profile']['families']['nearby'] == ['forward_deployed_engineer', 'solutions_technical_consulting']
+    assert client.get(path).json() == updated
+    run = client.post('/finder/runs', json={'criteria': request}).raise_for_status().json()
+    frozen = store.get_run(LOCAL_SCOPE, run['id'])['criteria']
+    assert frozen['seed_titles'] == expected
+    assert frozen['rule_profile'] == updated['rule_profile']
+
+    manual = {'wanted': ['product_manager'], 'nearby': ['marketing'],
+              'excluded': ['forward_deployed_engineer'], 'unlisted_action': 'rank_lower'}
+    updated['family_mode'] = 'manual'
+    updated['rule_profile']['families'] = manual
+    client.put('/finder/criteria', json=updated).raise_for_status()
+    assert client.get(path).json()['rule_profile']['families'] == manual
+    assert client.get('/finder/criteria').json()['seed_titles'] == expected
+    updated['family_mode'] = 'auto'
+    restored = client.put('/finder/criteria', json=updated).json()
+    assert restored['rule_profile']['families'] == {**manual, 'wanted': ['implementation_onboarding'],
+                                                   'nearby': ['solutions_technical_consulting']}
+    cleared = client.put('/finder/criteria', json={**restored, 'custom_roles': []}).json()
+    assert cleared['search_titles'] == {}
+    assert cleared['rule_profile']['families'] == {**manual, 'wanted': [], 'nearby': []}
 
 
 def test_retired_structured_fields_never_affect_ui_rules_or_limits(workspace, configured):

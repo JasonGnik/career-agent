@@ -1,8 +1,12 @@
 """Finder controls, their public vocabulary, and the translation to engine settings."""
+import re
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
+from .affinity import close_families
 from .levels import LEVELS
-from .rule_profile import Profile, PLACES, FAMILIES, SCHEMA, LEVELS as LEVEL_KEYS
+from .rule_profile import Families, Profile, PLACES, FAMILIES, SCHEMA, LEVELS as LEVEL_KEYS
 from .criteria import NOTE_LIMIT, Criteria, Term
 
 ROLES = {
@@ -26,6 +30,40 @@ ROLES = {
     'Data Analyst': ['Data Analyst', 'Analytics Specialist', 'Business Intelligence Analyst'],
     'Operations / BizOps': ['Operations Manager', 'Business Operations Analyst', 'BizOps Associate'],
 }
+
+AI_ROLES = ('implementation', 'strategy', 'deployment', 'solutions')
+AI_ROLE = re.compile(r'\bai[\s-]+(' + '|'.join(AI_ROLES) + r')\b', re.I)
+
+
+def custom_titles(role: str) -> list[str]:
+    """Keep the original wording first and expand only known phrases."""
+    if match := AI_ROLE.search(role):
+        variants = (role[:match.start(1)] + word + role[match.end(1):] for word in AI_ROLES)
+        return unique([role, *(title for title in variants if len(title) <= 120)])
+    for titles in ROLES.values():
+        if any(role.casefold() == title.casefold() for title in titles):
+            return unique([role, *titles])
+    return [role]
+
+
+def role_families(roles: list[str], adjacent: bool, current: Families, nearby_roles=()) -> Families:
+    from .facts import job_families
+    # These picker labels are ambiguous as posting titles.
+    grouped = {
+        'Customer Success / Technical Account Manager': ('customer_success', 'technical_account_manager'),
+        'Operations / BizOps': ('operations_management', 'business_operations'),
+        'AI Engineer': ('data_scientist_ml', 'forward_deployed_engineer'),
+    }
+    matches = {role: grouped.get(role) or job_families(role) for role in roles}
+    wanted = unique(f for role in roles if role not in nearby_roles for f in matches[role] if f not in current.excluded)
+    suggestions = [f for role in nearby_roles for f in matches[role]]
+    if adjacent:
+        suggestions.extend(other for family in wanted for other in close_families(family))
+        if any(AI_ROLE.search(role) for role in roles):
+            suggestions.extend(f for word in AI_ROLES for f in job_families('AI ' + word))
+    nearby = unique(f for f in suggestions if f not in wanted and f not in current.excluded)
+    return current.model_copy(update={'wanted': wanted, 'nearby': nearby})
+
 
 # Display names and common employer labels for each metro.
 CITIES = {
@@ -70,10 +108,13 @@ def options():
 class Selections(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True, allow_inf_nan=False)
     rule_profile: Profile | None = None
+    family_mode: Literal['auto', 'manual'] = 'auto'
     include_adjacent: bool = True
     role_list: list[Term] = Field(default_factory=lambda: list(ROLES))
     role_categories: list[Term] = Field(default_factory=list)
     custom_roles: list[Term] = Field(default_factory=list)
+    # Keep titles the interview recorded as adjacent distinct from primary picks.
+    nearby_roles: list[Term] = Field(default_factory=list)
     cities: list[Term] = Field(default_factory=list)
     workplace: list[Term] = Field(default_factory=lambda: list(WORKPLACE))
     remote_regions: list[Term] = Field(default_factory=lambda: ['US'])
@@ -94,11 +135,13 @@ class Selections(BaseModel):
     @classmethod
     def ignore_retired_controls(cls, data):
         if isinstance(data, dict):
-            return {key: value for key, value in data.items() if key not in RETIRED_CONTROLS or key in cls.model_fields}
+            # The search preview is read-only, even when clients send it back.
+            return {key: value for key, value in data.items()
+                    if key != 'search_titles' and (key not in RETIRED_CONTROLS or key in cls.model_fields)}
         return data
 
     @model_validator(mode='after')
-    def check_role_list(self):
+    def check_role_list(self, info: ValidationInfo):
         if 'role_list' not in self.model_fields_set:
             # Older selections stored only the checked roles. Retain custom chips on first load.
             presets = {role.casefold(): role for role in ROLES}
@@ -106,9 +149,31 @@ class Selections(BaseModel):
             self.role_categories = unique([*self.role_categories, *newly_curated])
             self.custom_roles = [role for role in self.custom_roles if role.casefold() not in presets]
             self.role_list = unique([*ROLES, *self.custom_roles])
-        if not set(self.role_categories + self.custom_roles).issubset(self.role_list):
+        roles = self.role_categories + self.custom_roles
+        if not set(roles).issubset(self.role_list):
             raise ValueError('Selected roles must be present in the role list')
+        self.nearby_roles = [role for role in self.nearby_roles if role in roles]
+        if self.rule_profile:
+            families = self.rule_profile.families
+            if 'family_mode' not in self.model_fields_set:
+                if roles and (info.context or {}).get('from_interview'):
+                    from .facts import job_families
+                    self.nearby_roles = [role for role in roles if set(job_families(role)).intersection(families.nearby)]
+                elif families.wanted or families.nearby:
+                    self.family_mode = 'manual'
+            if self.family_mode == 'auto':
+                families = role_families(roles, self.include_adjacent, families, self.nearby_roles)
+                self.rule_profile = self.rule_profile.model_copy(update={'families': families})
         return self
+
+    @property
+    def search_titles(self) -> dict[str, list[str]]:
+        if not self.role_categories and not self.custom_roles and self.rule_profile:
+            return family_titles(self.rule_profile)
+        if not self.include_adjacent:
+            return {role: [role] for role in self.role_categories + self.custom_roles}
+        return {**{role: ROLES[role] for role in self.role_categories},
+                **{role: custom_titles(role) for role in self.custom_roles}}
 
     @field_validator('role_list', 'role_categories', 'custom_roles', 'cities', 'workplace', 'remote_regions',
                      'experience_levels', 'routes', 'excluded_title_terms', 'excluded_companies', 'preferred_companies')
@@ -147,7 +212,7 @@ def unique(items):
 
 
 def profile_from_legacy(c: Criteria) -> Profile:
-    from .facts import job_families, metros
+    from .facts import metros
     places = unique(key for city in c.locations for key in metros(city) if key in PLACES)
     if c.remote_ok:
         places.append('remote_us' if c.remote_regions else 'remote_worldwide')
@@ -155,7 +220,8 @@ def profile_from_legacy(c: Criteria) -> Profile:
              if c.local_workplace is None or label in c.local_workplace]
     if c.remote_ok:
         modes.append('remote')
-    wanted = unique(f for role in c.seed_titles + c.target_roles for f in job_families(role))
+    grouped = {titles[0]: role for role, titles in ROLES.items() if set(titles).issubset(c.seed_titles)}
+    roles = [grouped.get(role, role) for role in c.target_roles or c.seed_titles]
     levels = [key for label, key in zip(LEVELS, LEVEL_KEYS) if label in c.experience_levels]
     days = c.posted_within_days
     maximum = c.max_years_required
@@ -163,19 +229,23 @@ def profile_from_legacy(c: Criteria) -> Profile:
                    work_modes=modes or list(Profile().work_modes),
                    levels={'keep': levels or list(LEVEL_KEYS)},
                    years={'experience': maximum, 'stretch': 0} if maximum is not None and maximum <= 40 else None,
-                   families={'wanted': wanted},
+                   families=role_families(roles, c.include_adjacent, Families()),
                    pay={'minimum_annual_usd': min(500000, (c.salary_min or 0))},
                    excluded_companies=unique(c.excluded_companies)[:50],
                    posting_age=f'd{days}' if days in (3, 7, 14, 30, 60) else 'any')
 
 
-def search_terms(profile: Profile) -> list[str]:
+def family_titles(profile: Profile) -> dict[str, list[str]]:
     """A single family like implementation and onboarding needs both title searches."""
-    terms = []
+    terms = {}
     for key in profile.families.wanted + profile.families.nearby:
         family = FAMILIES[key]
-        terms.extend(family.get('x-search_terms', family['x-title_words'][:1]))
-    return unique(terms)
+        terms[family['title']] = family.get('x-search_terms', family['x-title_words'][:1])
+    return terms
+
+
+def search_terms(profile: Profile) -> list[str]:
+    return unique(term for group in family_titles(profile).values() for term in group)
 
 
 def with_profile(c: Criteria, profile: Profile) -> Criteria:
@@ -183,10 +253,11 @@ def with_profile(c: Criteria, profile: Profile) -> Criteria:
     cities = [] if 'anywhere' in keys else [PLACES[k]['title'] for k in keys if not k.startswith('remote_')]
     local = [label for key, label in zip(('on_site', 'hybrid'), WORKPLACE) if key in profile.work_modes]
     places = unique(alias for city in cities for alias in CITIES.get(city, [city])) if local else []
-    terms = search_terms(profile)
+    # Broad family phrases are only for searches without specific titles.
+    roles = c.target_roles or search_terms(profile)
     return c.model_copy(update=dict(
-        rule_profile=profile, target_roles=c.target_roles or terms,
-        seed_titles=unique(c.seed_titles + terms) if c.include_adjacent else c.target_roles,
+        rule_profile=profile, target_roles=roles,
+        seed_titles=c.seed_titles if c.include_adjacent and c.seed_titles else roles,
         locations=places, local_workplace=local,
         remote_ok='remote' in profile.work_modes and (not keys or any(k.startswith('remote_') for k in keys)),
         remote_regions=[] if 'remote_worldwide' in keys else ['US'],
@@ -197,11 +268,9 @@ def with_profile(c: Criteria, profile: Profile) -> Criteria:
 
 
 def derive(s: Selections) -> Criteria:
-    if s.include_adjacent:
-        roles = unique([*(ROLES[r][0] for r in s.role_categories), *s.custom_roles])
-        seeds = unique([*(title for r in s.role_categories for title in ROLES[r]), *s.custom_roles])
-    else:
-        roles = seeds = unique(s.role_categories + s.custom_roles)
+    groups = s.search_titles
+    roles = unique(titles[0] for titles in groups.values()) if s.role_categories or s.custom_roles else []
+    seeds = unique(title for titles in groups.values() for title in titles)
     local = [mode for mode in s.workplace if mode != 'Remote']
     places = unique(alias for city in s.cities for alias in CITIES.get(city, [city])) if local else []
     arrangements = []
@@ -246,8 +315,12 @@ def derive_file(s: FileSelections) -> Criteria:
 def migrate(c: Criteria) -> Selections:
     """Project the visible choices from an old engine record into the current card."""
     categories, custom = [], []
-    by_title = {title.casefold(): role for role, seeds in ROLES.items() for title in [role, *seeds]}
-    for title in unique(c.target_roles + c.seed_titles):
+    by_title = {role.casefold(): role for role in ROLES}
+    titles = c.target_roles
+    if c.include_adjacent:
+        by_title.update({title.casefold(): role for role, seeds in ROLES.items() for title in seeds})
+        titles = titles + c.seed_titles
+    for title in unique(titles):
         if role := by_title.get(title.casefold()):
             categories.append(role)
         else:
@@ -256,7 +329,9 @@ def migrate(c: Criteria) -> Selections:
     cities = unique(by_city.get(place.casefold(), place) for place in c.locations)
     salary = min(300000, ((c.salary_min or 0) + 9999) // 10000 * 10000)
     local = c.local_workplace if c.local_workplace is not None else ['On-site', 'Hybrid']
-    return Selections(rule_profile=c.profile, role_categories=unique(categories), custom_roles=custom, cities=cities,
+    return Selections(rule_profile=c.profile, include_adjacent=c.include_adjacent,
+                      **({'family_mode': 'auto'} if not c.rule_profile else {}),
+                      role_categories=unique(categories), custom_roles=custom, cities=cities,
                       workplace=[*local, *(['Remote'] if c.remote_ok else [])],
                       remote_regions=unique(c.remote_regions), experience_levels=c.experience_levels,
                       individual_contributor_only=c.individual_contributor_only,

@@ -18,6 +18,7 @@ from career_agent.finder.demo import Demo
 from career_agent.finder.freehire import Freehire
 from career_agent.finder.graph import Finder
 from career_agent.finder.model import Judgment, judge
+from career_agent.finder.options import Selections, derive
 from career_agent.finder.sources import BranchBudget, MyGreenhouse, link_ok
 from career_agent.finder.seed_boards import SeedBoards
 from career_agent.job_identity import canonical_posting
@@ -123,6 +124,34 @@ def test_freehire_scans_later_pages_and_all_configured_titles(tmp_path, monkeypa
     queries = {' OR '.join('title:' + t for t in batch) for batch in (titles[:5], titles[5:])}
     assert {q for q, _ in calls} == queries | {'title:Data Analyst'}
     assert all(len({offset for q, offset in calls if q == query}) == 4 for query in queries)
+
+
+@pytest.mark.parametrize('adjacent', [True, False])
+def test_custom_role_preview_matches_freehire_queries_and_saved_jobs(tmp_path, adjacent):
+    searches = []
+    titles = ['AI implementation', 'AI strategy', 'AI deployment', 'AI solutions']
+    openings = ['AI Implementation', 'AI Strategy', 'AI Deployment', 'AI Solutions']
+
+    def handle(request):
+        query = request.url.params['q']
+        searches.append(query)
+        postings = [dict(title=title, company=f'Company {i}', location='Remote',
+                         countries=['us'], work_mode='remote', description='Coordinate client projects.',
+                         posted_at=TODAY.isoformat(), url=f'https://job-boards.greenhouse.io/example/jobs/{i}')
+                    for i, title in enumerate(openings, 1) if ('title:' + title).casefold() in query.casefold()]
+        return httpx.Response(200, json={'data': postings})
+
+    settings = Selections(custom_roles=[titles[0]], include_adjacent=adjacent,
+                          rule_profile={'work_modes': ['remote'], 'locations': {'tiers': [['remote_us']]}})
+    expected = titles if adjacent else titles[:1]
+    assert settings.search_titles == {titles[0]: expected}
+    source = Freehire(httpx.MockTransport(handle))
+    rows, _ = graph(tmp_path, config=derive(settings), registry={source.route: source}).run()
+    assert set(searches) == {' OR '.join('title:' + t for t in expected)}
+    assert {row['title'] for row in rows} == set(openings[:len(expected)])
+    for row in rows:
+        reason, = [r for r in row['rule_reasons'] if r['rule'] == 'families']
+        assert reason['fact']['stance'] == ('wanted' if row['title'] == openings[0] else 'nearby')
 
 
 def test_parallel_alias_and_company_race_saves_once(tmp_path):

@@ -28,7 +28,9 @@ export const options: FinderOptions = {
     rank_key: choices({family_stance:'Wanted family first', location_tier:'Preferred place first', higher_pay:'Higher pay first'}),
   }},
 };
-export const criteria: FinderCriteria = {role_list: Object.keys(options.roles), role_categories: ['Forward Deployed Engineer'],
+export const criteria: FinderCriteria = {
+  family_mode: 'auto', search_titles: {'Forward Deployed Engineer': options.roles['Forward Deployed Engineer']},
+  role_list: Object.keys(options.roles), role_categories: ['Forward Deployed Engineer'],
   custom_roles: [], auto_apply_only: true, routes: ['freehire_search'],
   rule_profile: {
     locations: {tiers: [['chicago_il'], ['remote_us']]}, work_modes: ['on_site', 'hybrid', 'remote'],
