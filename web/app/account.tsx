@@ -21,9 +21,11 @@ export function AccountMenu() {
         setError(true);
         return;
       }
-      const tabs = new BroadcastChannel('career-account');
-      tabs.postMessage('logout');
-      tabs.close();
+      if (!desktop) {
+        const tabs = new BroadcastChannel('career-account');
+        tabs.postMessage('logout');
+        tabs.close();
+      }
       window.location.replace(destination);
     }}>{name} · Sign out</button></>;
 }
@@ -56,8 +58,8 @@ export function AccountGate({ children }: { children: ReactNode }) {
   }
 
   useEffect(() => {
-    const tabs = new BroadcastChannel('career-account');
-    tabs.onmessage = () => window.location.replace(signInPage);
+    const tabs = desktop ? null : new BroadcastChannel('career-account');
+    if (tabs) tabs.onmessage = () => window.location.replace(signInPage);
     const query = new URLSearchParams(location.search);
     if (desktop && query.has('sign-in')) choose('login', query.has('backup-pending')
       ? 'Signed out. The latest changes are only on this computer. Sign in here and retry backup in Settings when searches finish.'
@@ -65,7 +67,7 @@ export function AccountGate({ children }: { children: ReactNode }) {
     api<Account>('/account').then(activate).catch(e => {
       if (!(e instanceof ApiError && e.status === 401)) setError('Cannot reach the account server. Try again.');
     }).finally(() => setBusy(false));
-    return () => tabs.close();
+    return () => tabs?.close();
   }, []);
 
   if (profile) return <Active.Provider value={{ account: profile, activate }}>{profile.needs_profile ?
