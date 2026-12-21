@@ -74,3 +74,12 @@ def test_affirmative_followup_uses_the_skill_named_by_its_parent():
     result = written_drafts(form, {'company': 'Example'}, answers, candidate)
     assert result['example']['value'] == 'I built dashboards in Tableau for a retail team.'
     assert result['example']['needs_review']
+
+
+def test_work_sample_uses_only_documented_projects():
+    from career_agent.deck_written import work_sample
+
+    job = dict(company='Example', title='Designer')
+    assert work_sample(job, ({}, None, {})) is None
+    candidate = profile('Designed a wayfinding system for the transit authority.', 'Designer')
+    assert work_sample(job, candidate) == 'Selected projects\n\nI designed a wayfinding system for the transit authority.'

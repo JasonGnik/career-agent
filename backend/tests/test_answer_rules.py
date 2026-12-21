@@ -326,3 +326,17 @@ def test_minimum_salary_and_estimated_range_are_distinct():
     job['description'] = 'Base salary: $90,000–$120,000. Base pay: $90k-$120k.'
     assert proposal('Preferred base salary maximum?').value == '120000'
     assert proposal('Preferred base salary minimum?').value == '90000'
+
+
+def test_applicant_details_use_the_right_identity_and_link():
+    profile = dict(first_name='Mira', last_name='Lee', linkedin_url='https://www.linkedin.com/in/example',
+                   github_url='https://github.com/example')
+    assert answer(control('What is your legal first and last name?'), **profile).value == 'Mira Lee'
+    assert answer(control('Name Pronunciation'), **profile).needs_review
+    assert answer(control('Portfolio URL', kind='url'), **profile).value == profile['github_url']
+    assert answer(control('LinkedIn/X/Website', kind='url'), **profile).value == profile['linkedin_url']
+    assert not answer(control('Twitter', section='Links', kind='url'), **profile)
+    section = 'Self-identification of veteran status'
+    for label, expected in [('Date', '2026-05-06'), ('Name', 'Mira Lee')]:
+        proposal = answer(control(label, survey=True, section=section), **profile)
+        assert proposal.needs_review and proposal.value == expected
