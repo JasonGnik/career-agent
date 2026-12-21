@@ -49,7 +49,7 @@ test('the resting dossier summarizes evidence and keeps individual answers priva
   assert.match(html, /Build reports with customers\..*Required.*SQL.*Preferred.*Python/);
   assert.match(html, /aria-describedby=.*role="tooltip".*SQL required.*SQL in résumé/);
   assert.match(html, /Python preferred.*No Python experience/);
-  assert.match(html, /Application answers.*3 drafts · Review or edit.*Missing facts.*Job posting/);
+  assert.match(html, /Application answers.*Needs review · 4.*Job posting/);
   assert.doesNotMatch(html, /Prior application activity|Up to 25%|Alex|reporting tools|weekends|Arbitration agreement/);
   assert.match(html, /No <kbd.*Yes — Dry run <kbd/);
 });
@@ -140,6 +140,6 @@ test('a populated salary awaiting confirmation is not a missing fact', () => {
     review_question_ids:['pay'], confirmation_ids:['pay']};
   const html = renderToStaticMarkup(createElement(ApplyCard, {
     card, live:false, saveDecision:async () => {}, refresh:async () => {}}));
-  assert.match(html, /Confirm answers · 1/);
-  assert.doesNotMatch(html, /Missing facts/);
+  assert.match(html, /Needs review · 1/);
+
 });

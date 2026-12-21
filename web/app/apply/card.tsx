@@ -2,7 +2,7 @@
 import { Button } from '@ui-sdk/react/button';
 import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { api } from '../api';
-import { CardFacts, DraftButton } from '../interview/missing-fact';
+import { DraftButton } from '../interview/missing-fact';
 import { Dossier, DossierHeader } from './dossier';
 import { QuestionInstructions } from './question-instructions';
 import { Posting } from './posting';
@@ -11,13 +11,13 @@ import { useAnswerPreparation } from './answer-preparation';
 import { hasValue, reviewSummary, sourceLabel, type Answer, type Card, type Field, type Value } from './state';
 
 export function AnswerInput({field, value, change, upload, filename}: {
-  field: Field; value: Value; change: (v: Value) => void; upload: (file: File) => void; filename?: string
+  field: Field; value: Value; change: (v: Value) => void; upload?: (file: File) => void; filename?: string
 }) {
   const choicesId = useId();
   const id = 'question-' + field.id;
   const required = field.required && !field.alternative_group ? true : undefined;
   if (field.type === 'file') return <><input id={id} aria-label={field.label || field.id} aria-required={required} type="file" accept="application/pdf" onChange={e => {
-    if (e.target.files?.[0]) upload(e.target.files[0]);
+    if (e.target.files?.[0]) upload?.(e.target.files[0]);
   }}/>{filename && <small>{filename}</small>}</>;
   if (field.raw_type === 'prompt') return <><input id={id} aria-label={field.label} aria-required={required} list={choicesId}
     value={typeof value === 'string' ? value : ''} onChange={e => change(e.target.value)}/>
@@ -39,7 +39,7 @@ export function AnswerInput({field, value, change, upload, filename}: {
   }
   const props = {id, 'aria-label': field.label || field.id, 'aria-required': required, value: typeof value === 'string' ? value : '', onChange:(e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => change(e.target.value)};
   if (field.type === 'textarea') return <textarea rows={3} {...props}/>;
-  return <input type={field.type === 'phone' ? 'tel' : ['date','number','email','url'].includes(field.type) ? field.type : 'text'} {...props}/>;
+  return <input type={field.type === 'phone' ? 'tel' : ['number','email','url'].includes(field.type) ? field.type : 'text'} {...props}/>;
 }
 
 function AnswerNotes({answer, changed}: {answer?: Answer; changed: boolean}) {
@@ -51,7 +51,7 @@ function AnswerNotes({answer, changed}: {answer?: Answer; changed: boolean}) {
     return answer?.source === 'review draft' && hasValue(answer.value)
       ? <p className="draft-note">{sourceLabel(answer)}</p> : null;
   }
-  return <details className="graphite-source" open={!changed && answer?.source === 'review draft'}>
+  return <details className="graphite-source" open={!changed && answer?.source === 'review draft' && !answer.evidence?.length}>
     <summary>{changed ? 'Your edit' : answer?.value ? sourceLabel(answer) : 'Review notes'}</summary>
     {answer?.evidence?.map((item,i) => <div key={i}>
       {item.source_url?.startsWith('https://') ? <a href={item.source_url}>{item.source_ref || 'Source'}</a> :
@@ -72,6 +72,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const [openedLetter, setOpenedLetter] = useState(false);
   const article = useRef<HTMLElement>(null);
   const [edits, setEdits] = useState<Record<string,Value>>({});
+  const [editing, setEditing] = useState<Set<string>>(new Set());
   const [confirmed, setConfirmed] = useState<Set<string>>(new Set());
   const [names, setNames] = useState<Record<string,string>>({});
   const [editedLetter, setLetter] = useState<string>();
@@ -80,7 +81,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const [saving, setSaving] = useState(false);
   const [factBusy, setFactBusy] = useState(false);
   const busy = saving || factBusy;
-  const [panel, setPanel] = useState<'answers'|'missing'|'posting'>();
+  const [panel, setPanel] = useState<'answers'|'review'|'posting'>();
   function toggle(name: NonNullable<typeof panel>) {
     if (!factBusy) {
       setSkipping(false);
@@ -111,12 +112,20 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const {pending, summary, sensitiveMissing} = reviewSummary(fields, values, card, confirmed);
   const reviewIds = new Set(card.review_question_ids);
   const questions = fields.filter(f => reviewIds.has(f.id));
-  const drafts = new Set(questions.filter(f => {
+  function priority(f: Field) {
     const answer = card.answers?.[f.id];
-    return answer?.needs_review && hasValue(answer.value);
-  }));
-  const draftCount = [...drafts].filter(f => !Object.hasOwn(edits, f.id)).length;
-  const orderedQuestions = [...drafts, ...questions.filter(f => !drafts.has(f))];
+    if (f.required && !hasValue(answer?.value)) return 0;
+    if (f.type === 'textarea' || answer?.source === 'review draft') return 1;
+    if (confirmations.has(f.id)) return 2;
+    return 3;
+  }
+  const flagged = questions.filter(f => confirmations.has(f.id) || card.answers?.[f.id]?.needs_review ||
+    !hasValue(card.answers?.[f.id]?.value) || summary.missing.includes(f)).sort((a,b) => priority(a) - priority(b));
+  const needsReview = (f: Field) => summary.missing.includes(f) || pending.has(f.id) ||
+    flagged.includes(f) && !Object.hasOwn(edits, f.id);
+  const reviewCount = flagged.filter(needsReview).length;
+  const orderedQuestions = panel === 'review' ? flagged :
+    [...flagged, ...questions.filter(f => !flagged.includes(f))];
   function skip() {
     if (skipping) void decide('reject');
     else setSkipping(true);
@@ -141,26 +150,17 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   }
   const dirty = letter !== (card.letter ?? '') || Object.keys(edits).length > 0;
   useImperativeHandle(canLeave, () => () => !busy && (!dirty || window.confirm('Discard unsaved edits to this card?')));
-  const missing = new Set(summary.missing.map(f => f.alternative_group || f.id)).size;
-  const toConfirm = new Set(summary.missing.filter(f => pending.has(f.id) && values[f.id]?.length)
-    .map(f => f.alternative_group || f.id)).size;
   const preparation = useAnswerPreparation(card.draft_pending && !dirty ? card.finder_id : undefined);
   const preparingAnswers = !!card.draft_pending && !dirty && preparation !== 'complete' && preparation !== 'failed';
   useEffect(() => {
     if (preparation === 'complete') void refresh();
   }, [preparation, refresh]);
-  const canApprove = !busy && !requiresLive && (!preparingAnswers || panel === 'answers') && (!panel || !missing);
-  function showMissing() {
-    if (factBusy) return;
-    setSkipping(false);
-    setIsLetter(false);
-    if (panel === 'missing') setPanel(undefined);
-    else setPanel(dirty || waiting || sensitiveMissing ? 'answers' : 'missing');
-  }
+  const canApprove = !busy && !requiresLive && (!preparingAnswers || panel === 'answers') &&
+    (!panel || !summary.missing.length);
   function approve() {
     setSkipping(false);
     if (summary.missing.length) {
-      showMissing();
+      toggle('review');
       return;
     }
     if (live && showLetter && card.letter_needs_review && !openedLetter) {
@@ -196,8 +196,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
       switch (e.key.toLowerCase()) {
         case 'y': if (canApprove) {e.preventDefault(); approve();} break;
         case 'e': if (showLetter) {e.preventDefault(); editLetter();} break;
-        case 'n': if (panel !== 'missing') {e.preventDefault(); skip();} break;
-        case 'm': if (missing) {e.preventDefault(); showMissing();} break;
+        case 'n': e.preventDefault(); skip(); break;
+        case 'm': if (reviewCount || panel === 'review') {e.preventDefault(); toggle('review');} break;
         case 'a': e.preventDefault(); toggle('answers'); break;
         case 'j': e.preventDefault(); toggle('posting'); break;
       }
@@ -235,14 +235,11 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
           <Button autoFocus disabled={factBusy} onClick={() => {toggle(panel); article.current?.focus();}}>
             ← Back to job <kbd>Esc</kbd>
           </Button>
-          <span className={panel === 'missing' ? 'missing-facts' : undefined}>{panel === 'answers' ? 'Application answers' : panel === 'missing' ?
-            `${missing} ${missing === 1 ? 'question' : 'questions'} to answer` : 'Job posting'}</span>
+          {panel !== 'posting' && card.cost_usd != null && <span>Job cost ${card.cost_usd.toFixed(4)}</span>}
+          <span className={panel === 'review' ? 'missing-facts' : undefined}>{panel === 'answers' ? 'Application answers' :
+            panel === 'review' ? `Needs review · ${reviewCount}` : 'Job posting'}</span>
         </header>
-        {panel === 'posting' ? <Posting card={card}/> : panel === 'missing' ?
-          <>
-          {dirty && <p className="review-note">Save your edits in Answers before adding a reusable fact.</p>}
-          <CardFacts finderId={card.finder_id} version={card.version} refresh={refresh} disabled={busy || dirty}
-            onBusy={setFactBusy} openAnswers={() => setPanel('answers')}/></> :
+        {panel === 'posting' ? <Posting card={card}/> :
           <section className="graphite-proposal" aria-label="Proposed application">
         {publicWorkday && !isLetter ? <div className="graphite-question">
           <h2>Workday questions open after Yes</h2>
@@ -255,12 +252,16 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
               onChange={e => setLetter(e.target.value)}/>
           </fieldset>
           {!publicWorkday && !letterFields.length && <p className="graphite-detail">This form has no cover letter field. Only the application answers will be filled.</p>}
-        </div> : questions.length ? <div className="graphite-questions">
-          {orderedQuestions.map(field => <div className="graphite-question-item" key={field.id}>
+        </div> : orderedQuestions.length ? <div className="graphite-questions">
+          {orderedQuestions.map(field => <div className="graphite-question-item" key={field.id} data-review={needsReview(field)}>
+            {flagged.includes(field) && <div className="answer-status">
+              {!needsReview(field) ? 'Edited' :
+              pending.has(field.id) && hasValue(values[field.id]) ? 'Confirm answer' :
+                hasValue(values[field.id]) ? 'Review draft' : 'Needs an answer'}
+            </div>}
             <h2><label htmlFor={'question-' + field.id}>{field.label || (field.options.length === 1 ? 'Employer acknowledgement' : field.id)}</label>
               {field.required && <small>Required</small>}
             </h2>
-            {drafts.has(field) && !Object.hasOwn(edits, field.id) && card.answers?.[field.id]?.source !== 'review draft' && <p className="draft-note">We drafted this answer. Review or edit it below.</p>}
             {field.description && <QuestionInstructions description={field.description}/>}
             <fieldset className="graphite-answer" disabled={busy}>
               <AnswerInput field={field} value={values[field.id]}
@@ -280,11 +281,23 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
           </div>)}
         </div> : <div className="graphite-question"><h2>No questions need your answer</h2></div>}
         <aside className="graphite-tools" aria-label="Application actions">
-          {!isLetter && fields.filter(f => !reviewIds.has(f.id) && values[f.id]).map(f =>
+          {!isLetter && panel === 'answers' && fields.filter(f => !reviewIds.has(f.id) && hasValue(card.answers?.[f.id]?.value)).map(f =>
+            editing.has(f.id) ? <div className="graphite-question-item" key={f.id}>
+              <h2><label htmlFor={'question-' + f.id}>{f.label || f.id}</label></h2>
+              <fieldset className="graphite-answer" disabled={busy}>
+                <AnswerInput field={f} value={values[f.id]} change={value => change(f.id, value)}/>
+              </fieldset>
+            </div> :
             <div className="saved-answer" key={f.id}><div>{f.label || f.id}
               {f.description && <QuestionInstructions description={f.description}/>}</div>
               <span>{card.attachments?.[String(values[f.id])] || [values[f.id]].flat().map(v =>
-                f.options.find(o => o.value === v)?.label ?? v).join(', ')}</span></div>)}
+                f.options.find(o => o.value === v)?.label ?? v).join(', ')}</span>
+              {['text','textarea','date','url','email','phone','number'].includes(f.type) &&
+                !letterFields.includes(f.id) && <button type="button" disabled={busy}
+                aria-label={'Edit ' + (f.label || f.id)} onClick={() => {
+                  setEditing(prev => new Set(prev).add(f.id));
+                  requestAnimationFrame(() => document.getElementById('question-' + f.id)?.focus());
+                }}>Edit</button>}</div>)}
           {card.flags?.map(flag => <p key={flag}>{flag}</p>)}
         </aside>
           <div className="graphite-extra-actions">
@@ -298,17 +311,15 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     </div>
     <div className="dossier-util">
       <Button aria-pressed={panel === 'answers'} onClick={() => toggle('answers')}>
-        <span>Application answers <kbd aria-hidden="true">A</kbd>
-          {!!draftCount && <small>{draftCount === 1 ? '1 draft' : draftCount + ' drafts'} · Review or edit</small>}
-        </span>
+        Application answers <kbd aria-hidden="true">A</kbd>
       </Button>
-      <Button className={missing ? 'missing-facts' : undefined} aria-pressed={panel === 'missing'} disabled={!missing} onClick={showMissing}>
-        {toConfirm === missing && toConfirm > 0 ? 'Confirm answers' : 'Missing facts'} · {toConfirm === missing ? missing : missing - toConfirm}
-        {toConfirm > 0 && toConfirm < missing && <small>{toConfirm} to confirm</small>} <kbd aria-hidden="true">M</kbd>
+      <Button className={reviewCount ? 'missing-facts' : undefined} aria-pressed={panel === 'review'}
+        disabled={!reviewCount && panel !== 'review'} onClick={() => toggle('review')}>
+        Needs review · {reviewCount} <kbd aria-hidden="true">M</kbd>
       </Button>
       <Button aria-pressed={panel === 'posting'} onClick={() => toggle('posting')}>Job posting <kbd aria-hidden="true">J</kbd></Button>
     </div>
-    {panel !== 'missing' && <footer className="graphite-decision">
+    <footer className="graphite-decision">
       {error && <p role="alert">{error}</p>}
       <div className="graphite-buttons">
         <Button disabled={busy} aria-expanded={skipping}
@@ -321,6 +332,6 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
         <Button className="graphite-yes" disabled={!canApprove} data-agent-confirm={live || waiting ? "Continue a live application" : undefined} onClick={approve}>
           {waiting ? 'Continue application' : live ? 'Yes — Apply' : 'Yes — Dry run'} <kbd aria-hidden="true">Y</kbd></Button>
       </div>
-    </footer>}
+    </footer>
   </article>;
 }

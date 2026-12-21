@@ -219,7 +219,9 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
         </p>)}
       </div>}
       {error && <p role="alert">{error} <button className="finder-new" onClick={() => setError('')}>Dismiss</button></p>}
-      {!!recoverable.length && <section className="graphite-pauses" aria-label="Applications that need preparation">
+      {!!recoverable.length && <details className="graphite-pauses retry-notices" open={recoverable.length === 1}>
+        <summary>{recoverable.length === 1 ? '1 application needs preparation' :
+          `${recoverable.length} applications need preparation`}</summary>
         {recoverable.map(item => <p key={item.finder_id}>
           <strong>{item.job.company} · {item.job.title}</strong>
           <span>{item.reason}</span>
@@ -228,7 +230,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
           </button>
           {dismiss(item)}
         </p>)}
-      </section>}
+      </details>}
       <div ref={deckStart} className="graphite-deck">
         {lastApproved && approval && <section className="fill-progress" aria-label="Last approved application">
           <div role="status">

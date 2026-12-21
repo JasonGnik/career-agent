@@ -19,6 +19,9 @@
   font-size: 15px; overflow-wrap: anywhere; max-height: 25svh; overflow: auto;
 }
 .graphite-pauses p { display: flex; flex-wrap: wrap; column-gap: 16px; }
+.retry-notices { background: transparent; border: 0; border-bottom: var(--line); font-size: 13px; color: var(--color-copy); }
+.retry-notices summary { cursor: pointer; }
+.retry-notices[open] summary { margin-bottom: 10px; }
 .graphite-pauses p + p { margin-top: 8px; }
 .graphite-spec-head { display: flex; align-items: center; justify-content: space-between; }
 .graphite-spec-head h2 { font: inherit; }
@@ -45,6 +48,13 @@
   padding-bottom: 10px;
 }
 .graphite-question-item { min-width: 0; overflow-wrap: anywhere; border-top: 1px solid var(--color-border); padding-top: 8px; }
+.graphite-question-item:has(.answer-status) { padding: 10px 12px; border: var(--line); align-self: stretch; }
+.graphite-question-item[data-review=true] {
+  background: #241c16; border: 1px solid #704829; border-left: 3px solid #ffab5c;
+}
+.answer-status { color: #ffb879; font: 500 11px/1.4 var(--font-mono); letter-spacing: .06em; text-transform: uppercase; margin-bottom: 6px; }
+.graphite-question-item[data-review=false] .answer-status { color: var(--color-muted); }
+.graphite-questions:not(:has(> :nth-child(2):last-child)) .graphite-question-item:has(textarea) { grid-column: 1 / -1; }
 .graphite-question-item h2 { margin: 0 0 6px; font-size: 15px; line-height: 1.35; font-weight: 500; }
 .graphite-question-item h2 small { margin-left: 8px; color: var(--color-muted); font-size: 11px; font-weight: 400; }
 .graphite-detail { color: var(--color-muted); font-size: 14px; }
@@ -62,7 +72,7 @@
 .graphite-answer input::file-selector-button { font: inherit; background: transparent; border: 1px solid var(--color-control-border); color: var(--color-ink); }
 .graphite-question-item .graphite-answer { padding: 6px 10px; }
 .graphite-question-item .graphite-answer :is(input, textarea, select) { font-size: 14px; line-height: 1.45; }
-.graphite-question-item .graphite-answer textarea { max-height: 5lh; }
+.graphite-question-item .graphite-answer textarea { field-sizing: content; min-height: 3lh; max-height: 9lh; }
 .graphite-check { display: flex; gap: 8px; align-items: baseline; font-size: 14px; }
 .graphite-check input[type=checkbox] { flex: none; width: auto; }
 .graphite-source, .graphite-instructions { color: var(--color-muted); font-size: 12px; }
@@ -153,7 +163,8 @@
 .dossier-panel > header, .saved-answer { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 6px; }
 .dossier-panel > :not(header) { overflow: auto; scrollbar-width: thin; }
 .saved-answer { overflow-wrap: anywhere; padding: 6px 0; border-top: var(--line); color: var(--color-copy); }
-.saved-answer > span { flex-shrink: 0; max-width: 55%; text-align: right; }
+.saved-answer > span { margin-left: auto; max-width: 55%; text-align: right; }
+.saved-answer button { color: var(--color-muted); font-size: 13px; padding: 5px; }
 .graphite-extra-actions { position: sticky; bottom: 0; padding-block: 6px; background: var(--color-surface); }
 .dossier-util { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); border-top: var(--line); }
 .dossier-util button { border: 0; display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; color: var(--color-copy); font: 500 13px/1.3 var(--font-body); }
@@ -205,14 +216,12 @@
 }
 @media (min-width: 761px) {
   .graphite-questions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .dossier-body:has(.dossier-panel) { min-height: 298px; }
+  .dossier-body:has(.dossier-panel) { min-height: clamp(298px, 100svh - 495px, 530px); }
 }
 .graphite-extra-actions { border-top: var(--line); color: var(--color-copy); font-size: 13px; }
-.dossier-panel .fact-drafts button { padding-block: 7px; line-height: 18px; }
 .dossier-chips { align-content: start; }
 @media (max-width: 760px) {
   .dossier-body:has(.dossier-panel) { min-height: 406px; }
-  .dossier-panel .fact-actions span { display: none; }
 }
 
 .dossier-panel > header button { padding: 7px 10px; border: 1px solid var(--color-control-border); color: var(--color-ink); font: 500 14px/1.25 var(--font-body); }
