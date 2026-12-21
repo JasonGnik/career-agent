@@ -353,23 +353,13 @@ for (const mode of ['file', 'paste']) {
   });
 }
 
-test('family, experience and travel rules persist and allow a search without custom terms', async ({page}) => {
+test('roles, experience and travel rules persist without a separate family editor', async ({page}) => {
   const state = await mockFinder(page, true);
   await editCriteria(page);
   await page.getByRole('button', {name: 'Remove Forward Deployed Engineer'}).click();
-  await page.getByText('Advanced · Families follow your roles').click();
-  await page.getByLabel('Set families manually').click();
-  await expect(page.getByLabel('Set families manually')).toBeChecked();
-  await page.getByLabel('Add family').selectOption('data_analyst');
-  const analyst = page.getByRole('group', {name:'Data analyst', exact:true});
-  const sales = page.getByRole('group', {name:'Sales engineer', exact:true});
-  await analyst.getByRole('combobox', {name:'Up to'}).selectOption('associate');
-  await analyst.getByRole('combobox', {name:'Match'}).selectOption('nearby');
-  await page.getByLabel('Add family').selectOption('sales_engineer');
-  await sales.getByRole('combobox', {name:'Match'}).selectOption('excluded');
-  await sales.getByRole('button', {name:'Remove Sales engineer'}).click();
-  await expect(sales).toHaveCount(0);
-  await page.getByLabel('Exclude family').selectOption('sales_engineer');
+  await expect(page.getByText('Job families')).toHaveCount(0);
+  await page.getByRole('button', {name: '+ Add role'}).click();
+  await page.getByRole('option', {name: 'Data Analyst', exact: true}).click();
   await page.locator('summary').filter({hasText:'Experience and travel'}).click();
   await page.getByLabel('Years of experience').selectOption('0');
   await expect(page.getByLabel('Years above my experience')).toHaveValue('2');
@@ -382,15 +372,12 @@ test('family, experience and travel rules persist and allow a search without cus
   expect(state.started).toBe(false);
   await page.reload();
   await page.getByRole('button', {name: 'Change search filters'}).click();
-  await page.getByText('Advanced · Manual families').click();
-  await expect(page.getByLabel('Set families manually')).toBeChecked();
-  await expect(analyst.getByRole('combobox', {name:'Match'})).toHaveValue('nearby');
-  await expect(sales.getByRole('combobox', {name:'Match'})).toHaveValue('excluded');
+  await expect(page.getByRole('button', {name: 'Remove Data Analyst'})).toBeVisible();
   await page.getByRole('button', {name:'Find new jobs'}).click();
   await expect(page.getByText('39 of 40 jobs found')).toBeVisible();
+  expect(state.criteria?.family_mode).toBe('auto');
   expect(state.criteria?.rule_profile).toMatchObject({
-    families: {wanted: [], nearby: ['data_analyst'], excluded: ['sales_engineer']},
-    levels: {keep: ['associate'], family_limits: [{family:'data_analyst', max_level:'associate'}]},
+    levels: {keep: ['associate']},
     years: {experience:0, stretch:1.5, read_range_as:'low_end'},
     travel: {cut_above:'t41_60', rank_lower_above:'t0_10', read_range_as:'low_end'}
   });
