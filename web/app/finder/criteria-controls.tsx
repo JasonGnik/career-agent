@@ -1,4 +1,5 @@
 import { useId, useRef, useState, type ReactNode } from 'react';
+import { roleSuggestions } from './roles';
 import { suggestions } from './selections';
 
 export function Chip({label, pressed, onClick, disabled}: {label: string; pressed: boolean; disabled?: boolean; onClick: () => void}) {
@@ -13,14 +14,15 @@ export function RemovableChip({label, onRemove}: {label: string; onRemove: () =>
 }
 
 export function AddChoice({noun, choices, selected, onAdd, maxLength = 120}: {
-  noun: string; maxLength?: number; choices: string[]; selected: string[]; onAdd: (value: string) => void;
+  noun: 'role' | 'company'; maxLength?: number; choices: string[]; selected: string[]; onAdd: (value: string) => void;
 }) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const [index, setIndex] = useState(-1);
-  const rows = suggestions(choices, selected, text);
+  const suggest = noun === 'role' ? roleSuggestions : suggestions;
+  const rows = open ? suggest(choices, selected, text) : [];
   function close(restore: boolean) {
     setOpen(false); setText(''); setIndex(-1);
     if (restore) trigger.current?.focus();
