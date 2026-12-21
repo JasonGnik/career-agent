@@ -35,6 +35,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
   const { lookups, refreshLookups } = useRecruiterLookups();
   const latestRecruiter = lookups.find(item => item.job_id === (requestedRecruiter || lastYes));
   const [detail, setDetail] = useState<Card>();
+  const [preview, setPreview] = useState<Card>();
   const [selectedId, setSelectedId] = useState<number>();
   const [selected, setSelected] = useState<Filter>('All');
   const canLeave = useRef<() => boolean>(null);
@@ -120,8 +121,18 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
     return () => {active = false;};
   }, [activeId, refresh]);
   const position = summary ? cards.indexOf(summary) + 1 : 0;
-  const card = summary?.has_form === undefined ? summary :
-    detail?.finder_id === summary.finder_id && detail.version === summary.version ? detail : undefined;
+  const card = summary?.has_form === undefined ? summary : [detail, preview].find(item =>
+    item?.finder_id === summary.finder_id && item.version === summary.version && item.status === summary.status);
+  const upcoming = card && card === detail && cards.length > 1 ? cards[position % cards.length] : undefined;
+  useEffect(() => {
+    if (upcoming?.has_form === undefined) return;
+    const controller = new AbortController();
+    api<Card>('/apply-deck/' + upcoming.finder_id + '/detail', {signal:controller.signal})
+      .then(result => {
+        if (!controller.signal.aborted && result.version === upcoming.version) setPreview(result);
+      }).catch(() => {});
+    return () => controller.abort();
+  }, [upcoming]);
   useEffect(() => {
     if (summary?.has_form === undefined) return;
     const controller = new AbortController();
@@ -174,6 +185,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
     setSelectedId(undefined);
     setRetrying(undefined);
     setDetail(undefined);
+    setPreview(undefined);
     setData(null);
     await refresh();
   }
@@ -234,7 +246,13 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
         {card ? <ApplyCard key={card.finder_id + '-' + card.version} card={card} live={live} workdayDraft={workdayDraft} saveDecision={saveDecision} refresh={refresh}
           onEngage={() => setSelectedId(card.finder_id)}
           canLeave={canLeave} recruiter={lookups.find(item => item.job_id === String(card.finder_id) && item.job_id !== requestedRecruiter)}/> :
-          summary ? <p role="status">Loading card…</p> :
+          summary ? <article className="graphite-card" aria-busy="true">
+            <header className="dossier-heading" role="status">
+              <div className="g-label">{summary.job.company}</div>
+              <h1>{summary.job.title}</h1>
+            </header>
+            <div className="dossier-placeholder" aria-hidden="true"><i/><i/><i/></div>
+          </article> :
           selected !== 'All' ? <section className="graphite-empty"><h1>{selected === 'Ready' ? 'No ready cards.' : 'No open questions.'}</h1>
             <p>Choose All to review the full deck.</p></section> :
           <section className="graphite-empty" role="status">

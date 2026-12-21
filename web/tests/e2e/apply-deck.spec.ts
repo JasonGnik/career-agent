@@ -772,8 +772,10 @@ test('slim deck preserves posting order and position after No and Yes, including
     return route.fulfill({json:{cards, version:'v1', counts:{}, cost_usd:0, submit_enabled:false}});
   });
   await page.route('**/api/apply-deck/version', route => route.fulfill({json:{version:'v1'}}));
+  const details: number[] = [];
   await page.route('**/api/apply-deck/*/detail', route => {
     const card = cards.find(c => route.request().url().endsWith('/' + c.finder_id + '/detail'));
+    if (card) details.push(card.finder_id);
     return route.fulfill({json:{...card, form:{fields:[]}, answers:{}}});
   });
   await page.route('**/api/apply-deck/*/decision', route => {
@@ -784,6 +786,7 @@ test('slim deck preserves posting order and position after No and Yes, including
   });
   await page.goto('/apply');
   await expect(page.locator('article h1')).toHaveText('Job 1');
+  await expect.poll(() => details).toContain(2);
   await page.waitForResponse('**/api/apply-deck/version');
   await page.getByRole('button',{name:'Next card'}).click();
   await expect(page.locator('article h1')).toHaveText('Job 2');
