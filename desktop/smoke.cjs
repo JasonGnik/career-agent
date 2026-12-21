@@ -165,7 +165,7 @@ async function main() {
   cloud.listen(0, '127.0.0.1')
   await once(cloud, 'listening')
   try {
-    if (process.argv.includes('--journey')) {
+    if (!process.argv.includes('--quick')) {
       await launch('migrate')
       await launch('restore')
     } else await launch('smoke')
