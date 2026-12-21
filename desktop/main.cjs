@@ -6,10 +6,12 @@ if (process.env.CAREER_DESKTOP_TEST === '1') {
   app.setPath('userData', process.env.CAREER_TEST_DIR)
 }
 const runtime = require('./runtime.cjs')
+const { googleSignIn } = require('./google.cjs')
 let window, stopping, stopped, restart
 let status = []
 
 function show() {
+  if (window?.isMinimized()) window.restore()
   window?.show()
   window?.focus()
 }
@@ -74,6 +76,22 @@ async function launch() {
       nodeIntegration: false, preload: path.join(__dirname, 'preload.cjs') },
   })
   const contents = window.webContents
+  const trusted = event => event.senderFrame === contents.mainFrame && new URL(contents.getURL()).origin === origin
+  let pending
+  ipcMain.handle('google-sign-in', async event => {
+    if (!trusted(event) || pending) return { error: 'Cannot start Google sign-in.' }
+    pending = googleSignIn(runtime.cloud, url => shell.openExternal(url))
+    const result = await pending.result
+    pending = null
+    return result
+  })
+  ipcMain.on('google-cancel', event => { if (trusted(event)) pending?.cancel() })
+  ipcMain.on('google-focus', event => { if (trusted(event)) show() })
+  contents.on('did-start-navigation', details => {
+    if (details.isMainFrame && !details.isSameDocument) pending?.cancel()
+  })
+  app.once('before-quit', () => pending?.cancel())
+
   contents.session.webRequest.onBeforeSendHeaders((details, done) => {
     if (new URL(details.url).origin === origin) details.requestHeaders['X-Career-Desktop'] = key
     done({ requestHeaders: details.requestHeaders })

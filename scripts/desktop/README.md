@@ -61,3 +61,13 @@ and uses the same signing script before it creates installers.
 | `APPLE_ID` | Apple account email |
 | `APPLE_TEAM_ID` | Apple developer team ID |
 | `APPLE_APP_SPECIFIC_PASSWORD` | App-specific password for notarization |
+
+## Desktop sign-in
+
+Enable email and password in Supabase, disable **Confirm email**, and set the minimum password length to 12. An email address on a password account is an unverified login name. There is no password reset by email.
+
+Before enabling Google, apply [the profile policies](../../supabase/migrations/202612140001_profiles.sql) and [the identity trigger](../../supabase/migrations/202612210001_single_identity.sql) once in order. The trigger rejects adding another provider to an existing user. Review any existing users with multiple providers separately. The trigger does not change existing links or revoke sessions. Leave manual linking off.
+
+Configure Google as a web client with the Supabase callback URI. Use only OpenID, email and profile. Allow `http://127.0.0.1:*/**` in Supabase redirect URLs. In Google Testing mode, add each tester to the audience. Gmail access requires a separate connection in Settings.
+
+[Supabase automatically links matching email addresses](https://supabase.com/docs/guides/auth/identities). With [confirmation off](https://supabase.com/docs/guides/auth/general-configuration), someone else could have registered that password. Career Agent accepts Google only for an account created with Google that has exactly one Google identity. Use the original method or a different address. Google cannot recover a password account.

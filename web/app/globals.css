@@ -61,12 +61,23 @@ button:disabled { cursor: default; }
 
 .account-form { display: grid; width: min(380px, 100%); gap: 14px; overflow-wrap: anywhere; }
 .account-form > * { min-width: 0; }
-#password-help { margin-top: -10px; font-size: 14px; }
+.account-entry { min-height: 100svh; padding-block: clamp(12px, 5vh, 48px); }
+.password-options { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: center; margin-top: -10px; font-size: 14px; }
+.password-options label { margin-left: auto; }
 .account-form h1 { margin-top: 16px; font-size: 40px; letter-spacing: -.04em; }
 .account-form input, .account-form select { width: 100%; display: block; margin-top: 6px; padding: 10px; }
 .account-form p { color: var(--color-muted); }
 .account-form [role=alert] { color: var(--color-danger); }
-.account-menu, .account-form button[type=button] { background: none; border: none; color: var(--color-copy); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
+.account-menu, .account-form button[type=button]:not(.google-button) { background: none; border: none; color: var(--color-copy); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
+.google-button { gap: 10px; padding: 0 12px; background: #131314; border-color: #8e918f; color: #e3e3e3; font: 500 14px/20px 'Google Sans', var(--font-body); }
+.google-pending { display: flex; align-items: center; justify-content: space-between; }
+.account-divider { display: flex; align-items: center; gap: 14px; font-size: 14px; color: var(--color-muted); }
+.account-divider::before, .account-divider::after { content: ""; flex: 1; height: 1px; background: var(--color-border); }
+@media (max-height: 680px) {
+  .account-entry { padding-block: 12px; }
+  .account-entry .account-form { gap: 8px; }
+  .account-entry h1 { font-size: 32px; margin-top: 0; }
+}
 .account-menu { margin-left: auto; }
 .landing > .account-menu { margin: 0; }
 

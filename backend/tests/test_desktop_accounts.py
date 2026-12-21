@@ -4,6 +4,7 @@ from uuid import UUID
 from zipfile import ZipFile
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from career_agent.accounts import verify
@@ -12,7 +13,11 @@ from career_agent.hosted import create_hosted
 from career_agent.store import Store
 
 
-def test_desktop_signup_migration_backup_and_fresh_install(tmp_path, monkeypatch):
+PKCE = {'auth_code': 'one-use', 'code_verifier': 'a' * 43}
+
+
+@pytest.mark.parametrize('provider', ['email', 'google'])
+def test_desktop_signup_migration_backup_and_fresh_install(tmp_path, monkeypatch, provider):
     origin = 'http://127.0.0.1:43453'
     legacy = tmp_path / 'legacy'
     local = legacy / 'daisy'
@@ -29,7 +34,8 @@ def test_desktop_signup_migration_backup_and_fresh_install(tmp_path, monkeypatch
             return httpx.Response(200, json=dict(access_token='fixture', expires_in=3600, refresh_token='token'))
         assert request.headers['authorization'] == 'Bearer fixture'
         if path == '/auth/v1/user':
-            return httpx.Response(200, json={'id': owner, 'email': body['name']})
+            return httpx.Response(200, json={'id': owner, 'email': body['name'], 'app_metadata': {'provider': provider},
+                                             'identities': [{'provider': provider}]})
         if path == '/auth/v1/logout':
             return httpx.Response(204)
         if path == MANIFESTS:
@@ -60,7 +66,10 @@ def test_desktop_signup_migration_backup_and_fresh_install(tmp_path, monkeypatch
         with TestClient(gateway, base_url=origin) as client:
             assert client.get('/settings').status_code == 401
             action = 'register' if machine == 'original' else 'login'
-            response = client.post('/account/' + action, json=body)
+            if provider == 'google':
+                response = client.post('/account/google', json=PKCE)
+            else:
+                response = client.post('/account/' + action, json=body)
             response.raise_for_status()
             account = response.json()
             client.headers['X-Career-Account'] = account['binding']
@@ -159,3 +168,47 @@ def test_offline_refresh_keeps_worker_and_logout_waits_for_active_request(tmp_pa
         assert logout.result().is_success and closed.is_set()
         assert saves[-1]
         assert logout.result().json()["checkpoint_pending"] is True
+
+
+@pytest.mark.parametrize('original, providers', [
+    ('email', ['email', 'google']),
+    ('email', ['google']),
+    ('google', ['google', 'email']),
+    ('google', []),
+    ('google', None),
+])
+def test_google_rejects_linked_or_missing_identities_before_profile_access(tmp_path, original, providers):
+    email = 'daisy@example.test'
+
+    def upstream(request):
+        if request.url.path == '/auth/v1/token':
+            return httpx.Response(200, json=dict(access_token='fixture', expires_in=3600, refresh_token='token'))
+        assert request.url.path == '/auth/v1/user'
+        user = dict(id=str(UUID(int=1)), email=email, app_metadata={'provider': original})
+        if providers is not None:
+            user['identities'] = [{'provider': name} for name in providers]
+        return httpx.Response(200, json=user)
+
+    cloud = Supabase('https://example.test', 'fixture', httpx.MockTransport(upstream))
+    origin = 'http://127.0.0.1:43453'
+    app = create_hosted(tmp_path / 'accounts', origin, None, cloud, legacy=tmp_path / 'legacy', worker=False)
+    with TestClient(app, base_url=origin) as client:
+        response = client.post('/account/google', json=PKCE)
+        assert response.status_code == 403
+        assert 'original sign-in method' in response.json()['detail']
+        assert client.get('/account').status_code == 401
+
+
+def test_password_signup_after_google_does_not_open_existing_account(tmp_path):
+    def upstream(request):
+        assert request.url.path == '/auth/v1/signup'
+        return httpx.Response(422, json={'error_code': 'user_already_exists'})
+
+    cloud = Supabase('https://example.test', 'fixture', httpx.MockTransport(upstream))
+    origin = 'http://127.0.0.1:43453'
+    app = create_hosted(tmp_path / 'accounts', origin, None, cloud, legacy=tmp_path / 'legacy', worker=False)
+    with TestClient(app, base_url=origin) as client:
+        response = client.post('/account/register', json={'name': 'daisy@example.test', 'password': 'sample password'})
+        assert response.status_code == 400
+        assert 'sign in' in response.json()['detail']
+        assert client.get('/account').status_code == 401
