@@ -253,7 +253,10 @@ export function Interview({ data, update }: { data: Intake; update: (data: Intak
       </div>
       {id.startsWith('eeo_') &&
         <button className="text-action" disabled={!!busy} onClick={() => send('review')}>Skip remaining disclosures</button>}
-      <footer><small>1–9 to pick · Enter to continue</small><a href="#review">View profile</a></footer>
+      <footer>
+        <small>{id === 'target_roles' ? 'Enter picks the first match · Add keeps your wording' : '1–9 to pick · Enter to continue'}</small>
+        <a href="#review">View profile</a>
+      </footer>
     </section>
   </MotionConfig>;
 }

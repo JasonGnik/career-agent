@@ -119,6 +119,49 @@ test('paste a résumé, select roles, go back, resume, decline disclosure and co
   expect(posts.at(-1)).toEqual({ confirm: true });
 });
 
+test('typed role matches and custom titles stay in the exact targets', async ({ page }) => {
+  const { draft } = await setup(page);
+  draft.tap_step = 'target_roles';
+  await page.goto('/interview');
+  const title = page.getByRole('textbox', { name: 'Job title' });
+  await title.fill('pm');
+  await click(page, 'Project Manager');
+  await expect(title).toHaveValue('');
+  await title.fill('csm');
+  await title.press('Enter');
+  await title.fill('Orchard Archivist');
+  await click(page, 'Add');
+  await click(page, 'Exact only');
+  await click(page, 'Next');
+  await expect.poll(() => draft.values.target_roles).toEqual(['Project Manager', 'Customer Success Manager', 'Orchard Archivist']);
+  expect(draft.values.adjacent_roles).toEqual([]);
+});
+
+test('editing a role completes only the active line in either profile list', async ({ page }) => {
+  const { draft } = await setup(page);
+  await page.goto('/interview#review');
+  await page.getByRole('button', { name: /Target titles/ }).click();
+  const targets = page.getByRole('textbox', { name: 'Target titles' });
+  await targets.fill('Director, Events\n\nOrchard Archivist');
+  await targets.press('Control+Home');
+  await targets.press('ArrowDown');
+  await targets.pressSequentially('proj');
+  await targets.press('Control+End');
+  await expect(page.getByRole('group', { name: 'Role suggestions' })).toHaveCount(0);
+  await targets.press('ArrowUp');
+  await click(page, 'Project Manager');
+  await click(page, 'Save answer');
+  await expect.poll(() => draft.values.target_roles).toEqual(['Director, Events', 'Project Manager', 'Orchard Archivist']);
+  await page.getByRole('button', { name: /Suggested adjacent titles/ }).click();
+  const adjacent = page.getByRole('textbox', { name: 'Suggested adjacent titles' });
+  await adjacent.fill('pm');
+  await expect(page.getByRole('button', { name: 'Project Manager', exact: true })).toHaveCount(0);
+  await adjacent.fill('fde');
+  await click(page, 'Forward Deployed Engineer');
+  await click(page, 'Save answer');
+  await expect.poll(() => draft.values.adjacent_roles).toEqual(['Forward Deployed Engineer']);
+});
+
 test('a weekly pace above 50 can be adjusted one job at a time on mobile', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   const { draft } = await setup(page);

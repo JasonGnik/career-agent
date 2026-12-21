@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, Minus, Pause, Play, Plus, X } from 'lucide-r
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { api } from '../api';
+import { roleSuggestions } from '../finder/roles';
 import { LetterImport } from '../letter-import';
 import type { FinderOptions } from '../types';
 import type { Control } from './choices';
@@ -61,6 +62,17 @@ function relatedTitles(groups: string[][], role: string) {
   }).filter(({ score }) => score > 0).sort((a, b) => b.score - a.score).flatMap(({ group }) => group);
 }
 
+function nearbyChoices(groups: string[][], seed: string, suggestions: string[], selected: string[]) {
+  const related = seed ? relatedTitles(groups, seed) : [];
+  const seen = new Set(selected.map(title => title.toLowerCase()));
+  return [...suggestions, ...related].filter(title => {
+    const key = title.toLowerCase();
+    if (!key || title.length > 120 || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, 8);
+}
+
 export function Roles({ data, set }: Control) {
   const [groups, setGroups] = useState(trades);
   const [query, setQuery] = useState('');
@@ -82,18 +94,10 @@ export function Roles({ data, set }: Control) {
 
   const selected = [...titles, ...nearby];
   const typed = query.trim();
-  const seed = typed || titles.at(-1) || String(data.values.current_title ?? '');
-  const related = seed ? relatedTitles(groups, seed) : [];
-  const base = seed.replace(/^(?:senior|lead|junior|associate|staff|principal)\s+/i, '');
-  const variants = base.length >= 3 ? [base, 'Senior ' + base, 'Associate ' + base] : [];
-  const suggestions = [...removed, ...(typed ? related : []), ...(data.suggestions ?? []), ...related, ...variants];
-  const seen = new Set([...selected, typed].map(title => title.toLowerCase()));
-  const choices = suggestions.filter(title => {
-    const key = title.toLowerCase();
-    if (!key || title.length > 120 || seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  }).slice(0, 8);
+  const suggestions = [...removed, ...(data.suggestions ?? [])];
+  const choices = typed
+    ? roleSuggestions(suggestions, selected, typed).filter(row => !row.custom).map(row => row.value)
+    : nearbyChoices(groups, titles.at(-1) || String(data.values.current_title ?? ''), suggestions, selected);
   const canAdd = typed && !selected.some(title => title.toLowerCase() === typed.toLowerCase());
 
   function change(targets: string[], adjacent: string[], text = '', enabled = include) {
@@ -116,17 +120,12 @@ export function Roles({ data, set }: Control) {
       change(titles.filter(t => t !== title), nearby.filter(t => t !== title), query);
       return;
     }
-    const input = typed.toLowerCase();
-    const partial = related.some(role => role.toLowerCase().startsWith(input))
-      && !related.some(role => role.toLowerCase() === input);
-    const complete = canAdd && (!partial || variants.includes(title));
-    const exact = complete ? [...titles, typed] : titles;
-    if (include && exact.length) change(exact, [...nearby, title]);
-    else change([...exact, title], nearby);
+    if (!typed && include && titles.length) change(titles, [...nearby, title]);
+    else change([...titles, title], nearby);
   }
 
   function chip(title: string, index: number, chosen: boolean) {
-    const faded = !include && !titles.includes(title);
+    const faded = !include && nearby.includes(title);
     return <motion.button type="button" className="pill" key={title} layoutId={title} layout="position"
       data-pick={chosen ? undefined : true} aria-pressed={chosen}
       aria-label={chosen ? 'Remove ' + title : title} onClick={() => toggle(title)}
@@ -144,7 +143,7 @@ export function Roles({ data, set }: Control) {
           if (event.key === 'Enter' && canAdd && !event.nativeEvent.isComposing) {
             event.preventDefault();
             event.stopPropagation();
-            change([...titles, typed], nearby);
+            change([...titles, choices[0] ?? typed], nearby);
           }
         }} />
       <button type="button" className="pill" disabled={!canAdd} onClick={() => change([...titles, typed], nearby)}>
