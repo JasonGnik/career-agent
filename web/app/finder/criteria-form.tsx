@@ -56,8 +56,7 @@ export function CriteriaForm({criteria, options, onBack, status, profile, busy, 
             </div>)}</dl>
           </details>}
         </Group>
-        <RuleControls mode={s.family_mode} onMode={family_mode => persist({...s, family_mode})}
-          rules={s.rule_profile} catalog={options.rule_schema.$defs}
+        <RuleControls rules={s.rule_profile} catalog={options.rule_schema.$defs}
           update={changes => persist({...s, rule_profile: {...s.rule_profile, ...changes}})} />
         <details className="finder-more">
           <summary>Search settings<span>{s.routes.length} {s.routes.length === 1 ? 'source' : 'sources'}</span></summary>

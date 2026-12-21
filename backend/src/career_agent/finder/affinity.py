@@ -72,7 +72,7 @@ def affinity(matches: set[str], preferences: Families) -> dict | None:
             audience = job.audience == target.audience
             technical = job.focus == target.focus
             axes = audience + technical
-            tier = 'far' if not duties else 'close' if axes == 2 else 'related'
+            tier = 'far' if not duties else 'close' if len(duties) >= 2 and axes == 2 else 'related'
             score = (tier == 'close', len(duties), axes)
             if best is None or score > best:
                 best = score
