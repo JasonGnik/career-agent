@@ -1,4 +1,5 @@
 """Compare work across families without changing the phrases that classify postings."""
+from functools import cache
 from typing import Literal, NamedTuple
 
 from .rule_profile import Families, Family
@@ -80,3 +81,11 @@ def affinity(matches: set[str], preferences: Families) -> dict | None:
                     'same_customer_facing': audience, 'same_technical': technical,
                 }
     return evidence
+
+
+@cache
+def close_families(family: Family) -> tuple[Family, ...]:
+    """Use the same definition of close work as posting ranking."""
+    preferences = Families(wanted=[family])
+    return tuple(other for other in TAXONOMY
+                 if other != family and affinity({other}, preferences)['tier'] == 'close')

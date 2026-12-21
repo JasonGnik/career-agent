@@ -265,7 +265,8 @@ def _save(db, store, scope, values, profile, stamp, questions, include_adjacent)
             _replace(db, scope, dict(category='criteria', key=path, value=value, source_kind='interview',
                                      source_ref=path, quote=str(value), confidence=1), stamp)
     project_application(profile_facts(store, scope, db=db))
-    publish(db, scope, profile, store.get(scope, 'settings', 'finder_criteria'), values['picks'], values['period'], stamp, titles, include_adjacent)
+    publish(db, scope, profile, store.get(scope, 'settings', 'finder_criteria'), values['picks'], values['period'],
+            stamp, titles, values['adjacent_roles'], include_adjacent)
 
 
 def _draft(store, scope, turn=None, *, resume=None, session=None, proposal=None, expected=None):

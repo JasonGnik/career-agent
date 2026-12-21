@@ -88,7 +88,16 @@
 }
 .finder-choices .finder-chip-label { padding: 5px 0 5px 11px; }
 .finder-choices .finder-chip-remove { padding: 4px 10px 4px 8px; justify-content: center; }
-.finder-choices .finder-reset { border: 0; color: var(--color-muted); text-decoration: underline; text-underline-offset: 3px; }
+:is(.finder-preview, .finder-summary) { width: 100%; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.finder-preview summary { cursor: pointer; color: var(--color-copy); padding-block: 4px; }
+.finder-preview[open] { display: grid; gap: 8px; }
+.finder-preview[open] > :not(summary) { margin-top: 6px; }
+.finder-preview dl, .finder-summary { margin: 0; }
+.finder-summary:empty { display: none; }
+.finder-summary div { display: grid; grid-template-columns: 74px 1fr; padding-block: 2px; }
+.finder-preview dt, .finder-summary dt { color: var(--color-muted); }
+.finder-preview dd, .finder-summary dd { margin: 0; color: var(--color-ink); }
+.finder-preview dl div + div { margin-top: 8px; }
 .finder-popover input { padding: 8px; }
 .finder-popover { font-size: var(--text-sm); }
 @media (max-width: 680px) {

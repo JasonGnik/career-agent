@@ -243,11 +243,11 @@ test('custom discovery terms and fixed location choices persist with workplace a
   await expect(page.getByRole('option', {name: 'Add “Field Enablement Lead”'})).toBeVisible();
   await role.press('ArrowDown');
   await role.press('Enter');
-  const custom = page.getByRole('button', {name: 'Field Enablement Lead', exact: true});
-  await expect(custom).toHaveAttribute('aria-pressed','true');
+  const custom = page.getByRole('button', {name: 'Remove Field Enablement Lead'});
+  await expect(custom).toBeVisible();
   await page.reload();
   await page.getByRole('button', {name: 'Change search filters'}).click();
-  await expect(custom).toHaveAttribute('aria-pressed', 'true');
+  await expect(custom).toBeVisible();
   await expect(preset).toHaveCount(0);
   await expect(page.getByRole('button', {name:'Remove Chicago, IL'})).toHaveCount(0);
   await page.locator('summary').filter({hasText: 'Search settings'}).click();
@@ -268,16 +268,15 @@ test('custom discovery terms and fixed location choices persist with workplace a
       locations: {tiers: [['remote_us'], ['new_york_ny']]}}});
 });
 
-test('reset restores the unselected presets without starting a search', async ({page}) => {
+test('only selected roles appear and their search titles are inspectable', async ({page}) => {
   const state = await mockFinder(page, true);
   await editCriteria(page);
-  await page.getByRole('button', {name: 'Remove Data Analyst'}).click();
-  await page.getByRole('button', {name: 'Reset roles'}).click();
-  const restored = page.getByRole('button', {name: 'Data Analyst', exact: true});
-  await expect(restored).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByRole('button', {name: 'Remove Data Analyst'})).toHaveCount(0);
+  await page.getByText('Titles Finder searches').click();
+  await expect(page.getByText('Forward Deployed Engineer · Deployment Engineer')).toBeVisible();
+  await page.getByRole('button', {name: 'Remove Forward Deployed Engineer'}).click();
   await page.reload();
   await page.getByRole('button', {name: 'Change search filters'}).click();
-  await expect(restored).toHaveAttribute('aria-pressed', 'false');
   await expect(page.getByRole('button', {name: 'Find new jobs'})).toBeDisabled();
   expect(state.started).toBe(false);
 });
@@ -298,8 +297,9 @@ for (const mode of ['file', 'paste']) {
     await expect(page.getByText(mode === 'file' ? 'resume.txt' : 'pasted-resume.txt', {exact:true})).toBeVisible();
     await page.getByText('Profile facts (1)').click();
     await expect(page.locator('.finder-profile li')).toContainText('SQL');
-    await expect(page.getByText('Add a target role or a wanted or nearby job family.')).toBeVisible();
-    await page.getByRole('button',{name:'Data Analyst',exact:true}).click();
+    await expect(page.getByText('Add a target role to start searching.')).toBeVisible();
+    await page.getByRole('button', {name: '+ Add role'}).click();
+    await page.getByRole('option', {name: 'Data Analyst', exact: true}).click();
     await expect(find).toBeEnabled();
     await expect(page.getByRole('button',{name:'Remote',exact:true})).toHaveAttribute('aria-pressed', 'true');
 
@@ -316,7 +316,10 @@ for (const mode of ['file', 'paste']) {
 test('family, experience and travel rules persist and allow a search without custom terms', async ({page}) => {
   const state = await mockFinder(page, true);
   await editCriteria(page);
-  await page.getByRole('button', {name: 'Reset roles'}).click();
+  await page.getByRole('button', {name: 'Remove Forward Deployed Engineer'}).click();
+  await page.getByText('Advanced · Families follow your roles').click();
+  await page.getByLabel('Set families manually').click();
+  await expect(page.getByLabel('Set families manually')).toBeChecked();
   await page.getByLabel('Add family').selectOption('data_analyst');
   const analyst = page.getByRole('group', {name:'Data analyst', exact:true});
   const sales = page.getByRole('group', {name:'Sales engineer', exact:true});
@@ -339,6 +342,8 @@ test('family, experience and travel rules persist and allow a search without cus
   expect(state.started).toBe(false);
   await page.reload();
   await page.getByRole('button', {name: 'Change search filters'}).click();
+  await page.getByText('Advanced · Manual families').click();
+  await expect(page.getByLabel('Set families manually')).toBeChecked();
   await expect(analyst.getByRole('combobox', {name:'Match'})).toHaveValue('nearby');
   await expect(sales.getByRole('combobox', {name:'Match'})).toHaveValue('excluded');
   await page.getByRole('button', {name:'Find new jobs'}).click();

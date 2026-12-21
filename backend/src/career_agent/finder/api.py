@@ -153,13 +153,15 @@ def finder_router(store, scope):
     def selection_options():
         return options()
 
+    def selection_view(settings: Selections):
+        return {**settings.model_dump(), 'rule_profile': engine_criteria(settings).profile,
+                'search_titles': settings.search_titles}
+
     @router.get('/criteria')
     def criteria(search_id: SearchId, view: Literal['engine', 'selections'] = 'engine'):
         saved = saved_settings(store, scope, search_id)
         if view == 'selections':
-            if isinstance(saved, Criteria):
-                return migrate(saved)
-            return saved.model_copy(update={'rule_profile': engine_criteria(saved).profile})
+            return selection_view(migrate(saved) if isinstance(saved, Criteria) else saved)
         return engine_criteria(saved)
 
     @router.put('/criteria')
@@ -168,7 +170,7 @@ def finder_router(store, scope):
         validate_routes(engine)
         settings = engine if isinstance(body, Criteria) else body
         store.put(scope, 'settings', setting_key('finder_criteria', search_id), stored_settings(settings))
-        return settings
+        return selection_view(settings) if isinstance(settings, Selections) else settings
 
     @router.post('/runs', status_code=202)
     def start(search_id: SearchId, body: StartRun = StartRun()):

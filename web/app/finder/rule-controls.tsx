@@ -1,11 +1,11 @@
-import type { FinderRules, RuleCatalog, RuleOption } from '../types';
+import type { FinderCriteria, FinderRules, RuleCatalog, RuleOption } from '../types';
 import { AddChoice, Chip, Group, RemovableChip } from './criteria-controls';
 import { toggle } from './selections';
 
 type Controls = {rules: FinderRules; catalog: RuleCatalog; update: (changes: Partial<FinderRules>) => void};
 
 function Select({label, options, value, empty, onChange}: {
-  label: string; options: RuleOption[]; value: string; empty?: string; onChange: (value: string) => void;
+  label: string; options: readonly RuleOption[]; value: string; empty?: string; onChange: (value: string) => void;
 }) {
   return <label className="finder-inline">{label}
     <select value={value} onChange={e => onChange(e.target.value)}>
@@ -57,9 +57,32 @@ function Locations({rules: {locations: {tiers}}, catalog, update}: Controls) {
   </Group>;
 }
 
-const stances = [{const: 'wanted', title: 'Wanted'}, {const: 'nearby', title: 'Nearby'}, {const: 'excluded', title: 'Excluded'}];
+const stances = [{const: 'wanted', title: 'Wanted'}, {const: 'nearby', title: 'Nearby'}, {const: 'excluded', title: 'Excluded'}] as const;
 
-function Families({rules: {families, levels}, catalog, update}: Controls) {
+type FamilyControls = Controls & {
+  mode: FinderCriteria['family_mode'];
+  onMode: (mode: FinderCriteria['family_mode']) => void;
+};
+
+function Families({rules, catalog, update, mode, onMode}: FamilyControls) {
+  const {families} = rules;
+  return <Group label="Job families">
+    <small>Job families group similar work so Finder can rank wanted jobs above nearby ones.</small>
+    <dl className="finder-summary" aria-live="polite">
+      {stances.map(({const: key, title}) => families[key].length > 0 && <div key={key}>
+        <dt>{title}</dt><dd>{families[key].map(f => nameFor(catalog.job_family.oneOf, f)).join(' · ')}</dd>
+      </div>)}
+    </dl>
+    <details className="finder-preview">
+      <summary>Advanced · {mode === 'auto' ? 'Families follow your roles' : 'Manual families'}</summary>
+      <label className="finder-inline"><input type="checkbox" checked={mode === 'manual'}
+        onChange={e => onMode(e.target.checked ? 'manual' : 'auto')} /> Set families manually</label>
+      {mode === 'manual' && <ManualFamilies rules={rules} catalog={catalog} update={update} />}
+    </details>
+  </Group>;
+}
+
+function ManualFamilies({rules: {families, levels}, catalog, update}: Controls) {
   const selected = new Set([...families.wanted, ...families.nearby, ...families.excluded,
     ...levels.family_limits.map(limit => limit.family)]);
   const available = catalog.job_family.oneOf.filter(o => !selected.has(o.const));
@@ -73,9 +96,7 @@ function Families({rules: {families, levels}, catalog, update}: Controls) {
     update({families: {...families, wanted: set('wanted'), nearby: set('nearby'), excluded: set('excluded')},
       levels: stance === 'excluded' || !stance ? limits(family, '') : levels});
   }
-  return <Group label="Job families">
-    <small>Finder checks titles and duties. Family ranking favors wanted families, then nearby ones.
-      Among unlisted families, similar work ranks higher.</small>
+  return <>
     {catalog.job_family.oneOf.filter(o => selected.has(o.const)).map(({const: family, title: name}) => {
       const stance = families.wanted.includes(family) ? 'wanted' : families.nearby.includes(family) ? 'nearby'
         : families.excluded.includes(family) ? 'excluded' : '';
@@ -94,8 +115,8 @@ function Families({rules: {families, levels}, catalog, update}: Controls) {
       <Select label="Exclude family" options={available} value="" empty="Optional"
         onChange={family => move(family, 'excluded')} />
     </>}
-    <small>Only families you exclude are filtered out. Unknown families stay in the results.</small>
-  </Group>;
+    <small>Excluded families are filtered out. Turn off manual settings to rebuild wanted and nearby families from your roles.</small>
+  </>;
 }
 
 function Ranking({rules, catalog, update}: Controls) {
@@ -124,7 +145,7 @@ function Ranking({rules, catalog, update}: Controls) {
 const halfYears = (max: number) => Array.from({length: 2 * max + 1}, (_, i) => ({const: String(i / 2), title: String(i / 2)}));
 const pay = Array.from({length: 101}, (_, i) => ({const: String(i * 5000), title: i ? '$' + i * 5 + ',000' : 'No minimum'}));
 
-export function RuleControls(props: Controls) {
+export function RuleControls(props: FamilyControls) {
   const {rules, catalog, update} = props;
   const {levels, years, travel, work_authorization: auth, clearance, degree, excluded_companies: companies} = rules;
   const minimum = rules.pay.minimum_annual_usd;

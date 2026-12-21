@@ -21,6 +21,9 @@ def saved_settings(store, scope, search_id=DEFAULT_SEARCH):
     if settings.rule_profile is None:
         private = private_preferences(store, scope)
         if private and private.rule_profile:
+            if isinstance(settings, Selections):
+                data = settings.model_dump(exclude={'family_mode'})
+                return Selections.model_validate({**data, 'rule_profile': private.rule_profile})
             settings = settings.model_copy(update={'rule_profile': private.rule_profile})
     return settings
 
@@ -29,7 +32,8 @@ def parse_settings(saved):
     if not saved:
         return Selections(cities=list(DEFAULT_CITIES), posted_within_days=DEFAULT_POSTED_WITHIN_DAYS, preferred_posting_days=7)
     if 'selections' in saved:
-        return Selections.model_validate(upgrade_saved_routes(saved['selections']))
+        return Selections.model_validate(upgrade_saved_routes(saved['selections']),
+                                         context={'from_interview': saved.get('from_interview')})
     data = upgrade_saved_routes(saved['criteria'])
     routes = [r for r in data['enabled_routes'] if r in ROUTES or r == MyGreenhouse.route]
     return Criteria.model_validate({**data, 'enabled_routes': routes})
