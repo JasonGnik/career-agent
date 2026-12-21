@@ -47,6 +47,19 @@ def education_month(value):
     return None
 
 
+def estimated_enrollment(graduation, degree):
+    end = education_month(graduation)
+    if not end:
+        return None
+    if re.match(r"bachelor|b\.?[as]\b|bsc\b", degree, re.I):
+        years = 4
+    elif re.match(r"master|associate|mba\b|m\.?[as]\b", degree, re.I):
+        years = 2
+    else:
+        return None
+    return end.replace(year=end.year - years, month=9 if end.month < 9 else 1)
+
+
 def completed_date(value):
     month = education_month(value)
     return month is not None and month < date.today().replace(day=1)
@@ -84,6 +97,9 @@ def ashby_education_answer(field, rows):
     level, separator, _ = degree.partition(' in ')
     dates = re.split(r'\s*(?:[–—]|\s-\s|\sto\s)\s*', data.get('dates', ''), maxsplit=1)
     start = education_month(dates[0]) if len(dates) == 2 else None
+    estimated = len(dates) == 1 and part.startswith('startDate-')
+    if estimated:
+        start = estimated_enrollment(dates[0], degree)
     end = education_month(dates[-1])
     values = {
         'school': school_name(data['school']),
@@ -97,8 +113,8 @@ def ashby_education_answer(field, rows):
     }
     if not values.get(part):
         return Answer(reason='The imported education record does not specify this detail.')
-    return Answer(value=values[part], source='profile.education', needs_review=False,
-                  reason='Matched the imported education record.',
+    return Answer(value=values[part], source='profile.education', needs_review=estimated,
+                  reason='Estimated from degree and graduation date.' if estimated else 'Matched the imported education record.',
                   evidence=evidence_rows(row for items in record.values() for row in items))
 
 

@@ -9,7 +9,7 @@ from .ats_forms import read_form
 from .ats_lever import FormHTML
 from .ats_schema import FormField, Option
 from .profile_projection import country_name
-from .deck_profile_answers import education_month
+from .deck_profile_answers import education_month, estimated_enrollment
 
 
 def hidden(node):
@@ -153,6 +153,11 @@ def hosted_answer(field, profile, facts):
     evidence = school.get(prop, [])
     if len(evidence) != 1 or not isinstance(value := evidence[0]['value'], str):
         return missing
+    if key in ('start-month', 'start-year') and len(degrees := school.get('degree', [])) == 1:
+        if start := estimated_enrollment(value.strip(), degrees[0]['value']):
+            return Answer(value=start.strftime('%B' if key == 'start-month' else '%Y'),
+                          source='profile.education', needs_review=True, evidence=evidence + degrees,
+                          reason='Estimated from degree and graduation date.')
     if key == 'school':
         value = value.partition('|')[0].strip()
     if key == 'degree':

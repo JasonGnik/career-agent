@@ -180,3 +180,12 @@ def test_school_menu_preserves_campus_code_while_text_omits_imported_department(
                      required=True, options=[dict(value=side, label=f'Example University - {side} Campus')
                                              for side in ('North', 'South')])
     assert education_answer(menu, 'school', rows).value == 'North'
+
+
+def test_single_graduation_date_yields_reviewable_enrollment_estimate():
+    for degree, year in [('Bachelor of Arts', '2018'), ('Master of Science', '2020')]:
+        facts = [fact('education.a.degree', degree), fact('education.a.dates', 'May 2022')]
+        for key, expected in [('start-year', year), ('start-month', 'September')]:
+            answer = hosted_answer(field(key + '--0', key), {}, facts)
+            assert answer.value == expected
+            assert answer.needs_review and 'Estimated' in answer.reason
