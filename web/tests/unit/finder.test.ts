@@ -114,7 +114,7 @@ test('a partial search explains zero matches without a spend breakdown', () => {
     outcome: { scanned: 12941, judged: 63, saved: 0, cost_usd: .633, feeds: 182, failed_feeds: 2,
       top_reasons: ['title', 'location'] } };
   const text = renderToStaticMarkup(createElement(SearchPlan, {
-    run, view: emptyProgress(), criteria, options, pending: null, cleared: 0, clear() {}, error: '', warning: '', searchId: 'default',
+    run, view: emptyProgress(), criteria, options, busy: false, cleared: 0, async onCleared() {}, error: '', warning: '', searchId: 'default',
     start() {}, edit() {},
   })).replace(/<[^>]+>/g, '');
   assert.match(text, /No new matches/);

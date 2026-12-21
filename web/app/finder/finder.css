@@ -227,7 +227,9 @@ p.plan-result { margin-top: 12px; }
   .rv-stage:has(.search-plan) { padding: 12px 16px; }
 }
 
-.search-plan dialog {
+.clear-jobs { min-height: 44px; border: 0; background: none; color: var(--color-copy); padding: 0; font-size: 14px; }
+.search-plan .clear-jobs { margin-top: 8px; }
+.clear-jobs-dialog {
   margin: auto;
   max-width: min(420px, 92vw);
   padding: 24px;
@@ -235,7 +237,7 @@ p.plan-result { margin-top: 12px; }
   background: var(--color-surface);
   border: 1px solid var(--color-control-border);
 }
-.search-plan dialog::backdrop { background: rgb(0 0 0 / 68%); }
-.search-plan dialog h2 { margin: 0 0 12px; color: var(--color-ink); }
-.search-plan dialog button { padding-inline: 16px; border: 1px solid var(--color-border); }
-.search-plan dialog button:last-child { color: var(--color-danger); }
+.clear-jobs-dialog::backdrop { background: rgb(0 0 0 / 68%); }
+.clear-jobs-dialog h2 { margin: 0 0 12px; color: var(--color-ink); }
+.clear-jobs-dialog button { padding-inline: 16px; border: 1px solid var(--color-border); }
+.clear-jobs-dialog p + p, .clear-jobs-dialog [role=alert] { margin-top: 12px; }

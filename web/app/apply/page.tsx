@@ -7,6 +7,7 @@ import { DeckSearch } from './deck-search';
 import { ReviewBar, type Filter } from './review-bar';
 import { ApplyCard } from './card';
 import { RecruiterContacts, useRecruiterLookups } from '../recruiters/contacts';
+import { ClearJobs } from '../finder/clear-jobs';
 import { defaultSearch, searchPath } from '../finder/search-path';
 import { followUpStep, pipelineStage, reviewStack, type Card, type Deck, type PipelineItem } from './state';
 import '../job-card.css';
@@ -168,6 +169,14 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
       deciding.current = false;
     }
   }
+  async function onCleared() {
+    setSelected('All');
+    setSelectedId(undefined);
+    setRetrying(undefined);
+    setDetail(undefined);
+    setData(null);
+    await refresh();
+  }
   async function retryPreparation(id?: number) {
     if (id == null || deciding.current || card && !canLeave.current?.()) return;
     deciding.current = true;
@@ -187,7 +196,9 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
   return <main className="graphite">
     <ReviewBar position={position} total={cards.length} selected={selected} filter={filter} searchId={searchId}
       counts={{All:all.length, Ready:prepared, 'Needs you':questions.length}}
-      next={cards.length > 1 ? next : undefined}/>
+      next={cards.length > 1 ? next : undefined}>
+      <ClearJobs searchId={searchId} count={data?.clearable_count} label="Clear review" disabled={searching} onCleared={onCleared}/>
+    </ReviewBar>
       {!!pauses.length && <div className="graphite-pauses">
         {pauses.map(item => <p key={item.id ?? item.finder_id} role="alert">
           <strong>{item.status === 'captcha_pending' ? 'CAPTCHA needs you' : 'Verification required'} · {item.job.company} · {item.job.title}</strong>

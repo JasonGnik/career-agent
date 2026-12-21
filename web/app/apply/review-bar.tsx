@@ -1,10 +1,11 @@
+import type { ReactNode } from 'react';
 import { CommandBar } from '../shell';
 
 export type Filter = 'All' | 'Ready' | 'Needs you';
 
-export function ReviewBar({position, total, counts, selected, filter, next, searchId}: {
+export function ReviewBar({position, total, counts, selected, filter, next, searchId, children}: {
   position: number; total: number; counts: Record<Filter, number>; selected: Filter;
-  filter: (name: Filter) => void; next?: () => void; searchId?: string;
+  filter: (name: Filter) => void; next?: () => void; searchId?: string; children: ReactNode;
 }) {
   return <CommandBar current="Review" searchId={searchId}>
     <div className="review-controls">
@@ -20,6 +21,7 @@ export function ReviewBar({position, total, counts, selected, filter, next, sear
           className={name === 'Needs you' && counts[name] > 0 ? 'missing-facts' : undefined}
           onClick={() => filter(name)}>{name} ({counts[name]})</button>)}
       </div>
+      {children}
     </div>
   </CommandBar>;
 }
