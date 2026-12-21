@@ -1,0 +1,17 @@
+const { ipcRenderer } = require('electron')
+
+window.addEventListener('DOMContentLoaded', () => {
+  const panel = document.createElement('div')
+  panel.setAttribute('role', 'status')
+  panel.style.cssText = 'position:fixed;bottom:12px;right:12px;z-index:10000;background:#171717;color:white;border:1px solid #555;border-radius:8px;padding:10px;font:13px system-ui'
+  const retry = document.createElement('button')
+  retry.textContent = 'Retry'
+  retry.style.marginLeft = '12px'
+  retry.onclick = () => ipcRenderer.send('retry-browser')
+  ipcRenderer.on('browser-progress', (_, text, failed) => {
+    panel.textContent = text
+    if (failed) panel.append(retry)
+    if (text) document.body.append(panel)
+    else panel.remove()
+  })
+})

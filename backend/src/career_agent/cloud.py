@@ -115,7 +115,7 @@ class Supabase:
         if action in ('verify', 'reset'):
             if not isinstance(code, str) or not code.isdigit() or len(code) > 16:
                 raise HTTPException(400, 'Enter the code from your email.')
-            kind = 'recovery' if action == 'reset' else 'signup'
+            kind = 'recovery' if action == 'reset' else 'email'
             result = await self.request('POST', '/auth/v1/verify', json={'email': email, 'token': code, 'type': kind})
         else:
             path = 'signup' if action == 'register' else 'token?grant_type=password'

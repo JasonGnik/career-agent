@@ -1,0 +1,68 @@
+{
+  "name": "career-agent-desktop",
+  "productName": "Career Agent",
+  "version": "0.1.0",
+  "main": "main.cjs",
+  "private": true,
+  "author": "Career Agent",
+  "description": "Personal job search and application review",
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "playwright": "1.65.1"
+  },
+  "scripts": {
+    "dist": "electron-builder --publish never",
+    "smoke": "node smoke.cjs"
+  },
+  "build": {
+    "appId": "com.jasongnik.careeragent",
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "runtime.cjs"
+    ],
+    "extraResources": [
+      {
+        "from": "stage",
+        "to": "."
+      }
+    ],
+    "electronLanguages": [
+      "en-US",
+      "en"
+    ],
+    "publish": {
+      "provider": "github",
+      "owner": "JasonGnik",
+      "repo": "career-agent",
+      "releaseType": "draft"
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "identity": null,
+      "notarize": false,
+      "category": "public.app-category.productivity"
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "linux": {
+      "target": "zip",
+      "category": "Office"
+    },
+    "artifactName": "Career-Agent-${version}-${os}-${arch}.${ext}",
+    "afterPack": "./afterPack.cjs"
+  },
+  "overrides": {
+    "electron-updater": {
+      "semver": "7.8.6"
+    }
+  }
+}

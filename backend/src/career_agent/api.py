@@ -609,4 +609,5 @@ def create_app(data_dir=None):
     return app
 
 
-app = create_app()
+if os.getenv('CAREER_DESKTOP') != '1':
+    app = create_app()

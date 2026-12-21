@@ -1,0 +1,63 @@
+# Sign the Mac build on your Mac
+
+Use the source revision and ZIP from the same release. Install Xcode and select
+its developer tools. Import your Developer ID Application certificate and its
+private key into your login keychain.
+
+Save the notary profile once. Run this command and follow the prompts for your
+Apple ID, team ID, and app-specific password.
+
+```sh
+xcrun notarytool store-credentials career-agent
+```
+
+Extract the ZIP to a new folder. Run the script from the repository root. It
+signs the extracted app in place. The script uses the first valid Developer ID
+Application identity in your keychain.
+
+```sh
+work=$(mktemp -d)
+ditto -x -k "/path/to/Career-Agent.zip" "$work"
+scripts/desktop/sign-mac.sh "$work/Career Agent.app" career-agent
+```
+
+The script signs the Python runtime, native extensions, Playwright driver,
+Electron helpers, and app with the hardened runtime. The app downloads the
+employer browser separately after first launch. The script submits the signed
+app to [Apple for notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution),
+staples the ticket, and checks Gatekeeper acceptance with `spctl`.
+
+Recreate the DMG, ZIP, block maps, and updater metadata together. Set the
+package version to the release version before packaging. This step uses Node
+on the release machine. Users only need the app.
+
+```sh
+version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$work/Career Agent.app/Contents/Info.plist")
+npm --prefix desktop ci
+npm --prefix desktop pkg set "version=$version"
+npm --prefix desktop run dist -- --mac --arm64 --prepackaged "$work/Career Agent.app"
+```
+
+Use the resulting Mac assets in `desktop/dist` together. The unsigned ZIP's
+checksum in the original `latest-mac.yml` will fail after signing. Keep the
+release in draft until you have tested the signed app on a second Mac.
+
+## Optional tag builds with signing
+
+The Desktop builds workflow tests Mac arm64 and Windows x64 on pull requests
+that change packaging. You can also run it manually. Push a tag such as
+`v1.2.3` to collect the tested installers and updater files in a **draft**
+release. Windows builds stay unsigned. The default Mac build uses a local
+ad hoc signature so the Apple Silicon runner can launch it.
+
+To enable Developer ID signing for future version tags, add these repository
+secrets. The workflow imports the identity into a temporary runner keychain
+and uses the same signing script before it creates installers.
+
+| Secret | Value |
+| --- | --- |
+| `MAC_CERTIFICATE_BASE64` | Base64 of the exported Developer ID Application PKCS#12 identity |
+| `MAC_CERTIFICATE_PASSWORD` | Password for the PKCS#12 file |
+| `APPLE_ID` | Apple account email |
+| `APPLE_TEAM_ID` | Apple developer team ID |
+| `APPLE_APP_SPECIFIC_PASSWORD` | App-specific password for notarization |
