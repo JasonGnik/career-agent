@@ -1,5 +1,5 @@
 """Extract and cache quoted criteria independently of the candidate."""
-import fcntl
+from ..file_io import lock_exclusive
 import hashlib
 import json
 
@@ -70,7 +70,7 @@ def posting_rubric(store, directory, description, identity, frozen=None, *, scop
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     path = cache_file(directory, description)
     with path.with_suffix('.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        lock_exclusive(lock)
         if path.exists():
             entry = json.loads(path.read_text(encoding='utf-8'))
             if entry['description_sha256'] != description_hash(description):

@@ -8,7 +8,7 @@ import json
 import os
 import re
 import tempfile
-from fcntl import LOCK_EX, flock
+from .file_io import lock_exclusive, private_fd
 from hmac import compare_digest
 from pathlib import Path
 from time import monotonic, sleep
@@ -36,9 +36,9 @@ def private_write(path, content):
 def save_oauth_token(home, content, *, previous=None):
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
     path = home / 'token.json'
-    fd = os.open(home / 'token.lock', os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    fd = private_fd(home / 'token.lock', os.O_WRONLY | os.O_CREAT)
     with os.fdopen(fd, 'w') as guard:
-        flock(guard, LOCK_EX)
+        lock_exclusive(guard)
         if previous is not None:
             try:
                 if not os.path.samestat(previous, path.lstat()):
@@ -172,8 +172,7 @@ class GoogleTools:
     def credentials(self, required_scope=GMAIL_SCOPE, *, refresh=True):
         from google.oauth2.credentials import Credentials
         path = self.home / 'token.json'
-        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as token:
-            os.fchmod(token.fileno(), 0o600)
+        with os.fdopen(private_fd(path)) as token:
             info = json.load(token)
             previous = os.fstat(token.fileno())
         creds = Credentials.from_authorized_user_info(info)

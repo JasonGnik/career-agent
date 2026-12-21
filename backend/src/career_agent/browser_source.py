@@ -1,6 +1,6 @@
 """Lock and verify the dedicated local Chromium worker for employer forms."""
 from contextlib import contextmanager
-import fcntl
+from .file_io import lock_exclusive
 import json
 import os
 from pathlib import Path
@@ -22,7 +22,7 @@ def _locked(store):
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (root / 'actions.lock').open('a') as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lock_exclusive(lock, blocking=False)
         except BlockingIOError:
             raise BrowserStop('Browser worker is busy; no parallel browser action started', 'browser_busy') from None
         yield root
@@ -43,7 +43,8 @@ def _connection(root):
                 or Path(connection.get('profile', '')).resolve() != profile
                 or type(connection.get('pid')) is not int or connection['pid'] <= 0):
             raise ValueError('Unexpected connection metadata')
-        os.kill(connection['pid'], 0)
+        if os.name != 'nt':
+            os.kill(connection['pid'], 0)
         command = _process_args(connection['pid'])
         if not re.search(r'(?:^|\s)--user-data-dir=' + re.escape(str(profile)) + r'(?:\s|$)', command) or not re.search(r'(?:^|\s)--remote-debugging-port=9223(?:\s|$)', command):
             raise ValueError('Connection does not belong to the dedicated profile')

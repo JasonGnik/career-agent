@@ -4,7 +4,7 @@ The daemon-owner lock protects startup recovery. The separate worker.lock is hel
 only while recovering/advancing/executing, so explicit journeys can run while the
 daemon is idle or paused. Approved Workday tabs remain available between queue turns.
 """
-import fcntl
+from .file_io import lock_exclusive
 import os
 import time
 from threading import Event, Thread
@@ -32,7 +32,7 @@ def tick(store, *, recover=False, keep_tabs=False):
     paused = budget and (budget['status'] == 'paused' or budget['remaining_usd'] <= 0)
     with (store.app_path.parent / 'worker.lock').open('a') as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lock_exclusive(lock, blocking=False)
         except BlockingIOError:
             return False, not recover
         if recover:
@@ -96,7 +96,7 @@ def main():
     store = Store(root)
     with (root / 'worker-owner.lock').open('a') as owner:
         try:
-            fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lock_exclusive(owner, blocking=False)
         except BlockingIOError:
             raise SystemExit('A local worker is already running')
         stop_background = Event()

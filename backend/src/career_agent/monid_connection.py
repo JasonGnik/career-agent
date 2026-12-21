@@ -1,7 +1,7 @@
 """Monid credentials for a local workspace and the native OAuth connection flow."""
 import base64
 import hashlib
-import fcntl
+from .file_io import lock_exclusive, private_fd
 import json
 import os
 import re
@@ -58,7 +58,7 @@ def credential_lock(root):
     directory = credential_path(root).parent
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (directory / '.lock').open('a') as lease:
-        fcntl.flock(lease, fcntl.LOCK_EX)
+        lock_exclusive(lease)
         yield
 
 
@@ -66,8 +66,7 @@ def saved_credential(root):
     if os.getenv('CAREER_CONFIG_ENV_ONLY') == '1':
         return {}
     try:
-        with os.fdopen(os.open(credential_path(root), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as file:
-            os.fchmod(file.fileno(), 0o600)
+        with os.fdopen(private_fd(credential_path(root))) as file:
             value = json.load(file)
             return value if isinstance(value, dict) else {}
     except (OSError, ValueError):

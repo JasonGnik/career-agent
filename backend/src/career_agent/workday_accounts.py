@@ -1,5 +1,5 @@
 """Tenant-bound candidate credentials. Only masked browser controls receive the secret."""
-import fcntl
+from .file_io import lock_exclusive, private_fd
 import json
 import os
 import secrets
@@ -28,20 +28,19 @@ class WorkdayAccount:
     def signing_in(self):
         # Concurrent applications at one employer share the same candidate account.
         path = self.path.parent / (self.host + '.signin.lock')
-        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        fd = private_fd(path, os.O_RDWR | os.O_CREAT)
         with os.fdopen(fd, 'r+') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            lock_exclusive(lock)
             yield
 
     @contextmanager
     def _locked(self):
         path = self.path
-        fd = os.open(path.with_suffix('.lock'), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        fd = private_fd(path.with_suffix('.lock'), os.O_RDWR | os.O_CREAT)
         with os.fdopen(fd, 'r+') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            lock_exclusive(lock)
             try:
-                with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW)) as vault:
-                    os.fchmod(vault.fileno(), 0o600)
+                with os.fdopen(private_fd(path)) as vault:
                     accounts = json.load(vault)
             except FileNotFoundError:
                 accounts = {}
@@ -55,6 +54,7 @@ class WorkdayAccount:
                 json.dump(accounts, temp)
                 temp.flush()
                 os.fsync(temp.fileno())
+                temp.close()
                 os.replace(temp.name, self.path)
             finally:
                 Path(temp.name).unlink(missing_ok=True)

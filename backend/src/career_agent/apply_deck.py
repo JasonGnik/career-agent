@@ -1,6 +1,6 @@
 """Candidate-scoped Apply deck. API, CLI and worker share queue transitions."""
 import argparse
-import fcntl
+from .file_io import lock_exclusive
 import hashlib
 import json
 import os
@@ -1129,7 +1129,7 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
         lock_path.parent.mkdir(parents=True, exist_ok=True)
     with nullcontext() if dry_run else lock_path.open('a') as lock:
         if lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            lock_exclusive(lock)
         card = store.get(scope, KIND, app_id(job_id))
         with store.db() as db:
             if not can_write_drafts(db, scope, card):
@@ -2028,7 +2028,7 @@ def main():
     if args.id is None:
         parser.error('A Finder job ID is required.')
     with (store.app_path.parent / 'worker.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        lock_exclusive(lock)
         if args.action == 'prepare':
             card = enqueue_prep(store, scope, args.id, offline=args.offline, refresh=args.refresh)
             rid = card['prep_run_id']

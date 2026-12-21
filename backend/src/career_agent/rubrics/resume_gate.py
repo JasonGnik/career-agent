@@ -1,5 +1,5 @@
 """Select between two grounded exports using the same frozen posting rubric."""
-import fcntl
+from ..file_io import lock_exclusive
 import json
 import os
 from pathlib import Path
@@ -53,7 +53,7 @@ def select_resume(store, scope, run_id, job, facts, base, tailored, *, force_reg
         directory.mkdir(exist_ok=True, mode=0o700)
         path = directory / (key + '.json')
         with path.with_suffix('.lock').open('a') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            lock_exclusive(lock)
             decision['base_cached'] = path.exists() and not force_regrade
             if decision['base_cached']:
                 entry = check(json.loads(path.read_text(encoding='utf-8')))
