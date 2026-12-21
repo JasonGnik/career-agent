@@ -1,8 +1,11 @@
 """Owner-authorized Supabase profile checkpoints, without a service-role credential."""
 import asyncio
+import secrets
 import sqlite3
+import time
 import tempfile
 from contextlib import closing
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
@@ -45,9 +48,27 @@ def restore(archive, data):
     return import_profile(archive, data, validate=validate_workspace, max_bytes=1024**3)
 
 
+UNAVAILABLE = 'Account service unavailable. Check your connection or ask the project owner to resume Supabase, then retry.'
+
+
+@dataclass
+class Login:
+    owner: str
+    email: str
+    bearer: str
+    binding: str
+    expires: float
+    refresh: str | None
+
+
+class ConfirmationRequired(Exception):
+    pass
+
+
 class Supabase:
-    def __init__(self, url, publishable_key, transport=None):
-        if not url.startswith('https://') or not publishable_key:
+    def __init__(self, url, publishable_key, transport=None, *, test=False):
+        loopback = test and httpx.URL(url).host == '127.0.0.1'
+        if (not url.startswith('https://') and not loopback) or not publishable_key:
             raise ValueError('Configure the Supabase project URL and publishable key.')
         self.url = url.rstrip('/')
         self.key = publishable_key
@@ -58,24 +79,67 @@ class Supabase:
         headers['apikey'] = self.key
         if token:
             headers['Authorization'] = 'Bearer ' + token
-        async with httpx.AsyncClient(base_url=self.url, transport=self.transport, timeout=90, trust_env=False) as client:
-            result = await client.request(method, path, headers=headers, **kwargs)
-        if not result.is_success:
-            if path.startswith('/auth/'):
-                raise HTTPException(401, 'Check your email, password and email confirmation.')
-            raise HTTPException(503, 'Supabase could not access your private profile. Retry or check storage limits.')
-        return result
+        try:
+            async with httpx.AsyncClient(base_url=self.url, transport=self.transport, timeout=90, trust_env=False) as client:
+                if path.startswith('/auth/'):
+                    kwargs['timeout'] = 12
+                result = await client.request(method, path, headers=headers, **kwargs)
+        except httpx.HTTPError:
+            raise HTTPException(503, UNAVAILABLE) from None
+        if result.is_success:
+            return result
+        if result.status_code >= 500 or result.status_code == 404:
+            raise HTTPException(503, UNAVAILABLE)
+        if result.status_code == 429:
+            raise HTTPException(429, 'Too many attempts. Wait a minute, then retry.')
+        if path.startswith('/auth/'):
+            if path.endswith('grant_type=password') and b'email_not_confirmed' in result.content:
+                raise ConfirmationRequired
+            if path.endswith('/verify'):
+                raise HTTPException(400, 'Invalid or expired code. Request a new code and try again.')
+            raise HTTPException(401, 'Check your email, password and email confirmation.')
+        raise HTTPException(503, 'Supabase could not access your private profile. Retry or check storage limits.')
 
-    async def login(self, email, password, register):
-        if not isinstance(email, str) or not isinstance(password, str) or not 12 <= len(password) <= 256:
-            raise HTTPException(400, 'Enter an email and a password of at least 12 characters.')
-        path = 'signup' if register else 'token?grant_type=password'
-        result = await self.request('POST', '/auth/v1/' + path, json={'email': email, 'password': password})
+    async def authenticate(self, action, body):
+        email, password, code = body.get('name'), body.get('password'), body.get('token')
+        if not isinstance(email, str) or '@' not in email or len(email) > 254:
+            raise HTTPException(400, 'Enter your email address.')
+        if action in ('register', 'login', 'reset') and (not isinstance(password, str) or not 12 <= len(password) <= 256):
+            raise HTTPException(400, 'Enter a password of at least 12 characters.')
+        if action == 'resend':
+            await self.request('POST', '/auth/v1/resend', json={'email': email, 'type': 'signup'})
+            return
+        if action == 'recover':
+            await self.request('POST', '/auth/v1/recover', json={'email': email})
+            return
+        if action in ('verify', 'reset'):
+            if not isinstance(code, str) or not code.isdigit() or len(code) > 16:
+                raise HTTPException(400, 'Enter the code from your email.')
+            kind = 'recovery' if action == 'reset' else 'signup'
+            result = await self.request('POST', '/auth/v1/verify', json={'email': email, 'token': code, 'type': kind})
+        else:
+            path = 'signup' if action == 'register' else 'token?grant_type=password'
+            result = await self.request('POST', '/auth/v1/' + path, json={'email': email, 'password': password})
         auth = result.json()
-        if not auth.get('access_token'):
-            raise HTTPException(400, 'Check your email to confirm your account, then sign in.')
-        user = (await self.request('GET', '/auth/v1/user', auth['access_token'])).json()
-        return str(UUID(user['id'])), auth['access_token'], min(3600, int(auth['expires_in']))
+        bearer = auth.get('access_token')
+        if not bearer:
+            raise ConfirmationRequired
+        if action == 'reset':
+            await self.request('PUT', '/auth/v1/user', bearer, json={'password': password})
+            await self.request('POST', '/auth/v1/logout?scope=local', bearer)
+            return
+        user = (await self.request('GET', '/auth/v1/user', bearer)).json()
+        return Login(str(UUID(user['id'])), user.get('email', email), bearer, secrets.token_hex(16),
+                     time.monotonic() + min(3600, int(auth['expires_in'])), auth.get('refresh_token'))
+
+    async def renew(self, login):
+        result = await self.request('POST', '/auth/v1/token?grant_type=refresh_token', json={'refresh_token': login.refresh})
+        auth = result.json()
+        if str(UUID(auth['user']['id'])) != login.owner:
+            raise HTTPException(401, 'Sign in again.')
+        login.bearer = auth['access_token']
+        login.refresh = auth['refresh_token']
+        login.expires = time.monotonic() + int(auth['expires_in'])
 
     async def latest(self, owner, token):
         rows = (await self.request('GET', MANIFESTS, token, params={'user_id': 'eq.' + owner})).json()
