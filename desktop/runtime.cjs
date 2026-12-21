@@ -10,6 +10,7 @@ const python = path.join(root, 'python', windows ? 'python.exe' : 'bin/python3.1
 const children = new Set()
 const test = process.env.CAREER_DESKTOP_TEST === '1'
 const data = app.getPath('userData')
+const cloud = test ? process.env.CAREER_TEST_CLOUD : 'https://hffmdrxxfwjfkbtdnrkx.supabase.co'
 
 function run(module, ...args) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
@@ -20,12 +21,12 @@ function run(module, ...args) {
     PLAYWRIGHT_NODEJS_PATH: process.execPath, ELECTRON_RUN_AS_NODE: '1',
     PLAYWRIGHT_BROWSERS_PATH: path.join(data, 'browsers'),
     PYTHONDONTWRITEBYTECODE: '1', PYTHONUTF8: '1',
-    SUPABASE_URL: 'https://hffmdrxxfwjfkbtdnrkx.supabase.co',
+    SUPABASE_URL: cloud,
     SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_nhfURwsQNFPWzEykROFv5A_mRF4IAe9',
   })
   if (test) Object.assign(env, {
     CAREER_DESKTOP_TEST: '1', CAREER_LEGACY_ACCOUNTS_DIR: path.join(data, 'legacy'),
-    SUPABASE_URL: process.env.CAREER_TEST_CLOUD, SUPABASE_PUBLISHABLE_KEY: 'offline',
+    SUPABASE_PUBLISHABLE_KEY: 'offline',
   })
   const child = spawn(python, ['-I', '-B', '-X', 'utf8', '-m', module, ...args], {
     cwd: data, env, windowsHide: true, detached: !windows, stdio: ['pipe', 'pipe', 'inherit'],
@@ -81,4 +82,4 @@ async function stop() {
   }))
 }
 
-module.exports = { start, install, stop, test }
+module.exports = { start, install, stop, test, cloud }

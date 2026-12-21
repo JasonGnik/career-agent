@@ -1,4 +1,10 @@
-const { ipcRenderer } = require('electron')
+const { contextBridge, ipcRenderer } = require('electron')
+
+contextBridge.exposeInMainWorld('careerGoogle', {
+  signIn: () => ipcRenderer.invoke('google-sign-in'),
+  cancel: () => ipcRenderer.send('google-cancel'),
+  focus: () => ipcRenderer.send('google-focus'),
+})
 
 window.addEventListener('DOMContentLoaded', () => {
   const panel = document.createElement('div')
