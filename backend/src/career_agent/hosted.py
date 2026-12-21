@@ -7,7 +7,6 @@ import sqlite3
 import tempfile
 import time
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
 from pathlib import Path
 from zipfile import BadZipFile
 
@@ -16,21 +15,12 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from .accounts import Workspace, account_path
-from .cloud import MAX_UPLOAD, Supabase, restore
+from .cloud import MAX_UPLOAD, ConfirmationRequired, Supabase, restore
 from .portable import export_profile
 from .store import Store
 
 COOKIE = '__Host-career'
 logger = logging.getLogger(__name__)
-
-
-@dataclass
-class Login:
-    owner: str
-    email: str
-    bearer: str
-    binding: str
-    expires: float
 
 
 class Tenant:
@@ -164,13 +154,17 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True):
             raise HTTPException(400, 'Invalid account request.') from None
         if not isinstance(body, dict):
             raise HTTPException(400, 'Invalid account request.')
-        owner, bearer, ttl = await cloud.login(body.get('name'), body.get('password'), action == 'register')
+        try:
+            session = await cloud.authenticate(action, body)
+        except ConfirmationRequired:
+            raise HTTPException(400, 'Check your email to confirm your account, then sign in.') from None
+        owner = session.owner
         if owner not in tenants:
             tenants[owner] = Tenant(account_path(root, owner), app.state.sockets)
         tenant = tenants[owner]
         async with tenant.lock:
-            await cloud.recover(owner, bearer, tenant.data)
-        session = Login(owner, body['name'], bearer, secrets.token_hex(16), time.monotonic() + ttl)
+            await cloud.recover(owner, session.bearer, tenant.data)
+        ttl = int(session.expires - time.monotonic())
         sessions.pop(token, None)
         key = secrets.token_urlsafe(32)
         sessions[key] = session
