@@ -17,6 +17,13 @@ def test_private_credentials_and_disconnected_status(tmp_path):
     assert json.loads(p.read_text()) == {}
 
 
+def test_gmail_settings_use_utf8(tmp_path):
+    path = tmp_path / 'google/gmail.json'
+    private_write(path, '{"account":"René"}')
+    assert path.read_bytes() == '{"account":"René"}'.encode('utf-8')
+    assert GoogleTools(tmp_path).gmail_settings() == {'account': 'René'}
+
+
 @pytest.mark.parametrize('valid_state', [True, False])
 def test_desktop_manual_connect_with_gmail_only(tmp_path, monkeypatch, valid_state):
     from google_auth_oauthlib.flow import InstalledAppFlow

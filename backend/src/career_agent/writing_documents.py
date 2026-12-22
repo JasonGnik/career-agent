@@ -247,8 +247,8 @@ def render_documents(root, run_id, job, doc, review, snapshot, *, version_id=Non
         if kind=='cover_letter' and len(pdf.pages)!=1:
             raise ValueError('Cover-letter layout overflow: expected one page; shorten the letter before use')
         manifest['documents'][kind]={'path':str(path.resolve()),'sha256':hashlib.sha256(path.read_bytes()).hexdigest(),'pages':len(pdf.pages),'bytes':path.stat().st_size}
-        (folder/(kind+'.txt')).write_text(text)
-    (folder/'source.json').write_text(doc.model_dump_json(indent=2))
-    (folder/'manifest.json').write_text(json.dumps(manifest,indent=2))
+        (folder/(kind+'.txt')).write_text(text, encoding='utf-8')
+    (folder/'source.json').write_text(doc.model_dump_json(indent=2), encoding='utf-8')
+    (folder/'manifest.json').write_text(json.dumps(manifest,indent=2), encoding='utf-8')
     for path in folder.iterdir():path.chmod(0o600)
     return manifest

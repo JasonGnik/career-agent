@@ -537,6 +537,13 @@ def test_legacy_failed_dry_run_can_prepare_but_not_a_live_attempt():
     assert not apply_deck.legacy_workday_draft({**card, 'authorized_submit':True})
 
 
+def test_workday_account_reads_utf8(tmp_path):
+    account = WorkdayAccount(tmp_path, HOST, 'rené@example.invalid')
+    records = {HOST: dict(email=account.email, status='signed_in')}
+    account.path.write_text(json.dumps(records, ensure_ascii=False), encoding='utf-8')
+    assert account.status() == 'signed_in'
+
+
 def test_unique_secrets_and_redacted_exception(tmp_path):
     class BrokenControl:
         def get_attribute(self, _):

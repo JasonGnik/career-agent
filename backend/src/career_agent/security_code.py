@@ -53,13 +53,13 @@ def main(argv=None):
     parser.add_argument('--text-file', required=True, help='File holding the email snippet/body (untrusted).')
     parser.add_argument('--out', required=True, help='The CAREER_SECURITY_CODE_FILE of the waiting run.')
     args = parser.parse_args(argv)
-    code = extract_greenhouse_code(args.sender, args.subject, Path(args.text_file).read_text(), args.employer)
+    code = extract_greenhouse_code(args.sender, args.subject, Path(args.text_file).read_text(encoding='utf-8'), args.employer)
     if not code:
         print('No valid security code from the expected sender/subject.', file=sys.stderr)
         return 1
     out = Path(args.out)
     tmp = out.with_name(out.name + '.tmp')
-    tmp.write_text(code)
+    tmp.write_text(code, encoding='utf-8')
     os.chmod(tmp, 0o600)
     tmp.replace(out)
     print('code handed off')

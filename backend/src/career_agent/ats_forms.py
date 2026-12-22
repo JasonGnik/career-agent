@@ -9,7 +9,7 @@ from .ats_locations import posting_locations
 from .ats_lever import lever_field, parse_lever_html
 from .ats_schema import GREENHOUSE_DATA_CONSENT, ApplicationForm, FieldType, FormField, Option, Posting, parse_posting
 
-ASHBY_QUERY = Path(__file__).with_name('ApiJobPosting.graphql').read_text()
+ASHBY_QUERY = Path(__file__).with_name('ApiJobPosting.graphql').read_text(encoding='utf-8')
 GREENHOUSE_TYPES: dict[str, FieldType] = {'input_text': 'text', 'textarea': 'textarea', 'input_file': 'file',
     'input_hidden': 'hidden', 'multi_value_single_select': 'single_select', 'multi_value_multi_select': 'multi_select'}
 ASHBY_TYPES: dict[str, FieldType] = {'String': 'text', 'Email': 'email', 'File': 'file', 'Phone': 'phone',

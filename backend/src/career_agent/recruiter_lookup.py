@@ -390,7 +390,7 @@ def run_worker(store, scope, stop):
     if os.getenv('CAREER_ISOLATED_PROFILE') == '1':
         return
     worker = RecruiterWorker(store, scope)
-    with (store.app_path.parent / 'recruiter-worker.lock').open('a') as lease:
+    with (store.app_path.parent / 'recruiter-worker.lock').open('a', encoding='utf-8') as lease:
         try:
             lock_exclusive(lease, blocking=False)
         except BlockingIOError:

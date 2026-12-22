@@ -29,7 +29,7 @@ class WorkdayAccount:
         # Concurrent applications at one employer share the same candidate account.
         path = self.path.parent / (self.host + '.signin.lock')
         fd = private_fd(path, os.O_RDWR | os.O_CREAT)
-        with os.fdopen(fd, 'r+') as lock:
+        with os.fdopen(fd, 'r+', encoding='utf-8') as lock:
             lock_exclusive(lock)
             yield
 
@@ -37,10 +37,10 @@ class WorkdayAccount:
     def _locked(self):
         path = self.path
         fd = private_fd(path.with_suffix('.lock'), os.O_RDWR | os.O_CREAT)
-        with os.fdopen(fd, 'r+') as lock:
+        with os.fdopen(fd, 'r+', encoding='utf-8') as lock:
             lock_exclusive(lock)
             try:
-                with os.fdopen(private_fd(path)) as vault:
+                with os.fdopen(private_fd(path), encoding='utf-8') as vault:
                     accounts = json.load(vault)
             except FileNotFoundError:
                 accounts = {}
@@ -49,7 +49,7 @@ class WorkdayAccount:
             yield accounts
 
     def _save(self, accounts):
-        with NamedTemporaryFile(mode='w', dir=self.path.parent, delete=False) as temp:
+        with NamedTemporaryFile(mode='w', dir=self.path.parent, delete=False, encoding='utf-8') as temp:
             try:
                 json.dump(accounts, temp)
                 temp.flush()

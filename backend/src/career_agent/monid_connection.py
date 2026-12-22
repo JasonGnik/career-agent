@@ -57,7 +57,7 @@ def credential_path(root):
 def credential_lock(root):
     directory = credential_path(root).parent
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with (directory / '.lock').open('a') as lease:
+    with (directory / '.lock').open('a', encoding='utf-8') as lease:
         lock_exclusive(lease)
         yield
 
@@ -66,7 +66,7 @@ def saved_credential(root):
     if os.getenv('CAREER_CONFIG_ENV_ONLY') == '1':
         return {}
     try:
-        with os.fdopen(private_fd(credential_path(root))) as file:
+        with os.fdopen(private_fd(credential_path(root)), encoding='utf-8') as file:
             value = json.load(file)
             return value if isinstance(value, dict) else {}
     except (OSError, ValueError):

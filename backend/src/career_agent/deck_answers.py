@@ -149,7 +149,7 @@ def load_profile(store, scope, today=None, *, ats=None):
     root = store.app_path.parent.resolve()
     path = root / profile_filename(store, scope)
     private = private_profile(path)
-    defaults = (ApplyProfile.model_validate_json(default_file('apply-profile.json').read_text())
+    defaults = (ApplyProfile.model_validate_json(default_file('apply-profile.json').read_text(encoding='utf-8'))
                 if private.use_example_answers else ApplyProfile())
     supplied_defaults = defaults.model_dump(exclude_unset=True)
     supplied_defaults.update(private.model_dump(exclude_unset=True))

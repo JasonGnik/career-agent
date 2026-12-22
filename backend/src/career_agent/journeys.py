@@ -41,7 +41,7 @@ def view(store,row):
         if not row.get('jobs'):
             result['questions']=latest.get('report',{}).get('answer_assessments',[])
     lease_free=False
-    with (store.app_path.parent/'worker.lock').open('a') as lock:
+    with (store.app_path.parent/'worker.lock').open('a', encoding='utf-8') as lock:
         try:
             lock_exclusive(lock, blocking=False)
             lease_free=True
@@ -141,7 +141,7 @@ def save_answers(store,jid,answers):
 
 def resume(store,jid,*,job_ids=None):
     # Resume is explicit and cannot race a live worker or another browser owner.
-    with (store.app_path.parent/'worker.lock').open('a') as lock:
+    with (store.app_path.parent/'worker.lock').open('a', encoding='utf-8') as lock:
         try:lock_exclusive(lock, blocking=False)
         except BlockingIOError:raise ValueError('A worker still owns this workflow; wait before resuming')
         row=store.get(SCOPE,'journey',jid)
@@ -177,7 +177,7 @@ def resume(store,jid,*,job_ids=None):
 
 def launch(store,jid):
     log=store.app_path.parent/'journey-worker.log'
-    with log.open('a') as out:
+    with log.open('a', encoding='utf-8') as out:
         subprocess.Popen([sys.executable,'-m','career_agent.journeys',jid],stdout=out,stderr=out,start_new_session=True,env={**os.environ,'CAREER_DATA_DIR':str(store.app_path.parent)})
 
 
@@ -240,7 +240,7 @@ def run(store,jid):
     def getrun(rid):return next((r for r in store.runs(SCOPE) if r['id']==rid),None)
     activated=False
     try:
-        with (store.app_path.parent/'worker.lock').open('a') as lock:
+        with (store.app_path.parent/'worker.lock').open('a', encoding='utf-8') as lock:
             # A launched workflow may wait for an executing generic stage. The
             # daemon releases this lease before sleeping or claiming more work.
             lock_exclusive(lock)

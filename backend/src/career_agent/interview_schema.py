@@ -6,7 +6,7 @@ from jsonschema import Draft202012Validator
 
 from . import application_intake
 
-SCHEMA = json.loads(Path(__file__).with_name('criteria-schema.json').read_text())
+SCHEMA = json.loads(Path(__file__).with_name('criteria-schema.json').read_text(encoding='utf-8'))
 VALIDATOR = Draft202012Validator(SCHEMA)
 LABELS = {
     'locations.tiers': 'Locations', 'work_modes': 'Work modes',

@@ -40,7 +40,7 @@ def contract(agent, *, max_results=5, base_edit=True, max_turns=None, model=None
         limits = {'model_turns':6, 'search_calls':2, 'read_batches':2, 'memory_writes':2}
         tools = ['search_sources','read_sources','retrieve_memory','load_skill','retain_memory','submit_research']
         version = 'scoped-research-v2'
-    text = (ROOT/prompt).read_text() if (ROOT/prompt).exists() else ''
+    text = (ROOT/prompt).read_text(encoding='utf-8') if (ROOT/prompt).exists() else ''
     return {'agent':agent,'version':version,'model_key':model_key,
         'model':model or config.get(model_key) or config.get('CAREER_OPPORTUNITY_MODEL') or 'Not configured',
         'prompt_path':prompt,'prompt_sha256':hashlib.sha256(text.encode()).hexdigest(),

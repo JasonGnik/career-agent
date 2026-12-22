@@ -191,7 +191,7 @@ def save_intake(store, scope, key, value):
 
     value = value.strip()
     path = profile_path(store, scope)
-    with private_apply_path(store, 'apply-profile.lock').open('a') as lock:
+    with private_apply_path(store, 'apply-profile.lock').open('a', encoding='utf-8') as lock:
         lock_exclusive(lock)
         private = private_profile(path)
         profile, _, cfg = load_profile(store, scope)

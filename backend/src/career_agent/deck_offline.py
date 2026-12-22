@@ -137,7 +137,7 @@ def seed(store, scope):
             (scope,now(),now()))
     profile = root / 'apply-profile.json'
     if not profile.exists():
-        with profile.open('x') as output:
+        with profile.open('x', encoding='utf-8') as output:
             store.put('', 'workspace', 'private_profile', {'scope': scope})
             json.dump({'first_name': 'Example', 'email': 'candidate@example.invalid',
                        'use_example_answers': True}, output)

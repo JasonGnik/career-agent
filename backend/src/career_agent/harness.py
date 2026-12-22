@@ -334,7 +334,7 @@ def execute(store, run, provider=None, source_loader=None, page_reader=None):
             context['jobs'] = seeded
             store.event(scope, run_id, 'discovery_resumed', {'accepted_ids': list(accepted_jobs), 'pending_ids': [r['id'] for r in seeded], 'previous_decisions': step})
         messages = [{'role': 'user', 'content': json.dumps({'goal': f"Find {context['max_results']} matching jobs; continue until the target or a run endpoint is reached", 'search_settings': prefs, **({'user_feedback': feedback_context} if feedback_context else {}), 'search_source': payload['source'], 'max_results': context['max_results'], 'today_utc': now()[:10], **({'available_leads': seeded, 'goal_progress': progress()} if checkpoint else {})})}]
-        system = (AGENTS / 'system.md').read_text()
+        system = (AGENTS / 'system.md').read_text(encoding='utf-8')
         if endpoint() == 'target_reached':
             finish('target_reached')
             return
@@ -482,7 +482,7 @@ def execute(store, run, provider=None, source_loader=None, page_reader=None):
                         files = {'discovery': 'SKILL.md', 'web-search': 'web-search.md'}
                         if not isinstance(args, dict) or set(args) != {'name'} or args['name'] not in files:
                             raise ValueError('Unknown skill')
-                        result = {'name': args['name'], 'content': (AGENTS / 'skills/discovery' / files[args['name']]).read_text()}
+                        result = {'name': args['name'], 'content': (AGENTS / 'skills/discovery' / files[args['name']]).read_text(encoding='utf-8')}
                         store.event(scope, run_id, 'skill_loaded', {'name': args['name']})
                     elif name == 'retain_memory':
                         item = MemoryInput.model_validate(args)

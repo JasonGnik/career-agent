@@ -26,7 +26,7 @@ def private_write(path, content):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd, tmp = tempfile.mkstemp(dir=path.parent)
     try:
-        with os.fdopen(fd, 'w') as out:
+        with os.fdopen(fd, 'w', encoding='utf-8') as out:
             out.write(content)
         os.replace(tmp, path)
     finally:
@@ -37,7 +37,7 @@ def save_oauth_token(home, content, *, previous=None):
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
     path = home / 'token.json'
     fd = private_fd(home / 'token.lock', os.O_WRONLY | os.O_CREAT)
-    with os.fdopen(fd, 'w') as guard:
+    with os.fdopen(fd, 'w', encoding='utf-8') as guard:
         lock_exclusive(guard)
         if previous is not None:
             try:
@@ -172,7 +172,7 @@ class GoogleTools:
     def credentials(self, required_scope=GMAIL_SCOPE, *, refresh=True):
         from google.oauth2.credentials import Credentials
         path = self.home / 'token.json'
-        with os.fdopen(private_fd(path)) as token:
+        with os.fdopen(private_fd(path), encoding='utf-8') as token:
             info = json.load(token)
             previous = os.fstat(token.fileno())
         creds = Credentials.from_authorized_user_info(info)
@@ -210,7 +210,7 @@ class GoogleTools:
 
     def gmail_settings(self):
         path = self.home / 'gmail.json'
-        return json.loads(path.read_text()) if path.exists() else {}
+        return json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
 
     def save_gmail(self, **updates):
         private_write(self.home / 'gmail.json', json.dumps({**self.gmail_settings(), **updates}))

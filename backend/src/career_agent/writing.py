@@ -218,7 +218,7 @@ def execute_writing(store, run, provider=None):
             finish('completed', 'checkpoint_recovered')
             return
         provider = provider or create_provider(store, scope, run_id)
-        system = (ROOT / 'agents/writing/system.md').read_text()
+        system = (ROOT / 'agents/writing/system.md').read_text(encoding='utf-8')
         if snapshot.get('cover_letter_voice'):
             system += LETTER_STYLE
         initial = {'goal': 'Prepare useful, factual, reviewable application drafts; preserve good existing wording.',
@@ -275,7 +275,7 @@ def execute_writing(store, run, provider=None):
                         result = {'status': 'drafts_saved_for_review', 'resume_changes': len([c for c in report['changes'] if c['document'] == 'resume']), 'review_required': True}
                     elif name == 'load_skill':
                         if args != {}: raise ValueError('load_skill takes no arguments')
-                        result = {'content': (ROOT / 'agents/writing/skills/SKILL.md').read_text()}
+                        result = {'content': (ROOT / 'agents/writing/skills/SKILL.md').read_text(encoding='utf-8')}
                         store.event(scope, run_id, 'skill_loaded', {'agent': 'writing', 'name': 'application-writing'})
                     elif name == 'retrieve_memory':
                         if not isinstance(args, dict) or set(args) != {'query'} or not isinstance(args['query'], str) or not 1 <= len(args['query']) <= 300:
