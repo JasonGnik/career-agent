@@ -27,12 +27,12 @@ def waiting_file(path, marker, metadata):
     except OSError:
         yield None
         return
-    with os.fdopen(fd, 'w') as lock:
+    with os.fdopen(fd, 'w', encoding='utf-8') as lock:
         try:
             lock_exclusive(lock, blocking=False)
             path.unlink(missing_ok=True)
             marker.unlink(missing_ok=True)
-            with os.fdopen(os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as out:
+            with os.fdopen(os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w', encoding='utf-8') as out:
                 json.dump(metadata, out)
         except OSError:
             yield None

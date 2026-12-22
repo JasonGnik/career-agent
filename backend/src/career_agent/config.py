@@ -44,7 +44,7 @@ def provider_settings(data_dir):
     path = data_dir / 'provider.json'
     if not path.exists():
         return {}
-    return {k: v for k, v in json.loads(path.read_text()).items() if k in KEYS}
+    return {k: v for k, v in json.loads(path.read_text(encoding='utf-8')).items() if k in KEYS}
 
 
 def settings(data_dir=None):

@@ -52,7 +52,7 @@ def select_resume(store, scope, run_id, job, facts, base, tailored, *, force_reg
         directory = cache / 'resume-gate-bases'
         directory.mkdir(exist_ok=True, mode=0o700)
         path = directory / (key + '.json')
-        with path.with_suffix('.lock').open('a') as lock:
+        with path.with_suffix('.lock').open('a', encoding='utf-8') as lock:
             lock_exclusive(lock)
             decision['base_cached'] = path.exists() and not force_regrade
             if decision['base_cached']:

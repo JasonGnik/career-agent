@@ -72,6 +72,6 @@ def inspect_agent(store, scope, id):
                                'agent_semantic': [m for m in store.all(scope, 'agent_fact') if m.get('agent') == id],
                                'procedural': [m for m in store.all(scope, 'procedure') if m.get('agent', 'opportunity') == id],
                                'episodic': episodes if agent['implemented'] else []},
-            'system_prompt': (ROOT / config['prompt_path']).read_text() if agent['implemented'] else '',
-            'skill': (ROOT / ('agents/opportunity/skills/discovery/SKILL.md' if id == 'opportunity' else f'agents/{id}/skills/SKILL.md')).read_text() if agent['implemented'] else '',
+            'system_prompt': (ROOT / config['prompt_path']).read_text(encoding='utf-8') if agent['implemented'] else '',
+            'skill': (ROOT / ('agents/opportunity/skills/discovery/SKILL.md' if id == 'opportunity' else f'agents/{id}/skills/SKILL.md')).read_text(encoding='utf-8') if agent['implemented'] else '',
             'limits': config.get('limits', {})}

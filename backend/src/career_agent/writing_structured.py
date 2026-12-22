@@ -114,7 +114,7 @@ def execute_structured_writing(store,run,provider=None):
         prompt_file = 'tailoring-system.md' if tailored else 'structured-system.md'
         if base_edit:
             prompt_file = 'base-letter-system.md'
-        system = (ROOT / 'agents/writing' / prompt_file).read_text()
+        system = (ROOT / 'agents/writing' / prompt_file).read_text(encoding='utf-8')
         if snapshot.get('cover_letter_voice'):
             system += LETTER_STYLE
             context['cover_letter_voice'] = snapshot['cover_letter_voice']
@@ -122,7 +122,7 @@ def execute_structured_writing(store,run,provider=None):
             system += '\nThe PDF extraction has word-per-line whitespace. Use readable_base_letter for wording and output cover_letter paragraphs, not anchored edits. Preserve the core wording and factual content, changing employer/role references as needed. Omit the existing greeting/signature because the renderer supplies them. Cite the original evidence IDs.\n'
         guidance = 'examples.md' if tailored else 'skills/SKILL.md'
         if not base_edit:
-            system += '\n' + (ROOT / 'agents/writing' / guidance).read_text()
+            system += '\n' + (ROOT / 'agents/writing' / guidance).read_text(encoding='utf-8')
         store.event(scope, rid, 'run_started', {
             'agent': 'writing', 'harness_version': snapshot.get('harness_version', 'writing-v0.2'),
             'max_draft_attempts': 2, 'max_editorial_revisions': 0 if base_edit else 1,
@@ -150,7 +150,7 @@ def execute_structured_writing(store,run,provider=None):
         if base_edit:
             store.event(scope, rid, 'editorial_review_skipped', review_result)
         else:
-            review_system = (ROOT / 'agents/writing/review-system.md').read_text()
+            review_system = (ROOT / 'agents/writing/review-system.md').read_text(encoding='utf-8')
             if tailored:
                 review_system += (
                     '\nReview only proposed resume replacements and the letter. '

@@ -344,7 +344,7 @@ def execute_research(store, run, provider=None, source_loader=None, page_reader=
             initial['prior_company_findings_untrusted'] = prior.get('findings', [])[:5]
             initial['company_run_status'] = payload.get('company_run_status', 'unknown')
         messages = [{'role': 'user', 'content': json.dumps(initial)}]
-        system = (ROOT / f'agents/{agent}/system.md').read_text()
+        system = (ROOT / f'agents/{agent}/system.md').read_text(encoding='utf-8')
         store.event(scope, run_id, 'run_started', {'agent': agent, 'harness_version': f'{agent}-v0.1', 'job_id': job['id'],
                     'max_turns': MAX_TURNS, 'max_searches': MAX_SEARCHES, 'max_read_batches': MAX_READS})
         store.event(scope, run_id, 'context', {'agent': agent, 'job': initial['job'], 'resume_included': False,
@@ -419,7 +419,7 @@ def execute_research(store, run, provider=None, source_loader=None, page_reader=
                         result = {'pages': [evidence_view(pages[id]) for id in ids]}
                     elif name == 'load_skill':
                         if args != {}: raise ValueError('load_skill takes no arguments')
-                        result = {'content': (ROOT / f'agents/{agent}/skills/SKILL.md').read_text()}
+                        result = {'content': (ROOT / f'agents/{agent}/skills/SKILL.md').read_text(encoding='utf-8')}
                         store.event(scope, run_id, 'skill_loaded', {'agent': agent, 'name': agent + '-research'})
                     elif name == 'retrieve_memory':
                         result = retrieve(store, scope, agent, args['query'])

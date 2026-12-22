@@ -105,7 +105,7 @@ def inventory(root, destination=None):
         if profile.get('resume_pdf'):
             profile['resume_pdf'] = relocate(profile['resume_pdf'])
             if destination:
-                (root / PROFILE).write_text(json.dumps(profile))
+                (root / PROFILE).write_text(json.dumps(profile), encoding='utf-8')
             hashes[PROFILE] = hashlib.sha256(json.dumps(profile, sort_keys=True).encode()).hexdigest()
     if 'finder-preferences.json' in hashes:
         counts['finder_preferences'] = len(json.loads((root / 'finder-preferences.json').read_bytes()))
@@ -192,7 +192,7 @@ def import_profile(archive, root, replace=False, *, validate=None, max_bytes=LIM
     receipt = '.import-sha256'
     fingerprint = digest(archive)
     if root.exists() and any(root.iterdir()):
-        if all((root / name).is_file() for name in DATABASES) and (root / receipt).is_file() and (root / receipt).read_text() == fingerprint:
+        if all((root / name).is_file() for name in DATABASES) and (root / receipt).is_file() and (root / receipt).read_text(encoding='utf-8') == fingerprint:
             return 'Already imported. Kept local changes.'
         if not replace:
             raise ValueError('Non-empty directory. Choose a new profile or pass --replace.')
@@ -226,7 +226,7 @@ def import_profile(archive, root, replace=False, *, validate=None, max_bytes=LIM
         report = inventory(stage)
         if report != {key: manifest[key] for key in report}:
             raise ValueError('Restored profile differs from manifest.')
-        (stage / receipt).write_text(fingerprint)
+        (stage / receipt).write_text(fingerprint, encoding='utf-8')
         backup = None
         if root.exists() and replace:
             backup = root.with_name(root.name + '.backup-' + uuid.uuid4().hex)

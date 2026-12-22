@@ -73,7 +73,7 @@ def access_token(root, profile_id):
     config_dir, env = isolated_env(root, profile_id)
     cmd = [str(Path(executable).absolute()), 'auth', 'print-credentials', '--profile', PROFILE, '--access-token']
     try:
-        with (config_dir / 'refresh.lock').open('a') as lock:
+        with (config_dir / 'refresh.lock').open('a', encoding='utf-8') as lock:
             lock_exclusive(lock)
             result = subprocess.run(cmd, cwd=config_dir, env=env, stdin=subprocess.DEVNULL,
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=12, text=True)

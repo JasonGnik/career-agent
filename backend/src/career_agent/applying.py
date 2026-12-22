@@ -24,7 +24,7 @@ from .application_tools import inspect_application, model_tools, checked_tool_ac
 from .application_submission import review_submit_target, confirmation, record_confirmed_submission, verification_required, same_job, mark_submission_phase, reconcile_submission_observation
 
 ROOT = Path(__file__).resolve().parents[3]
-SYSTEM = (ROOT/'agents/applying/system.md').read_text()+'\n'+(ROOT/'agents/applying/skills/SKILL.md').read_text()+'\nYou may close a cookie notice or reject optional cookies to reveal the application. Do not accept optional tracking.'
+SYSTEM = (ROOT/'agents/applying/system.md').read_text(encoding='utf-8')+'\n'+(ROOT/'agents/applying/skills/SKILL.md').read_text(encoding='utf-8')+'\nYou may close a cookie notice or reject optional cookies to reveal the application. Do not accept optional tracking.'
 TOOL = {'name':'browser_action','description':'One action against the current observed page, or finish with a report. No submission action exists.', 'input_schema':{'type':'object','properties':{
  'action':{'type':'string','enum':['open','click','fill','upload_resume','upload_cover_letter','select','uncheck_follow','answer_question','finish']},
  'target':{'type':'integer'},'profile_key':{'type':'string','enum':['first_name','last_name','full_name','email','phone','phone_country_code','location','linkedin_url','country','street_address','city','state','postal_code']},

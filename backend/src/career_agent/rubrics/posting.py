@@ -69,7 +69,7 @@ def posting_rubric(store, directory, description, identity, frozen=None, *, scop
         raise RubricInputError('Missing posting description')
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     path = cache_file(directory, description)
-    with path.with_suffix('.lock').open('a') as lock:
+    with path.with_suffix('.lock').open('a', encoding='utf-8') as lock:
         lock_exclusive(lock)
         if path.exists():
             entry = json.loads(path.read_text(encoding='utf-8'))

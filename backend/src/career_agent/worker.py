@@ -30,7 +30,7 @@ def tick(store, *, recover=False, keep_tabs=False):
     """
     budget = store.experiment_budget()
     paused = budget and (budget['status'] == 'paused' or budget['remaining_usd'] <= 0)
-    with (store.app_path.parent / 'worker.lock').open('a') as lock:
+    with (store.app_path.parent / 'worker.lock').open('a', encoding='utf-8') as lock:
         try:
             lock_exclusive(lock, blocking=False)
         except BlockingIOError:
@@ -94,7 +94,7 @@ def execute_application(store, run, keep_tabs):
 def main():
     root = Path(os.getenv('CAREER_DATA_DIR', Path(__file__).resolve().parents[3] / '.data'))
     store = Store(root)
-    with (root / 'worker-owner.lock').open('a') as owner:
+    with (root / 'worker-owner.lock').open('a', encoding='utf-8') as owner:
         try:
             lock_exclusive(owner, blocking=False)
         except BlockingIOError:

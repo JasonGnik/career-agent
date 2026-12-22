@@ -1127,7 +1127,7 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
             return result
         lock_path = private_apply_path(store, 'apply-documents', app_id(job_id), 'answer-draft.lock')
         lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with nullcontext() if dry_run else lock_path.open('a') as lock:
+    with nullcontext() if dry_run else lock_path.open('a', encoding='utf-8') as lock:
         if lock:
             lock_exclusive(lock)
         card = store.get(scope, KIND, app_id(job_id))
@@ -2027,7 +2027,7 @@ def main():
         return
     if args.id is None:
         parser.error('A Finder job ID is required.')
-    with (store.app_path.parent / 'worker.lock').open('a') as lock:
+    with (store.app_path.parent / 'worker.lock').open('a', encoding='utf-8') as lock:
         lock_exclusive(lock)
         if args.action == 'prepare':
             card = enqueue_prep(store, scope, args.id, offline=args.offline, refresh=args.refresh)
