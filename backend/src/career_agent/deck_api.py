@@ -287,7 +287,10 @@ def deck_router(store, scope, views):
         if not card or not card.get('screenshot'):
             raise HTTPException(404, 'Screenshot unavailable.')
         try:
-            path = private_apply_path(store, 'apply-screenshots', app_id(job_id) + '.png')
+            if attempt := card.get('screenshot_attempt'):
+                path = private_apply_path(store, 'submission-receipts', attempt + '.png')
+            else:
+                path = private_apply_path(store, 'apply-screenshots', app_id(job_id) + '.png')
         except ValueError:
             raise HTTPException(404, 'Screenshot unavailable.') from None
         if not path.is_file():

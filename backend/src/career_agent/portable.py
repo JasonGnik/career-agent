@@ -36,6 +36,9 @@ def allowed(name):
     if len(path.parts) == 1:
         return path.suffix.lower() == '.pdf'
     folder = path.parts[0]
+    if folder == 'submission-receipts':
+        return (len(path.parts) == 2 and path.suffix == '.png' and len(path.stem) == 32
+                and all(c in '0123456789abcdef' for c in path.stem))
     if folder == 'uploads':
         return len(path.parts) == 2 and path.suffix.lower() in MEDIA_TYPES
     if folder == 'private':

@@ -699,11 +699,14 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
         answers[key] = answer.model_dump()
         labels = {o.value:o.label for o in f.options}
         display = [labels.get(v,v) for v in value] if isinstance(value,list) else labels.get(value,value)
-        row = dict(id=f.id, label=f.label, value=display, status=status, step=step, source=answer.source, evidence=answer.evidence)
+        row = dict(id=f.id, label=f.label, value=display, status=status, step=step, source=answer.source,
+                   evidence=answer.evidence, approved_value=answer.value, needs_review=answer.needs_review)
         if topic := narrative_category(f, job):
             row['narrative_category'] = topic
-        if digest and matches:
-            row['sha256'] = digest
+        if digest:
+            row['approved_sha256'] = digest
+            if matches:
+                row['sha256'] = digest
         rows.append(row)
     for field in gaps:
         written.pop(field.id, None)

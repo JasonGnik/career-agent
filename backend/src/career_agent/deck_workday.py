@@ -552,6 +552,9 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
                 if guard.draft_id:
                     result['workday_draft_id'] = guard.draft_id
             result['screenshot_captured'] = capture(screenshot)
+            result['dispatched_at'] = guard.dispatched_at
+            if not approved_workday_link(page.url, guard.origin):
+                result['final_url'] = page.url
         finally:
             browser.close()
     return result

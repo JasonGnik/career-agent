@@ -1,0 +1,66 @@
+import hashlib
+
+import pytest
+
+from career_agent.api import LOCAL_SCOPE as scope
+from career_agent.apply_deck import decide, enqueue_prep, execute_deck
+from career_agent.deck_offline import seed
+from career_agent.finder.backlog import Backlog
+from career_agent.portable import export_profile, import_profile
+from career_agent.receipts import KIND, save_receipt
+from career_agent.store import Store, ident, now
+
+
+@pytest.fixture
+def store(tmp_path):
+    store = Store(tmp_path / 'deck-offline')
+    Backlog(store, scope)
+    seed(store, scope)
+    return store
+
+
+def dry_run(store, refresh=False):
+    enqueue_prep(store, scope, 1, offline=True, refresh=refresh)
+    card = execute_deck(store, store.claim())
+    decide(store, scope, 1, action='accept', version=card['version'])
+    result = execute_deck(store, store.claim())
+    assert result['status'] == 'dry_run_filled', result.get('reason')
+    return result
+
+
+def test_retry_and_export(store, tmp_path):
+    result = dry_run(store)
+    first, = store.all(scope, KIND)
+    assert first['mode'] == 'dry_run' and first['dispatched_at'] is None
+    assert first['approved_at'] == result['accepted_at'] and first['final_url']
+    for row in result['readback']:
+        field = next(f for f in first['fields'] if f['id'] == row['id'])
+        assert field['readback_value'] == row['value']
+        assert field['approved_value'] == result['answers'][row['id']]['value']
+        assert field['source'] == result['answers'][row['id']]['source']
+        assert field['sha256'] == row.get('sha256')
+    dry_run(store, refresh=True)
+    with store.db() as db:
+        db.execute("DELETE FROM records WHERE kind='apply_card'")
+    archive = tmp_path / 'test.careerprofile'
+    export_profile(store.app_path.parent, archive)
+    target = tmp_path / 'restored'
+    import_profile(archive, target)
+    second, original = Store(target).all(scope, KIND)
+    assert original == first and original['id'] != second['id']
+    for receipt in (original, second):
+        shot = target / 'submission-receipts' / (receipt['id'] + '.png')
+        assert hashlib.sha256(shot.read_bytes()).hexdigest() == receipt['screenshot']['sha256']
+
+
+@pytest.mark.parametrize('status', ['submitted', 'submission_unconfirmed', 'verification_pending'])
+def test_live_result(store, status):
+    card = dict(finder_id=1, job=dict(company='Fixture', title='Engineer'), authorized_submit=True,
+                accepted_at=now(), apply_run_id=ident())
+    result = dict(dispatched_at=now(), submit_clicked=True, evidence={'text': 'Fixture confirmation'})
+    with store.db() as db:
+        save_receipt(db, scope, card, result, status, None)
+    receipt, = store.all(scope, KIND)
+    assert receipt['mode'] == 'live' and receipt['final_status'] == status
+    assert receipt['dispatched_at'] == result['dispatched_at']
+    assert receipt['evidence'] == result['evidence']
