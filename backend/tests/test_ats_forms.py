@@ -24,7 +24,7 @@ PROFILE = ApplicationProfile(first_name='Robin', last_name='River', email='robin
 
 
 def load_form(path):
-    raw = json.loads(path.read_text())
+    raw = json.loads(path.read_text(encoding='utf-8'))
     meta = raw['meta']
     posting = parse_posting(meta.get('apply_url') or meta['absolute_url'], board=meta['board'])
     form = normalize_form(posting, raw.get('payload', raw.get('posting')),
