@@ -58,7 +58,7 @@
       "target": "zip",
       "category": "Office"
     },
-    "artifactName": "Career-Agent-${version}-${os}-${arch}.${ext}",
+    "artifactName": "Career-Agent-${os}-${arch}.${ext}",
     "afterPack": "./afterPack.cjs"
   },
   "overrides": {
