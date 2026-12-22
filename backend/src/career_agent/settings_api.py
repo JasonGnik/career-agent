@@ -14,7 +14,7 @@ from starlette.concurrency import run_in_threadpool
 from .anthropic_console import authorize as console_authorize
 from .provider_sign_in import BrowserSignIn, codex_browser_login
 from .config import API_KEYS, MODEL_RATES, PROVIDER_MODELS, environment_settings, provider_settings, resolve_settings, settings
-from .submission_mode import mac_switch_available, save_mac_switch, submit_enabled
+from .submission_mode import local_switch_available, save_local_switch, submit_enabled
 from .provider_health import Connection, check_connection
 from .composio_gmail import ComposioGmail
 from .gmail_connection import GmailProvider, gmail_router
@@ -175,7 +175,7 @@ def settings_router(store):
             read_only=len(locked) == len(FIELDS),
             live_enabled=values['CAREER_ALLOW_LIVE'] == '1',
             submit_enabled=submit_enabled(root),
-            submit_switch_available=mac_switch_available(),
+            submit_switch_available=local_switch_available(),
             gmail_provider=google.gmail_settings().get('provider', 'direct'),
             composio_configured=ComposioGmail().configured,
             gmail_connected=google.status(refresh=False)['connected'],
@@ -185,7 +185,7 @@ def settings_router(store):
     @router.put('/submission')
     def change_submission(body: SubmissionMode) -> PublicSettings:
         try:
-            save_mac_switch(root, body.enabled)
+            save_local_switch(root, body.enabled)
         except (ValueError, OSError) as exc:
             message = str(exc) if isinstance(exc, ValueError) else 'The local submission setting could not be saved.'
             raise HTTPException(409, message) from None

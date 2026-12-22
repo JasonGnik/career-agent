@@ -22,7 +22,9 @@ On the interview page, paste or upload your résumé. Type answers to the interv
 
 ## Apply to employers
 
-1. On your Mac, open **Settings → Real applications**.
+Real applications are off by default on Mac, Windows, and Linux from source. You approve each application separately.
+
+1. Open **Settings → Real applications**.
 2. Choose **Enable real applications** and confirm.
 3. Open **Review**. On the card you want to send, choose **Yes — Apply**. Tracker records the application after the employer confirms it.
 
