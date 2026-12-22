@@ -121,6 +121,7 @@ def test_one_human_approval_is_job_bound_and_dispatched_at_most_once(workspace, 
     assert client.post(route, json={**body,'draft_version':two['draft_version']}).status_code == 409
     assert not store.all(LOCAL_SCOPE,'application_approval')
 
+    forms[0].page.screenshot.side_effect = lambda path, **kwargs: Path(path).write_bytes(b'fixture screenshot')
     result = client.post(route, json=body)
     assert result.status_code == 200 and result.json()['submitted'], result.text
     saved = store.get(LOCAL_SCOPE,'application_approval',one['application_id'])
@@ -132,6 +133,15 @@ def test_one_human_approval_is_job_bound_and_dispatched_at_most_once(workspace, 
     assert [form.submits for form in forms] == [1,0]
     assert store.get(LOCAL_SCOPE,'submission_attempt',one['application_id'])['status']=='confirmed'
     assert not store.get(LOCAL_SCOPE,'submission_attempt',two['application_id'])
+    receipt, = store.all(LOCAL_SCOPE, 'submission_receipt')
+    assert receipt['application_id'] == one['application_id']
+    assert receipt['approved_at'] == saved['approved_at'] < receipt['dispatched_at']
+    assert receipt['final_status'] == 'submitted' and receipt['evidence']['text'] == forms[0].body
+    assert receipt['fields'][0]['approved_value'] == receipt['fields'][0]['readback_value'] == forms[0].name
+    draft = store.get(LOCAL_SCOPE, 'application_review', one['application_id'])
+    assert receipt['attachments'][0]['sha256'] == draft['resume_sha256']
+    assert receipt['screenshot']['sha256']
+    assert (tmp_path / 'submission-receipts' / (receipt['id'] + '.png')).read_bytes() == b'fixture screenshot'
     assert [r['job_id'] for r in client.get('/state').json()['application_reviews']] == ['two']
 
 
@@ -181,6 +191,8 @@ def test_post_submit_verification_waits_for_user_even_on_a_thank_you_page(worksp
     assert response.json()['status'] == 'verification_required' and not response.json()['submitted']
     attempt = store.get(LOCAL_SCOPE, 'submission_attempt', review['application_id'])
     assert attempt['status'] == 'verification_pending' and form.submits == 1
+    receipt, = store.all(LOCAL_SCOPE, 'submission_receipt')
+    assert receipt['final_status'] == 'verification_required' and not receipt['evidence']
 
 
 def test_sources_and_account_permissions_are_absent_from_entry_points(tmp_path):
@@ -245,3 +257,22 @@ def test_account_and_verification_pages_stop_before_model_actions(workspace, tex
     assert result['report']['status'] == status
     assert result['report']['steps'] == [] and not store.all(LOCAL_SCOPE,'submission_attempt')
     assert not store.all(LOCAL_SCOPE, 'application_approval')
+
+
+def test_failed_click_does_not_claim_dispatch(workspace, tmp_path, monkeypatch):
+    store, forms, prepare = workspace
+    review = prepare('one')
+    original = forms[0].element
+
+    def disabled(index):
+        element = original(index)
+        if index == 3:
+            element.click.side_effect = RuntimeError('Button disabled')
+        return element
+
+    monkeypatch.setattr(forms[0], 'element', disabled)
+    response = TestClient(create_app(tmp_path)).post(f"/applications/{review['application_id']}/approve",
+                    json={'job_id': 'one', 'draft_version': review['draft_version']})
+    assert response.json()['status'] == 'submission_uncertain'
+    receipt, = store.all(LOCAL_SCOPE, 'submission_receipt')
+    assert not forms[0].submits and not receipt['submit_clicked'] and receipt['dispatched_at'] is None
