@@ -82,3 +82,36 @@ def test_interrupted_attempt(store):
     assert receipt['id'] == run['id'] and receipt['final_status'] == 'needs_manual'
     assert receipt['dispatched_at'] is None and receipt['screenshot'] is None
     assert receipt['fields'][0]['approved_value'] and receipt['fields'][0]['readback_status'] is None
+
+def test_private_receipt_and_persistent_flags(store):
+    from fastapi.testclient import TestClient
+    from career_agent.api import create_app
+
+    dry_run(store)
+    root = store.app_path.parent
+    client = TestClient(create_app(root))
+    summary, = client.get('/applications/history').json()['receipts']
+    assert summary['flag_count'] == 0 and 'fields' not in summary
+    path = '/tracker/receipts/' + summary['id']
+    receipt = client.get(path).json()
+    assert receipt['application_id'] == 'finder-1'
+    shot = client.get(path + '/screenshot')
+    assert shot.headers['cache-control'] == 'no-store'
+    assert shot.content == client.get('/apply-deck/1/screenshot').content
+    assert hashlib.sha256(shot.content).hexdigest() == receipt['screenshot']['sha256']
+    assert client.post(path + '/flags', json={'field_id': 'missing'}).status_code == 422
+    for key in (None, 'first', 'first'):
+        flags = client.post(path + '/flags', json={'field_id': key, 'note': 'Check this'}).json()
+    assert [flag['field_id'] for flag in flags] == [None, 'first']
+    client = TestClient(create_app(root))
+    assert client.get(path).json() == {**receipt, 'flags': flags}
+    assert client.get('/applications/history').json()['receipts'][0]['flag_count'] == 2
+    file = root / 'submission-receipts' / (receipt['id'] + '.png')
+    file.write_bytes(b'changed')
+    assert client.get(path + '/screenshot').status_code == 409
+    file.unlink()
+    file.symlink_to(root / 'application.db')
+    assert client.get(path + '/screenshot').status_code == 404
+    store.put('other', KIND, 'private', receipt)
+    assert client.get('/tracker/receipts/private').status_code == 404
+    assert client.post('/tracker/receipts/private/flags', json={}).status_code == 404
