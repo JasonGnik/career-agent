@@ -23,6 +23,30 @@ jobs:
         run: uv run --locked pytest -qs tests/test_eval_*.py
       - run: uv run pytest -q --ignore-glob="tests/test_eval_*.py"
 
+  windows-applications:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - run: uv run --locked playwright install chromium
+      - name: Verify the local switch, Greenhouse receipt and offline Workday review
+        run: >-
+          uv run --locked pytest -vs
+          tests/test_submission_mode.py
+          tests/test_browser_source.py
+          tests/test_google_tools.py::test_gmail_settings_use_utf8
+          tests/test_workday.py::test_workday_account_reads_utf8
+          tests/test_replica_submission.py
+          tests/test_workday.py::test_workday_uses_card_letter_for_text_and_upload_in_offline_wizard
+
   web:
     runs-on: ubuntu-latest
     defaults:
