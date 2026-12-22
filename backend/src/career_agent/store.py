@@ -327,6 +327,8 @@ class Store:
 
             # A crashed browser may already have dispatched. Never replay an accepted card.
             from .apply_deck import _card, transition
+            from .receipts import save_receipt
+            from .deck_intake import private_apply_path
             from .autonomy import ACTIVE_FILL
             for row in db.execute("""SELECT * FROM runs WHERE status='interrupted'
                     AND json_extract(payload,'$.cleared_at') IS NULL
@@ -335,11 +337,18 @@ class Store:
                 card = _card(db, row['scope'], task['finder_id'])
                 if row['id'] in (card.get('prep_run_id'), card.get('apply_run_id')) and card['status'] in (
                         'preparing', *ACTIVE_FILL):
-                    if task['stage'] == 'fill' and card.get('authorized_submit'):
-                        transition(db, row['scope'], card, 'submission_unconfirmed',
-                                   reason='Worker interrupted during a live attempt. Check for an employer receipt before taking further action.')
-                    else:
-                        transition(db, row['scope'], card, 'needs_manual', reason='Worker interrupted. Review the employer state.')
+                    status = 'needs_manual'
+                    reason = 'Worker interrupted. Review the employer state.'
+                    if task['stage'] == 'fill':
+                        if card.get('authorized_submit'):
+                            status = 'submission_unconfirmed'
+                            reason = 'Worker interrupted during a live attempt. Check for an employer receipt before taking further action.'
+                        try:
+                            shot = private_apply_path(self, 'submission-receipts', row['id'] + '.png')
+                        except ValueError:
+                            shot = None
+                        save_receipt(db, row['scope'], card, dict(reason=reason, screenshot=bool(shot)), status, shot)
+                    transition(db, row['scope'], card, status, reason=reason)
 
     def get_run(self, scope, run_id):
         with self.db() as db:

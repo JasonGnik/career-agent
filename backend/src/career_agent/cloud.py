@@ -166,7 +166,7 @@ class Supabase:
         previous = await self.latest(owner, token)
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / 'copy.careerprofile'
-            counts = await asyncio.to_thread(export_profile, data, archive)
+            counts = await asyncio.to_thread(export_profile, data, archive, include_receipts=False)
             if archive.stat().st_size > MAX_UPLOAD:
                 raise ValueError('Cloud checkpoint exceeds the 50 MB limit.')
             checksum = digest(archive)

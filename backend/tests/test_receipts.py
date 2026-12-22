@@ -42,6 +42,11 @@ def test_retry_and_export(store, tmp_path):
     dry_run(store, refresh=True)
     with store.db() as db:
         db.execute("DELETE FROM records WHERE kind='apply_card'")
+    checkpoint = tmp_path / 'checkpoint.careerprofile'
+    export_profile(store.app_path.parent, checkpoint, include_receipts=False)
+    import_profile(checkpoint, tmp_path / 'cloud')
+    assert not Store(tmp_path / 'cloud').all(scope, KIND)
+    assert not (tmp_path / 'cloud' / 'submission-receipts').exists()
     archive = tmp_path / 'test.careerprofile'
     export_profile(store.app_path.parent, archive)
     target = tmp_path / 'restored'
@@ -64,3 +69,16 @@ def test_live_result(store, status):
     assert receipt['mode'] == 'live' and receipt['final_status'] == status
     assert receipt['dispatched_at'] == result['dispatched_at']
     assert receipt['evidence'] == result['evidence']
+
+
+def test_interrupted_attempt(store):
+    enqueue_prep(store, scope, 1, offline=True)
+    card = execute_deck(store, store.claim())
+    decide(store, scope, 1, action='accept', version=card['version'])
+    run = store.claim()
+    store.recover()
+    store.recover()
+    receipt, = store.all(scope, KIND)
+    assert receipt['id'] == run['id'] and receipt['final_status'] == 'needs_manual'
+    assert receipt['dispatched_at'] is None and receipt['screenshot'] is None
+    assert receipt['fields'][0]['approved_value'] and receipt['fields'][0]['readback_status'] is None
