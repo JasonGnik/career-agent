@@ -42,6 +42,24 @@ Use the resulting Mac assets in `desktop/dist` together. The unsigned ZIP's
 checksum in the original `latest-mac.yml` will fail after signing. Keep the
 release in draft until you have tested the signed app on a second Mac.
 
+## Notarize without a local notary profile
+
+Sign on the Mac, attach the signed ZIP to the draft release, and let CI submit
+it with the repository secrets below. Then staple on the Mac.
+
+```sh
+scripts/desktop/sign-mac.sh "$work/Career Agent.app" --sign-only
+ditto -c -k --keepParent "$work/Career Agent.app" signed-app.zip
+gh release upload v1.2.3 signed-app.zip
+gh workflow run notarize.yml -f tag=v1.2.3 -f asset=signed-app.zip
+# After the run succeeds:
+xcrun stapler staple "$work/Career Agent.app"
+```
+
+Build the DMG and ZIP from the stapled app as above. Sign the DMG with
+`codesign --timestamp`, notarize and staple it the same way, then recompute its
+block map and checksum in `latest-mac.yml`. Delete the temporary assets.
+
 ## Optional tag builds with signing
 
 The Desktop builds workflow tests Mac arm64 and Windows x64 on pull requests
