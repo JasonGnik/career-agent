@@ -6,6 +6,7 @@ import { api } from '../api';
 import { CommandBar } from '../shell';
 import type { AppState } from '../types';
 import { trackerRows, type TrackerRow, type TrackerStatus } from './activity';
+import { ReceiptList, ReceiptPanel, type Summary } from './receipts';
 import { TrackerChart } from './chart';
 import { TrackedRecruiters, useRecruiterLookups, type FindRecruiter } from '../recruiters/contacts';
 import '../recruiters/contacts.css';
@@ -14,7 +15,7 @@ import './tracker.css';
 const filters = ['All', 'Applied', 'Interview', 'Offer', 'Rejected'] as const;
 const formatDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
 
-type TrackerState = AppState & { application_tracker?: { no_response?: number }; gmail_connected?: boolean };
+type TrackerState = AppState & { receipts?: Summary[]; application_tracker?: { no_response?: number }; gmail_connected?: boolean };
 type SyncResult = { updated: number; skipped: number; unmatched: string[]; truncated: boolean };
 type Mark = (row: TrackerRow, outcome: string) => void;
 
@@ -32,7 +33,8 @@ function Outcome({ row, mark, busy }: { row: TrackerRow; mark: Mark; busy: boole
   ) : <span className={chip}>{row.label}</span>;
 }
 
-function ApplicationList({ rows, mark, busy, findRecruiter }: {
+function ApplicationList({ rows, mark, busy, findRecruiter, receipts, open }: {
+  receipts: Summary[]; open: (item: Summary) => void;
   rows: TrackerRow[]; mark: Mark; busy: boolean; findRecruiter: FindRecruiter;
 }) {
   return (
@@ -42,9 +44,15 @@ function ApplicationList({ rows, mark, busy, findRecruiter }: {
         <tr>{['Company', 'Role', 'Last update', 'Status', 'Source', 'Recruiter'].map(label =>
           <th key={label} scope="col"><span className="sr-only">{label}</span></th>)}</tr>
       </thead>
-      <tbody>{rows.map(row =>
-        <tr key={row.id}>
-          <th scope="row">{row.company}</th>
+      <tbody>{rows.map(row => {
+        const receipt = receipts.find(item => item.application_id === row.id);
+        return <tr key={row.id} className={receipt ? 'has-receipt' : undefined}
+          onClick={event => {
+            if (receipt && !(event.target as Element).closest('button,select,a')) open(receipt);
+          }}>
+          <th scope="row">{receipt ? <button aria-haspopup="dialog" onClick={() => open(receipt)}>
+            {row.company}<small>{receipt.flag_count ? 'Flagged' : 'View receipt'}</small>
+          </button> : row.company}</th>
           <td className="tracker-role">{row.role}</td>
           <td className="tracker-date">
             {row.date ? <time dateTime={row.date} title={row.date}>{formatDate.format(new Date(row.date))}</time> : '—'}
@@ -59,8 +67,8 @@ function ApplicationList({ rows, mark, busy, findRecruiter }: {
               Find recruiter
             </button>
           </td>
-        </tr>
-      )}</tbody>
+        </tr>;
+      })}</tbody>
     </table>
   );
 }
@@ -68,6 +76,8 @@ function ApplicationList({ rows, mark, busy, findRecruiter }: {
 export default function TrackerPage() {
   const { lookups, findRecruiter, recruiterDialog, busy: finding } = useRecruiterLookups();
   const [history, setHistory] = useState<TrackerState>();
+  const [selected, select] = useState<Summary>();
+  const receipts = history?.receipts ?? [];
   const [phase, setPhase] = useState<'idle' | 'saving' | 'refreshing'>('idle');
   const saving = phase === 'saving';
   const busy = phase !== 'idle';
@@ -133,6 +143,7 @@ export default function TrackerPage() {
   return (
     <div className="tracker">
       {recruiterDialog}
+      {selected && <ReceiptPanel item={selected} close={() => select(undefined)} refresh={() => setAttempt(v => v + 1)} />}
       <CommandBar current="Tracker">
         {history?.gmail_connected && !!rows?.length &&
           <button className="tracker-sync" disabled={busy} onClick={() => void update()}>Sync Gmail</button>}
@@ -141,6 +152,7 @@ export default function TrackerPage() {
         <div className="tracker-heading">
           <div><p className="tracker-eyebrow">Tracker</p><h1>What’s moving.</h1></div>
           {!!rows?.length && <div role="group" aria-label="Filter applications" className="tracker-filters">
+            {filter === 'All' && !!receipts.length && <a className="tracker-chip" href="#receipts">Receipts {receipts.length} ↓</a>}
             {filters.map(option => <button type="button" key={option} aria-pressed={filter === option}
               className="tracker-chip" onClick={() => setFilter(option)}>
               {option === 'All' ? `All ${rows.length}` : option}
@@ -153,13 +165,17 @@ export default function TrackerPage() {
           <p>{error}</p>
           <button type="button" className="tracker-chip" onClick={() => { setError(''); setAttempt(value => value + 1); }}>Try again</button>
         </div> : rows === null ? <p role="status">Loading application activity…</p> :
-          rows.length === 0 ? <section className="tracker-message"><h2>No applications yet.</h2>
+          rows.length === 0 && !receipts.length ? <section className="tracker-message"><h2>No applications yet.</h2>
             <p>Your first recorded submission will appear here.</p>
             <Link className="primary-button" href="/finder?view=applications">Find jobs</Link></section> : <>
-            <TrackerChart rows={rows} noResponse={history?.application_tracker?.no_response ?? 0} />
-            <p className="sr-only" role="status">{visible.length} {visible.length === 1 ? 'application' : 'applications'} shown.</p>
-            {visible.length > 0 ? <ApplicationList rows={visible} mark={update} busy={busy || finding} findRecruiter={findRecruiter} /> : <p className="tracker-no-results">No matching applications.{' '}
+            {!!rows.length && <>
+              <TrackerChart rows={rows} noResponse={history?.application_tracker?.no_response ?? 0} />
+              <p className="sr-only" role="status">{visible.length} {visible.length === 1 ? 'application' : 'applications'} shown.</p>
+              {visible.length > 0 ? <ApplicationList receipts={receipts} open={select} rows={visible}
+                mark={update} busy={busy || finding} findRecruiter={findRecruiter} /> : <p className="tracker-no-results">No matching applications.{' '}
               <button className="tracker-chip" onClick={() => { setFilter('All'); }}>Clear filters</button></p>}
+            </>}
+            {filter === 'All' && !!receipts.length && <ReceiptList items={receipts} open={select} />}
           </>}
         <TrackedRecruiters lookups={lookups} findRecruiter={findRecruiter} busy={finding}
           jobs={history?.applications.filter(item => ['ready', 'needs_you', 'needs_manual'].includes(item.status)) ?? []} />
