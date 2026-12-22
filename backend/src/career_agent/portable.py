@@ -36,6 +36,9 @@ def allowed(name):
     if len(path.parts) == 1:
         return path.suffix.lower() == '.pdf'
     folder = path.parts[0]
+    if folder == 'submission-receipts':
+        return (len(path.parts) == 2 and path.suffix == '.png' and len(path.stem) == 32
+                and all(c in '0123456789abcdef' for c in path.stem))
     if folder == 'uploads':
         return len(path.parts) == 2 and path.suffix.lower() in MEDIA_TYPES
     if folder == 'private':
@@ -149,7 +152,7 @@ def inventory(root, destination=None):
     return {'counts': dict(counts), 'hashes': hashes}
 
 
-def export_profile(root, archive):
+def export_profile(root, archive, *, include_receipts=True):
     if archive.suffix != '.careerprofile' or archive.resolve().is_relative_to(root.resolve()):
         raise ValueError('Choose a .careerprofile file outside the data directory.')
     with tempfile.TemporaryDirectory(dir=archive.parent) as tmp:
@@ -171,6 +174,17 @@ def export_profile(root, archive):
         report = inventory(stage)
         if inventory(root) != report:
             raise ValueError('Source changed. Stop the app and retry.')
+        if not include_receipts and report['counts'].get('records.submission_receipt'):
+            with closing(sqlite3.connect(stage / 'application.db')) as db:
+                db.execute('PRAGMA trusted_schema=OFF')
+                db.setconfig(sqlite3.SQLITE_DBCONFIG_ENABLE_TRIGGER, False)
+                db.execute("DELETE FROM records WHERE kind='submission_receipt'")
+                db.commit()
+                db.execute('VACUUM')
+        if not include_receipts:
+            for shot in (stage / 'submission-receipts').glob('*.png'):
+                shot.unlink()
+            report = inventory(stage)
         files = {p.relative_to(stage).as_posix(): digest(p) for p in stage.rglob('*') if p.is_file() and allowed(p.relative_to(stage).as_posix())}
         if sum((stage / name).stat().st_size for name in files) > LIMIT:
             raise ValueError('Profile exceeds 4 GiB.')

@@ -319,6 +319,7 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                 if armed and not sent and submit_enabled() and submit_destination(req, form):
                     sent = True
                     dispatched_at = datetime.now(timezone.utc)
+                    result['dispatched_at'] = dispatched_at.isoformat()
                     result['status'] = 'submission_unconfirmed'
                     guarded_transfer(route, receipt=True)
                     return
@@ -517,6 +518,7 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
             except PlaywrightError:
                 result['reason'] = 'Unexpected employer redirect.' if redirected else 'Employer form unavailable or browser control timed out.'
             finally:
+                result['final_url'] = page.url
                 armed = False
                 if result['status'] == 'submission_unconfirmed':
                     result['reason'] = UNCONFIRMED_REASON

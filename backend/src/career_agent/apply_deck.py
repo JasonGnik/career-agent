@@ -1,5 +1,6 @@
 """Candidate-scoped Apply deck. API, CLI and worker share queue transitions."""
 import argparse
+from .receipts import save_receipt
 from .file_io import lock_exclusive
 import hashlib
 import json
@@ -806,7 +807,7 @@ def browser_events(store, scope, card, form):
     return report
 
 
-def run_workday(store, scope, card, form):
+def run_workday(store, scope, card, form, shot):
     browser = fill_workday
     if card.get('offline'):
         from .workday_offline import fixture_fill
@@ -836,7 +837,6 @@ def run_workday(store, scope, card, form):
                 raise ValueError('The application is no longer active.')
             if current['status'] == 'filling':
                 return current
-    shot = private_apply_path(store, 'apply-screenshots', app_id(card['finder_id']) + '.png')
     result = browser(store, scope, card, form, shot, browser_events(store, scope, card, form), await_answer)
     result['screenshot'] = (f"/apply-deck/{card['finder_id']}/screenshot"
                             if result.pop('screenshot_captured') else None)
@@ -1474,6 +1474,7 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
     if stage == 'fill' and (card['status'] != 'filling' or card['apply_run_id'] != run['id']):
         return card
     updates = {}
+    shot = None
     if payload.get('offline'):
         from .deck_offline import offline_services
         reader, _, filler = offline_services()
@@ -1486,11 +1487,11 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
             posting = parse_deck_posting(card['job']['employer_url'])
             if not posting or form.apply_url != posting.apply_url or form.ats != posting.ats:
                 raise ValueError('Employer identity changed since review.')
-            shot = private_apply_path(store, 'apply-screenshots', app_id(card['finder_id']) + '.png')
+            shot = private_apply_path(store, 'submission-receipts', card['apply_run_id'] + '.png')
             if form.ats == 'workday':
                 if not card.get('workday_on_approval'):
                     raise ValueError('This approval belongs to an earlier Workday workflow.')
-                updates = run_workday(store, scope, card, form)
+                updates = run_workday(store, scope, card, form, shot)
             else:
                 draft = Draft(answers=card['answers'], **coverage(form.fields, {k for k,a in card['answers'].items() if a['value']}))
                 changes = {}
@@ -1574,6 +1575,10 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
                                 current['status'] not in ACTIVE_FILL):
             status, updates = current['status'], {}
         else:
+            if stage == 'fill':
+                save_receipt(db, scope, card, updates, status, shot)
+                updates['screenshot_attempt'] = run['id']
+                updates.setdefault('screenshot', None)
             transition(db, scope, current, status, **updates)
         run_status = {'needs_manual': 'failed', 'submission_unconfirmed': 'partial'}.get(status, 'completed')
         db.execute("UPDATE runs SET status=?,payload=json_set(payload,'$.summary',?) WHERE scope=? AND id=?",

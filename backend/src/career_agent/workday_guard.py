@@ -5,6 +5,7 @@ from urllib.parse import urljoin, urlsplit
 from playwright.sync_api import Error as PlaywrightError
 
 from .deck_browser import submit_enabled
+from .store import now
 from .verification_inbox import approved_workday_link
 
 
@@ -68,6 +69,7 @@ class WorkdayGuard:
         self.saved_sections = set()
         self.failed_sections = set()
         self.armed = self.sent = False
+        self.dispatched_at = None
         self.receipt = None
         self.finalize_answered = False
         self.replacing_attachment = False
@@ -225,6 +227,7 @@ class WorkdayGuard:
                     route.abort()
                     return
                 self.sent = True
+                self.dispatched_at = now()
                 response = route.fetch(max_redirects=0, timeout=20000)
                 try:
                     if response.status == 200:
