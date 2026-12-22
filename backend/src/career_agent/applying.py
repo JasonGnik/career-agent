@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 from .store import ident, now
+from .review_receipt import save_review_receipt
 from .providers import create_provider
 from .applications import prepare_application, refresh_application, _original
 from .browser_source import _locked, _connection, BrowserStop
@@ -391,6 +392,7 @@ def submit_approved_application(store, scope, job_id, app_id, draft_version):
         if handoff:
             raise ValueError(handoff['reason'])
         assert_no_upload_error(page)
+        required_cover = None
         if packet := draft.get('ats_packet'):
             fields, observed, target = inspect_ats_review(page, packet, job, profile, steps, observation)
             if observed != packet['observed_fields']:
@@ -407,6 +409,7 @@ def submit_approved_application(store, scope, job_id, app_id, draft_version):
             raise ValueError('The approval changed or a submission has already been attempted')
         store.event(scope,rid,'submission_attempted',{'application_id':app_id,'job_id':job_id,
                     'submission_authorized':True,'approved_at':approval['approved_at']})
+        dispatched_at = None
         try:
             def submission_response(response):
                 if response.request.method=='POST':
@@ -431,7 +434,9 @@ def submit_approved_application(store, scope, job_id, app_id, draft_version):
             try:
                 mark_submission_phase(store,scope,app_id,rid,'dispatching')
                 page.evaluate('window.__careerSubmitOnce=true')
+                click_started = now()
                 control.click(timeout=8000)
+                dispatched_at = click_started
                 steps.append({'action':'submit_application','label':target['label']})
                 for _ in range(30):
                     destination(page.url)
@@ -464,6 +469,7 @@ def submit_approved_application(store, scope, job_id, app_id, draft_version):
             'confirmed': ('submitted', 'Employer confirmed application sent'),
             'verification_pending': ('verification_required', 'Complete employer verification yourself.'),
         }.get(phase, ('submission_uncertain', 'Inspect the employer response to reconcile this attempt.'))
+        save_review_receipt(store, scope, draft, approval, page, status, reason, dispatched_at, required_cover)
         report = dict(status=status, reason=reason, missing_details=[], submitted=submission_confirmed,
                       submission_attempted=True, steps=steps)
         report.update(classify_report(report))
