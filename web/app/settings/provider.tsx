@@ -1,16 +1,27 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { api } from '../api';
+import { ArrowUpRight } from 'lucide-react';
+import { api, ApiError } from '../api';
 
 const accounts = !!process.env.NEXT_PUBLIC_CAREER_ACCOUNTS;
 const providers = { anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Gemini', codex: 'Codex CLI', claude: 'Claude Code CLI' };
 const dashboards = {
-  anthropic: { name: 'Claude Console', url: 'https://platform.claude.com/keys/api-keys', action: 'Create key' },
-  openai: { name: 'OpenAI Platform', url: 'https://platform.openai.com/api-keys', action: 'Create new secret key' },
-  gemini: { name: 'Google AI Studio', url: 'https://aistudio.google.com/apikey', action: 'Create API key' },
+  anthropic: {
+    name: 'Claude Console', url: 'https://platform.claude.com/keys/api-keys', action: 'Create key',
+    billing: 'Sign in. Add credits if needed. Claude plans don’t cover API use.',
+  },
+  openai: {
+    name: 'OpenAI Platform', url: 'https://platform.openai.com/api-keys', action: 'Create new secret key',
+    billing: 'Sign in. Add credits if needed. ChatGPT plans don’t cover API use.',
+  },
+  gemini: {
+    name: 'Google AI Studio', url: 'https://aistudio.google.com/apikey', action: 'Create API key',
+    billing: <>Sign in with Google. To protect your résumé, use a project with Google Cloud billing turned on. <a href="https://aistudio.google.com/docs/terms#data-use-unpaid" target="_blank" rel="noreferrer">Google’s terms</a></>,
+  },
 };
 
 const keyNames = { anthropic: providers.anthropic, openai: providers.openai, gemini: providers.gemini, meta_model: 'Meta Muse' };
 type KeyName = keyof typeof keyNames;
+type KeyAction = 'connect' | 'verify' | 'save';
 
 export type Settings = {
   answer_provider?: 'anthropic' | 'meta';
@@ -40,6 +51,12 @@ export type Settings = {
   gmail_provider: 'direct' | 'composio';
   composio_configured: boolean;
 };
+
+export function hasProvider(settings: Settings) {
+  const provider = settings.model_provider;
+  if (provider === 'claude' || provider === 'codex') return true;
+  return !!provider && (settings[`${provider}_key_set`] || (provider === 'anthropic' && settings.anthropic_console_connected));
+}
 
 export function useSettings() {
   const [settings, setSettings] = useState<Settings>();
@@ -76,18 +93,23 @@ type BrowserProvider = 'anthropic' | 'codex';
 type SignIn = { provider: BrowserProvider; id: string; url: string };
 type SignInStart = { status: 'signed_in' } | ({ status: 'pending' } & Omit<SignIn, 'provider'>);
 
-function ApiKeys({ settings, provider, disabled, submit }: {
+function ApiKeys({ settings, provider, disabled, setup, submit }: {
   settings: Settings;
   provider: Settings['model_provider'];
   disabled: boolean;
-  submit: (key: KeyName, value: string, connect: boolean) => Promise<void>;
+  setup: boolean;
+  submit: (key: KeyName, value: string, action: KeyAction) => Promise<void>;
 }) {
-  const [editing, setEditing] = useState<KeyName>();
+  const locked = settings.locked.includes('model_provider');
+  const fresh = !hasProvider(settings) && settings.live_enabled && !settings.read_only;
+  const recommend = fresh && !settings.locked.includes('anthropic_api_key') && (!locked || provider === 'anthropic');
+  const [editing, setEditing] = useState<KeyName | undefined>(recommend ? 'anthropic' : undefined);
   const [error, setError] = useState('');
   const [savedMessage, setSavedMessage] = useState('');
   const trigger = useRef<HTMLButtonElement | null>(null);
 
-  const connect = editing === provider && settings.live_enabled && !settings.locked.includes('model_provider');
+  const mode: KeyAction = editing === 'meta_model' || !settings.live_enabled ? 'save'
+    : editing === provider || (fresh && !locked) ? 'connect' : locked ? 'save' : 'verify';
 
   function close() {
     setEditing(undefined);
@@ -101,24 +123,25 @@ function ApiKeys({ settings, provider, disabled, submit }: {
     if (!editing || typeof key !== 'string' || !key.trim()) return;
     setError('');
     try {
-      await submit(editing, key.trim(), connect);
-      setSavedMessage(connect ? `${keyNames[editing]} connected.` : `${keyNames[editing]} key saved.`);
+      await submit(editing, key.trim(), mode);
+      setSavedMessage(mode === 'connect' ? `${keyNames[editing]} connected.` : `${keyNames[editing]} key saved.`);
       close();
     } catch (cause) {
-      setError((cause as Error).message);
+      setError(cause instanceof ApiError ? cause.message : 'Couldn’t reach Career Agent. Check your connection and try again.');
     }
   }
 
   return <fieldset className="api-keys" disabled={disabled}>
-    <legend>API keys</legend>
+    <legend className="sr-only">API keys</legend>
     {(Object.keys(keyNames) as KeyName[]).map(name => {
+      if (setup && name === 'meta_model') return null;
       const saved = settings[`${name}_key_set`];
       const managed = settings.locked.includes(`${name}_api_key`) || settings.read_only;
       const label = keyNames[name];
       const dashboard = name !== 'meta_model' && dashboards[name];
-      const action = saved ? 'Replace' : 'Add';
+      const action = editing === name ? 'Close' : saved ? 'Replace' : 'Add';
       return <div className="api-key" role="group" aria-label={label + ' API key'} key={name}>
-        <span>{label}{name === 'meta_model' && <small>Ember 1.1</small>}</span>
+        <span>{label}{name === 'meta_model' && <small>Ember 1.1</small>}{name === 'anthropic' && recommend && <small>Recommended</small>}</span>
         <strong aria-live="polite" className={saved ? 'connected' : ''}>{saved ? 'Key set' : 'Not set'}</strong>
         {managed ? <span className="managed">Managed</span> :
           <button type="button" aria-label={`${action} ${label} key`} aria-expanded={editing === name}
@@ -131,26 +154,44 @@ function ApiKeys({ settings, provider, disabled, submit }: {
             }}>{action}</button>}
         {editing === name && <form className="settings-fields" onSubmit={save}
           onKeyDown={e => { if (e.key === 'Escape' && !disabled) close(); }}>
-          {dashboard && <p><a href={dashboard.url} target="_blank" rel="noreferrer">Open {dashboard.name}</a> and choose <strong>{dashboard.action}</strong>.</p>}
-          {name === 'gemini' && <p>Use a project with active Google Cloud billing for résumé and profile data. <a href="https://aistudio.google.com/docs/terms#data-use-unpaid" target="_blank" rel="noreferrer">Google’s terms</a></p>}
+          {dashboard && <>
+            <a className="primary-button" href={dashboard.url} target="_blank" rel="noreferrer">
+              Open {dashboard.name} <ArrowUpRight size={16} aria-hidden />
+            </a>
+            <ol>
+              <li>{dashboard.billing}</li>
+              <li>Choose <strong>{dashboard.action}</strong>, name it “Career Agent” and copy the private code it shows.</li>
+              <li>{mode === 'connect' ? 'Paste it here to check the key and connect automatically.'
+                : mode === 'verify' ? 'Paste it here to check and save it without changing your provider.'
+                : 'Paste it here and choose Save key. This workspace skips the connection check.'}</li>
+            </ol>
+            {name !== 'anthropic' && !settings.anthropic_key_set && !settings.meta_model_key_set &&
+              <p>Drafting answers in Review needs a separate Anthropic or Meta key.</p>}
+          </>}
           {name === 'meta_model' && <p>Saving this key keeps your current Review answer provider.</p>}
           {name === 'anthropic' && settings.anthropic_console_connected && <p>Saving an API key replaces your Claude Console sign-in.</p>}
-          <label>{name === 'meta_model' ? 'Meta API key' : label + ' connection code'}
-            <input name="key" type="password" autoFocus required pattern="\S+" autoComplete="new-password" spellCheck={false} placeholder="Paste API key" />
-          </label>
           <div className="settings-actions">
-            <button type="submit">{connect ? `Connect ${label}` : 'Save key'}</button>
-            <button type="button" onClick={close}>Cancel</button>
+            <label htmlFor="provider-key">{name === 'meta_model' ? 'Meta API key' : `Paste your ${label} API key`}</label>
+            <input id="provider-key" name="key" type="password" autoFocus={!!trigger.current} required autoComplete="new-password" spellCheck={false} placeholder="Paste API key"
+              onPaste={event => {
+                if (mode === 'save') return;
+                event.preventDefault();
+                event.currentTarget.value = event.clipboardData.getData('text').trim();
+                event.currentTarget.form?.requestSubmit();
+              }} />
+            <button type="submit">{disabled ? 'Checking…' : mode === 'connect' ? `Connect ${label}` : 'Save key'}</button>
           </div>
           {error && <p role="alert">{error}</p>}
         </form>}
       </div>;
     })}
-    {savedMessage && <p role="status">{savedMessage}</p>}
+    {savedMessage && <p role="status" className="connected">{savedMessage}</p>}
   </fieldset>;
 }
 
-export function ProviderForm({ settings, onSettings }: { settings: Settings; onSettings: (result: Settings) => void }) {
+export function ProviderForm({ settings, onSettings, setup = false }: {
+  settings: Settings; onSettings: (result: Settings) => void; setup?: boolean;
+}) {
   const [answerProvider, setAnswerProvider] = useState(settings.answer_provider ?? 'anthropic');
   const [provider, setProvider] = useState(settings.model_provider);
   const [busy, setBusy] = useState<'test' | 'save' | 'connect'>();
@@ -201,14 +242,20 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
     };
   }, [signIn, provider, onSettings]);
 
-  async function saveKey(key: KeyName, value: string, connect: boolean) {
+  async function saveKey(key: KeyName, value: string, mode: KeyAction) {
     setFeedback(undefined);
-    setBusy(connect ? 'connect' : 'save');
+    setBusy(mode === 'connect' ? 'connect' : 'save');
     try {
-      const result = await api<Settings>(connect ? '/settings/connect' : '/settings', {
-        method: connect ? 'POST' : 'PATCH',
-        body: JSON.stringify({ [`${key}_api_key`]: value, model_provider: connect ? key : undefined }),
-      });
+      const changes = { [`${key}_api_key`]: value };
+      const body = JSON.stringify({ ...changes, model_provider: locked('model_provider') ? undefined : key });
+      if (mode === 'verify') {
+        const check = await api<Feedback>('/settings/test', { method: 'POST', body });
+        if (!check.ok) throw new ApiError(409, check.message);
+      }
+      const result = mode === 'connect'
+        ? await api<Settings>('/settings/connect', { method: 'POST', body })
+        : await api<Settings>('/settings', { method: 'PATCH', body: JSON.stringify(changes) });
+      if (mode === 'connect') setProvider(result.model_provider);
       onSettings(result);
     } finally {
       setBusy(undefined);
@@ -273,11 +320,19 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
     </label>;
   }
 
+  const keys = <>
+    {setup ? <h1>Connect an AI provider</h1> : <h2>Connect an AI provider</h2>}
+    {!hasProvider(settings) && settings.live_enabled && <p>Anthropic can prepare applications and draft answers in Review. Preparation averaged about 1¢ per application in nine examples. Costs vary.</p>}
+    <ApiKeys settings={settings} provider={provider} setup={setup} disabled={!!busy || !!signIn} submit={saveKey} />
+  </>;
+
+  if (setup) return <section className="settings-panel">{keys}</section>;
+
   return <section id="models" className="settings-panel">
+    {keys}
     <h2>Models &amp; spending</h2>
-    {settings.model_provider && <strong>Active provider · {providers[settings.model_provider]}</strong>}
+    {settings.model_provider && (switching || hasProvider(settings)) && <strong>Active provider · {providers[settings.model_provider]}</strong>}
     {settings.anthropic_console_connected && <strong className="connected">Claude Console connected</strong>}
-    <ApiKeys key={`keys-${provider}`} settings={settings} provider={provider} disabled={!!busy || !!signIn} submit={saveKey} />
     {!accounts && <CliStatus key={settings.model_provider} />}
     {settings.locked.length > 0 && <p>Disabled fields are managed by your environment.</p>}
     <form onSubmit={submit} onChange={() => setFeedback(undefined)}><fieldset className="settings-fields" disabled={!!busy}>

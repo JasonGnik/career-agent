@@ -25,6 +25,8 @@ button:disabled { cursor: default; }
 .bar-context { color: var(--color-muted); }
 .primary-button { display: inline-flex; align-items: center; justify-content: center; gap: 12px; min-height: 44px; padding: 10px 20px; border: 0; background: var(--color-primary); color: var(--color-on-primary); font-size: 15px; font-weight: 500; text-decoration: none; }
 .landing { min-height: calc(100svh - var(--header-height)); display: grid; place-items: center; padding: 48px var(--gutter) 64px; }
+.provider-setup { display: grid; width: min(100%, 640px); gap: 20px; }
+.provider-setup button.queue-link { padding: 0; border: 0; background: none; text-decoration: underline; text-underline-offset: 3px; }
 .hero-copy { display: grid; justify-items: start; gap: 28px; }
 .hero-copy h1 { font-size: clamp(36px, 7vw, 80px); line-height: 1.1; letter-spacing: var(--tracking-tight); }
 .hero-copy p { max-width: 500px; color: var(--color-muted); font-size: 20px; }
