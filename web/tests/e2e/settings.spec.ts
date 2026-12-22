@@ -20,7 +20,7 @@ test('guided setup checks a code and connects in one action without reading it b
   await page.getByRole('button', { name: 'Add Anthropic key' }).click();
   await expect(page.getByRole('link', { name: 'Open Claude Console' }))
     .toHaveAttribute('href', 'https://platform.claude.com/keys/api-keys');
-  const code = page.getByLabel('Anthropic connection code');
+  const code = page.getByLabel('Paste your Anthropic API key');
   await code.fill('synthetic');
   await page.getByRole('button', { name: 'Connect Anthropic', exact: true }).click();
   await expect(page.getByText('Anthropic connected.', { exact: true })).toBeVisible();
@@ -154,7 +154,11 @@ test('new providers show CLI login instructions and save OpenAI settings without
   await expect(page.getByRole('radio', { name: 'Claude Code CLI' })).toBeChecked();
   await expect(page.getByText('claude auth login')).toBeVisible();
   await page.getByRole('button', { name: 'Add OpenAI key' }).click();
-  const key = page.getByLabel('OpenAI connection code');
+  await page.route('**/api/settings/test', route => {
+    expect(route.request().postDataJSON()).toEqual({ model_provider: 'openai', openai_api_key: 'fixture' });
+    return route.fulfill({ json: { ok: true } });
+  });
+  const key = page.getByLabel('Paste your OpenAI API key');
   await key.fill('fixture');
   await page.getByRole('button', { name: 'Save key' }).click();
   await expect(key).toHaveCount(0);
@@ -187,7 +191,7 @@ test('Gemini guides the user to AI Studio and connects with their private code',
   await page.getByRole('radio', { name: 'Gemini' }).check();
   await page.getByRole('button', { name: 'Add Gemini key' }).click();
   await expect(page.getByRole('link', { name: 'Open Google AI Studio' })).toHaveAttribute('href', 'https://aistudio.google.com/apikey');
-  const code = page.getByLabel('Gemini connection code');
+  const code = page.getByLabel('Paste your Gemini API key');
   await code.fill('fixture');
   await page.getByRole('button', { name: 'Connect Gemini', exact: true }).click();
   await expect(page.getByText('Gemini connected.', { exact: true })).toBeVisible();
@@ -311,3 +315,49 @@ test('Monid can show verified work email for manual searches with automatic look
   await expect(email).toBeChecked();
   await expect(monid.getByRole('switch')).not.toBeChecked();
 });
+
+for (const [name, url] of [
+  ['Anthropic', 'https://platform.claude.com/keys/api-keys'],
+  ['OpenAI', 'https://platform.openai.com/api-keys'],
+  ['Gemini', 'https://aistudio.google.com/apikey'],
+]) {
+  test(`first run checks a pasted ${name} key, recovers and remembers the connection`, async ({ page, context }) => {
+    const provider = name.toLowerCase();
+    const settings = { model_provider: 'anthropic', locked: [], live_enabled: true };
+    await page.route('**/api/profile/intake/status', route => route.fulfill({ json: { started: false } }));
+    await page.route('**/api/settings', route => route.fulfill({ json: settings }));
+    let attempts = 0;
+    await page.route('**/api/settings/connect', route => {
+      attempts++;
+      expect(route.request().postDataJSON()).toEqual({
+        model_provider: provider, [provider + '_api_key']: attempts === 1 ? 'expired' : 'fixture',
+      });
+      if (attempts === 1) return route.fulfill({ status: 409, json: { detail: 'Invalid or expired key.' } });
+      Object.assign(settings, { model_provider: provider, [provider + '_key_set']: true });
+      return route.fulfill({ json: settings });
+    });
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.goto('/');
+    const setup = page.getByRole('button', { name: 'Connect an AI provider' });
+    await setup.click();
+    await expect(page.getByText('Recommended')).toBeVisible();
+    if (name !== 'Anthropic') await page.getByRole('button', { name: `Add ${name} key` }).click();
+    const link = page.locator('a.primary-button');
+    await expect(link).toHaveAttribute('href', url);
+    await expect(link).toHaveAttribute('target', '_blank');
+    const input = page.getByLabel(`Paste your ${name} API key`);
+    await expect(input).toHaveAttribute('type', 'password');
+    for (const text of ['expired', ' fixture ']) {
+      await page.evaluate(value => navigator.clipboard.writeText(value), text);
+      await input.press('Control+v');
+      if (text === 'expired') await expect(page.locator('form').getByRole('alert')).toHaveText('Invalid or expired key.');
+    }
+    await expect(page.getByRole('status')).toHaveText(`${name} connected.`);
+    await expect(input).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Start the interview' })).toBeVisible();
+    expect(attempts).toBe(2);
+    await page.reload();
+    await expect(page.getByRole('link', { name: 'Start the interview' })).toBeVisible();
+    await expect(setup).toHaveCount(0);
+  });
+}
