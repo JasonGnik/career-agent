@@ -1,0 +1,42 @@
+name: Notarize Mac asset
+
+# Submits an already signed draft release asset to Apple. Staple on the Mac afterwards.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Draft release tag
+        required: true
+      asset:
+        description: Signed .zip or .dmg attached to that release
+        required: true
+
+permissions:
+  contents: write # Needed to read assets of a draft release.
+
+jobs:
+  notarize:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Download the asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          ASSET: ${{ inputs.asset }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$ASSET" --output "$RUNNER_TEMP/$ASSET"
+          shasum -a 256 "$RUNNER_TEMP/$ASSET"
+      - name: Notarize
+        env:
+          ASSET: ${{ inputs.asset }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          auth=(--apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD")
+          xcrun notarytool submit "$RUNNER_TEMP/$ASSET" "${auth[@]}" --wait --timeout 45m \
+            --output-format json | tee result.json
+          id=$(plutil -extract id raw result.json)
+          xcrun notarytool log "$id" "${auth[@]}"
+          [[ $(plutil -extract status raw result.json) == Accepted ]]

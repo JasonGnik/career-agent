@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# != 2 || $1 != *.app || ! -d "$1/Contents/MacOS" || -z $2 ]]; then
-    echo 'Usage: sign-mac.sh "/path/to/Career Agent.app" <notarytool-keychain-profile>' >&2
+    echo 'Usage: sign-mac.sh "/path/to/Career Agent.app" <notarytool-keychain-profile|--sign-only|--adhoc>' >&2
     exit 2
 fi
 
@@ -34,7 +34,7 @@ while IFS= read -r -d '' item; do
     "${sign[@]}" "$item"
 done
 codesign --verify --deep --strict --verbose=2 "$app"
-[[ $profile != --adhoc ]] || exit 0
+[[ $profile != --adhoc && $profile != --sign-only ]] || exit 0
 
 archive=$(mktemp -d)/CareerAgent.zip
 trap 'unlink "$archive" 2>/dev/null || true; rmdir "$(dirname "$archive")"' EXIT
