@@ -47,7 +47,7 @@ def anthropic_request(transport, request):
         return httpx.Response(401)
     assert key == 'valid-fixture'
     if request.method == 'GET':
-        return httpx.Response(200, json={'id': 'claude-haiku-5-5'})
+        return httpx.Response(200, json={'data': [{'id': 'claude-haiku-5-5'}]})
     if request.url.path.endswith('count_tokens'):
         return httpx2.Response(200, json={'input_tokens': 600})
     tool = json.loads(request.content)['tools'][0]['name']
@@ -331,7 +331,7 @@ def walkthrough(page, store, evidence, flow):
     key = page.get_by_label('Anthropic connection code')
     key.fill('invalid-fixture')
     click('Connect Anthropic')
-    expect(page.locator('form').get_by_role('alert')).to_contain_text('401')
+    expect(page.locator('form').get_by_role('alert')).to_contain_text('Invalid or expired Anthropic key')
     shot('04-401')
     key.fill('valid-fixture')
     click('Connect Anthropic')

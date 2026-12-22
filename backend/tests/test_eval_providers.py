@@ -163,9 +163,9 @@ def test_connection_checks_leave_the_workspace_unchanged(workspace, monkeypatch)
     monkeypatch.setattr('shutil.which', lambda _: '/fake/claude')
 
     def check_model(url, *, headers, timeout):
-        assert url == 'https://api.openai.com/v1/models/gpt-4.1-mini'
+        assert url == 'https://api.openai.com/v1/models'
         assert headers == {'Authorization': 'Bearer synthetic-key'}
-        return httpx.Response(200)
+        return httpx.Response(200, json={'data': [{'id': 'gpt-4.1-mini'}]})
 
     def check_cli(command, **options):
         assert command == ['/fake/claude', 'auth', 'status']
@@ -183,8 +183,10 @@ def test_connect_only_saves_an_accepted_credential(workspace, monkeypatch):
     store, client = workspace
 
     def check_model(url, *, headers, timeout):
-        assert url == 'https://api.openai.com/v1/models/gpt-4.1-mini'
-        return httpx.Response(200 if headers['Authorization'] == 'Bearer synthetic-valid' else 401)
+        assert url == 'https://api.openai.com/v1/models'
+        if headers['Authorization'] == 'Bearer synthetic-valid':
+            return httpx.Response(200, json={'data': [{'id': 'gpt-4.1-mini'}]})
+        return httpx.Response(401)
 
     monkeypatch.setattr('httpx.get', check_model)
     invalid = client.post('/settings/connect', json=dict(model_provider='openai', openai_api_key='synthetic-rejected'))
@@ -202,9 +204,9 @@ def test_gemini_connects_without_generation_and_gets_its_own_price_defaults(work
     client.patch('/settings', json={'model_provider': 'openai', 'input_rate': 6, 'output_rate': 12})
 
     def check_model(url, *, headers, timeout):
-        assert url == 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite'
+        assert url == 'https://generativelanguage.googleapis.com/v1beta/models'
         assert headers == {'x-goog-api-key': 'synthetic-gemini'}
-        return httpx.Response(200)
+        return httpx.Response(200, json={'models': [{'name': 'models/gemini-3.1-flash-lite'}]})
 
     monkeypatch.setattr('httpx.get', check_model)
     result = client.post('/settings/connect', json={'model_provider': 'gemini', 'gemini_api_key': 'synthetic-gemini'})

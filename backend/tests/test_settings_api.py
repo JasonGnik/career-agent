@@ -1,6 +1,7 @@
 import json
 from urllib.parse import parse_qs, urlsplit
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -133,11 +134,11 @@ def test_environment_controls_live_mode_and_model_pricing(client, monkeypatch):
     (200, 'ok'), (401, 'invalid_key'), (403, 'model_access'), (429, 'rate_limit'), (None, 'network'),
 ])
 def test_check_unsaved_key_has_no_side_effects(client, monkeypatch, tmp_path, status, expected):
-    import httpx
-
     def check(url, *, headers, timeout):
-        assert url == 'https://api.anthropic.com/v1/models/claude-haiku-5-5'
-        assert headers['x-api-key'] == 'synthetic-private'
+        assert url == 'https://api.anthropic.com/v1/models'
+        assert headers == {'x-api-key': 'synthetic-private', 'anthropic-version': '2023-06-01'}
+        if status == 200:
+            return httpx.Response(200, json={'data': [{'id': 'claude-haiku-5-5'}]})
         if not status:
             raise httpx.ConnectTimeout('synthetic-private')
         return httpx.Response(status, text='synthetic-private')
@@ -146,6 +147,53 @@ def test_check_unsaved_key_has_no_side_effects(client, monkeypatch, tmp_path, st
     response = client.post('/settings/test', json={'anthropic_api_key': 'synthetic-private'})
     assert response.json()['code'] == expected and response.json()['ok'] == (status == 200)
     assert 'synthetic-private' not in response.text and not (tmp_path / 'provider.json').exists()
+
+
+@pytest.mark.parametrize(('provider', 'status', 'error', 'expected'), [
+    ('anthropic', 200, {}, 'provider_error'),
+    ('anthropic', 401, {}, 'invalid_key'),
+    ('anthropic', 402, {'type': 'billing_error'}, 'no_credits'),
+    ('anthropic', 400, {'message': 'Your credit balance is too low'}, 'no_credits'),
+    ('openai', 429, {'code': 'insufficient_quota'}, 'no_credits'),
+    ('openai', 429, {'code': 'rate_limit_exceeded'}, 'rate_limit'),
+    ('gemini', 400, {'status': 'INVALID_ARGUMENT'}, 'invalid_key'),
+    ('gemini', 403, {'details': [{'reason': 'BILLING_DISABLED'}]}, 'no_credits'),
+    ('gemini', 503, {}, 'provider_error'),
+    ('openai', None, {}, 'network'),
+])
+def test_rejected_replacement_preserves_settings(client, monkeypatch, tmp_path, caplog,
+                                                provider, status, error, expected):
+    def check(url, *, headers, timeout):
+        if status is None:
+            raise httpx.ConnectTimeout('synthetic-private')
+        return httpx.Response(status, json={'error': error, 'debug': 'synthetic-private'})
+
+    monkeypatch.setattr(httpx, 'get', check)
+    key = f'{provider}_api_key'
+    assert client.patch('/settings', json={key: 'old-key', 'model_provider': provider}).is_success
+    path = tmp_path / 'provider.json'
+    before = path.read_bytes()
+    changes = {key: 'synthetic-private', 'model_provider': provider}
+    result = client.post('/settings/test', json=changes)
+    assert result.json()['code'] == expected
+    rejected = client.post('/settings/connect', json=changes)
+    assert rejected.status_code == 409
+    assert rejected.json()['detail'] == result.json()['message']
+    assert 'synthetic-private' not in result.text + rejected.text + caplog.text
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(('status', 'expected'), [(200, 'ok'), (404, 'model_access')])
+def test_model_missing_from_first_page_is_checked_directly(client, monkeypatch, status, expected):
+    def check(url, *, headers, timeout):
+        if url == 'https://api.anthropic.com/v1/models':
+            return httpx.Response(200, json={'data': [{'id': 'another-model'}], 'has_more': True})
+        assert url == 'https://api.anthropic.com/v1/models/claude-haiku-5-5'
+        return httpx.Response(status)
+
+    monkeypatch.setattr(httpx, 'get', check)
+    response = client.post('/settings/test', json={'anthropic_api_key': 'synthetic-key'})
+    assert response.json()['code'] == expected
 
 
 def test_codex_detection_authentication_and_switching(client, monkeypatch):
