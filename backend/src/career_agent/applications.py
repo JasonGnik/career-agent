@@ -415,6 +415,7 @@ def list_applications(store, scope):
 
 
 def tracker_history(store, scope):
+    from .receipts import receipt_summaries
     from .google_tools import GoogleTools
 
     rows = list_applications(store, scope)
@@ -432,7 +433,8 @@ def tracker_history(store, scope):
             item['events'].append(entry)
         applications.append(item)
     gmail_connected = GoogleTools(store.app_path.parent).status(refresh=False)['connected']
-    return dict(applications=applications, application_tracker=tracker_summary(store, scope, rows=rows),
+    return dict(applications=applications, receipts=receipt_summaries(store, scope),
+                application_tracker=tracker_summary(store, scope, rows=rows),
                 gmail_connected=gmail_connected)
 
 

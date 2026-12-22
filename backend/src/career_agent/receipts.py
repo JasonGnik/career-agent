@@ -52,3 +52,14 @@ def save_receipt(db, scope, card, result, status, shot):
                    attachments=attachments, attachment_mode=result.get('attachment_mode'),
                    screenshot=screenshot, flags=[])
     db.execute('INSERT INTO records VALUES (?,?,?,?,?)', (scope, KIND, attempt, json.dumps(receipt), finished))
+
+
+def receipt_summaries(store, scope):
+    with store.db() as db:
+        rows = db.execute("""SELECT id, created_at AS finished_at,
+            json_extract(payload,'$.application_id') AS application_id,
+            json_extract(payload,'$.company') AS company, json_extract(payload,'$.role') AS role,
+            json_extract(payload,'$.mode') AS mode, json_extract(payload,'$.final_status') AS final_status,
+            json_array_length(payload,'$.flags') AS flag_count
+            FROM records WHERE scope=? AND kind=? ORDER BY created_at DESC""", (scope, KIND))
+        return [dict(row) for row in rows]
