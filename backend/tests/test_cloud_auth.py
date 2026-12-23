@@ -68,3 +68,36 @@ def test_invalid_code():
     cloud = Supabase('https://example.test', 'fixture', httpx.MockTransport(lambda _: httpx.Response(400)))
     with pytest.raises(HTTPException, match='Google sign-in expired'):
         asyncio.run(cloud.authenticate('google', PKCE))
+
+
+RESET = dict(name='daisy@example.test', code='012345', password='new password')
+
+
+@pytest.mark.parametrize('changes', [
+    {'name': 'no-address'}, {'code': 123456}, {'code': '１２３４５６'}, {'code': '12345'},
+    {'code': '12345678901'}, {'password': 'too short'}, {'password': 'a' * 257},
+])
+def test_invalid_reset_does_not_consume_code(changes):
+    cloud = Supabase('https://example.test', 'fixture', httpx.MockTransport(lambda _: pytest.fail('unexpected exchange')))
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(cloud.authenticate('reset', RESET | changes))
+    assert error.value.status_code == 400
+
+
+@pytest.mark.parametrize('status, code, expected', [
+    (200, '', 200), (404, 'user_not_found', 200), (422, 'user_not_found', 200),
+    (429, 'over_email_send_rate_limit', 200), (429, 'over_request_rate_limit', 429), (500, '', 503),
+])
+def test_request_code_does_not_identify_accounts(status, code, expected):
+    def upstream(req):
+        assert req.method == 'POST' and req.url.path == '/auth/v1/recover'
+        assert json.loads(req.content) == {'email': RESET['name']}
+        return httpx.Response(status, json={'error_code': code})
+
+    cloud = Supabase('https://example.test', 'fixture', httpx.MockTransport(upstream))
+    if expected == 200:
+        assert asyncio.run(cloud.request_code(RESET['name'])) is None
+    else:
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(cloud.request_code(RESET['name']))
+        assert error.value.status_code == expected
