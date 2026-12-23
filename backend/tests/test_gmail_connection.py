@@ -153,9 +153,10 @@ def test_worker_finds_recent_receipt_on_original_tracker_row(tmp_path, monkeypat
     assert opened.count('receipt') == 1
     rows = TestClient(app).get('/applications/history').json()['applications']
     target, control = ({row['id']: row for row in rows}[key] for key in ('target', 'control'))
-    assert target['status'] == control['status'] == 'submitted'
+    assert target['status'] == 'submitted'
+    assert control['status'] == 'interview'
     assert target['submitted_at'] == sent
     assert [event['origin'] for event in target['events']] == [None, 'gmail']
-    assert len(control['events']) == 1
+    assert [event['origin'] for event in control['events']] == [None, 'gmail']
     receipt = store.get(LOCAL_SCOPE, 'application', 'target')['events'][1]['evidence']
     assert receipt['classification'] == 'confirmation' and receipt['message_id'] == 'receipt'

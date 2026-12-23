@@ -130,3 +130,16 @@ test('source labels identify the recorded mail provider when available', () => {
   mail.events[0].evidence = { kind: 'gmail', text: 'Invitation to interview' };
   assert.equal(trackerRows([mail])[0].source, 'Gmail');
 });
+
+test('Gmail confirmations and views stay in Applied without hiding later outcomes', () => {
+  const mail = application('mail', 'submitted', ['submitted']);
+  const event = mail.events[0];
+  for (const [classification, label] of [['confirmation', 'Confirmed'], ['application_viewed', 'Viewed']]) {
+    event.evidence = { kind: 'gmail', classification };
+    const [row] = trackerRows([mail]);
+    assert.equal(row.status, 'Applied');
+    assert.equal(row.label, label);
+  }
+  mail.status = event.status = 'interview';
+  assert.equal(trackerRows([mail])[0].label, 'Interview');
+});
