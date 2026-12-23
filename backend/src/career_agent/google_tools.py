@@ -129,17 +129,15 @@ def replacement_requests(doc, text):
 def classify_application_message(content):
     """Classify untrusted text locally. Only fixed status labels leave the reader."""
     content = ' '.join(content.casefold().replace('’', "'").split())
+    outcome = re.sub(r'\bif\b[^.!?]*', '', content)
     if re.search(r"\b(?:(?:not|won't) (?:be )?(?:mov(?:e|ing) forward|proceed(?:ing)? with)|will not be proceeding"
                  r'|(?:decided|chosen|decision) not to (?:move forward|proceed)'
                  r'|(?:pursuing|selected|proceed with|moving forward with) (?:another|other) candidate'
                  r'|application (?:was unsuccessful|has been rejected|was not selected)'
-                 r'|did not select your application|you were not selected)', content):
+                 r'|did not select your application|you were not selected)', outcome):
         return 'rejection'
-    for sentence in re.split(r'[.!?]', content):
-        if re.search(r"\bif (?:you(?: are|'re) )?(?:selected|shortlisted)\b", sentence):
-            continue
-        if re.search(r'\b(?:invite|invitation|schedule|arrange).{0,100}interview\b|\binterview (?:invitation|request)', sentence):
-            return 'interview_invite'
+    if re.search(r'\b(?:invite|invitation|schedule|arrange)[^.!?]{0,100}interview\b|\binterview (?:invitation|request)', outcome):
+        return 'interview_invite'
     if re.search(r'\bapplication (?:was |has been )?viewed\b|\bviewed your application\b', content):
         return 'application_viewed'
     if re.search(r'\b(?:received your application|application (?:was |has been )?(?:received|sent to)'

@@ -174,7 +174,7 @@ def tracked_application(store, key, company='Example Co', title='Project Coordin
     ('no-reply@greenhouse-mail.io', 'Thank you for applying to Example Co!',
      'We have received your application for Project Coordinator.', 'confirmation', 'submitted'),
     ('no-reply@hire.lever.co', 'Your application to Example Co',
-     'Thanks for applying to the Project Coordinator position.', 'confirmation', 'submitted'),
+     'Thanks for applying to the Project Coordinator position. If we do not move forward, we will notify you.', 'confirmation', 'submitted'),
     ('notifications@ashbyhq.com', 'Interview invitation • Example Co',
      'Please choose a time to meet our team for the Project Coordinator role.', 'interview_invite', 'interview'),
     ('example@myworkday.com', 'Update on your application at Example Co',
