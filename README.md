@@ -8,7 +8,9 @@ and check open-ended answers from your profile and the posting. Review the
 result before you approve the application.
 
 Finder searches Freehire and reads public employer boards without a search key.
-LinkedIn browser search and Easy Apply are disabled. With your permission,
+LinkedIn browser search and automated Easy Apply are disabled. You can
+[attach a PDF on an open Easy Apply form](linkedin-upload/README.md)
+with the optional Chrome extension. With your permission,
 the applying agent can read Gmail for verification codes during manual approval.
 The tracking tool reads scoped mail to classify interview invitations, rejections,
 confirmations and other updates. It treats mail as untrusted data and returns
