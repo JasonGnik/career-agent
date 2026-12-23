@@ -16,7 +16,7 @@ const filters = ['All', 'Applied', 'Interview', 'Offer', 'Rejected'] as const;
 const formatDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
 
 type TrackerState = AppState & { receipts?: Summary[]; application_tracker?: { no_response?: number }; gmail_connected?: boolean };
-type SyncResult = { updated: number; skipped: number; unmatched: string[]; truncated: boolean };
+type SyncResult = { connected?: number; updated: number; skipped: number; unmatched: string[]; truncated: boolean };
 type Mark = (row: TrackerRow, outcome: string) => void;
 
 function Outcome({ row, mark, busy }: { row: TrackerRow; mark: Mark; busy: boolean }) {
@@ -74,8 +74,8 @@ function ApplicationList({ rows, mark, busy, findRecruiter, receipts, open }: {
 }
 
 export default function TrackerPage() {
-  const { lookups, findRecruiter, recruiterDialog, busy: finding } = useRecruiterLookups();
   const [history, setHistory] = useState<TrackerState>();
+  const { lookups, refreshLookups, findRecruiter, recruiterDialog, busy: finding } = useRecruiterLookups(history?.gmail_connected);
   const [selected, select] = useState<Summary>();
   const receipts = history?.receipts ?? [];
   const [phase, setPhase] = useState<'idle' | 'saving' | 'refreshing'>('idle');
@@ -100,7 +100,9 @@ export default function TrackerPage() {
         setNotice(`${row.company} · ${outcome} recorded`);
       } else {
         const result = await api<SyncResult>('/applications/sync-gmail', { method: 'POST' });
+        refreshLookups();
         setNotice(`Gmail · ${result.updated} recorded · ${result.unmatched.length} unmatched · ${result.skipped} skipped`
+          + (result.connected ? ` · ${result.connected} new ${result.connected === 1 ? 'connection' : 'connections'}` : '')
           + (result.truncated ? ' · Only the latest results were checked.' : ''));
       }
     } catch (cause) {
@@ -145,7 +147,7 @@ export default function TrackerPage() {
       {recruiterDialog}
       {selected && <ReceiptPanel item={selected} close={() => select(undefined)} refresh={() => setAttempt(v => v + 1)} />}
       <CommandBar current="Tracker">
-        {history?.gmail_connected && !!rows?.length &&
+        {history?.gmail_connected && (!!rows?.length || lookups.some(row => row.contacts.length)) &&
           <button className="tracker-sync" disabled={busy} onClick={() => void update()}>Sync Gmail</button>}
       </CommandBar>
       <main className="tracker-main" id="main-content">

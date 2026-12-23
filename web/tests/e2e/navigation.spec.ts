@@ -186,3 +186,30 @@ test('Tracker starts recruiter lookup for the selected application and explains 
   await expect(dialog.getByRole('link', {name: 'Monid settings'})).toHaveAttribute('href', '/settings#monid');
   expect(writes).toEqual([]);
 });
+
+test('Gmail sync shows a new LinkedIn connection and preserves the draft without a submission', async ({ page }) => {
+  let connected = false;
+  await page.route('**/api/applications/history', route => route.fulfill({ json: {
+    gmail_connected: true, applications: [],
+  } }));
+  await page.route('**/api/recruiters', route => route.fulfill({ json: [{
+    job_id: '1', company: 'Example Studio', job_title: 'Designer', status: 'found', shared_background: [],
+    contacts: [{ name: 'Alex Example', title: 'Recruiter', kind: 'recruiter', confidence: 'likely',
+      linkedin_url: 'https://www.linkedin.com/in/alex-example', evidence: [], draft: 'Hello Alex',
+      connected_at: connected ? '2026-12-22T02:00:00Z' : undefined }],
+  }] }));
+  await page.route('**/api/applications/sync-gmail', route => {
+    connected = true;
+    return route.fulfill({ json: { connected: 1, updated: 0, skipped: 0, unmatched: [], truncated: false } });
+  });
+  await page.goto('/tracker');
+  const summary = page.locator('.tracked-recruiters summary');
+  await expect(summary).toContainText('1 match');
+  await summary.click();
+  const draft = page.getByLabel('Draft for Alex Example');
+  await draft.fill('Thanks for connecting!');
+  await page.getByRole('button', { name: 'Sync Gmail' }).click();
+  await expect(summary).toContainText('Connected Dec 21');
+  await expect(page.getByText('Next, message them')).toBeVisible();
+  await expect(draft).toHaveValue('Thanks for connecting!');
+});

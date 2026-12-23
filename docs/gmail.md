@@ -4,7 +4,9 @@ Open **Settings → Gmail** or **Career interview → Model and search → Gmail
 
 Tracker matches mail to a submitted job by company and role. If several jobs match, it leaves them alone. **Confirmed** and **Viewed** stay under **Applied**. An interview invitation moves the job to **Interview** and a rejection moves it to **Rejected**.
 
-Google grants permission to read the mailbox. Career Agent searches for application updates, Greenhouse verification codes, and Workday activation links. The direct connection processes messages on the computer running Career Agent. The Tracker keeps status labels, receipt times, and message IDs. Career Agent uses read-only Gmail calls.
+Under **Recruiter outreach**, expand a job to see who connected and when. Use **Copy draft** to take the message to LinkedIn. You send it yourself. Tracker matches an accepted invitation to a saved LinkedIn profile or a unique name and company. **Sync Gmail** checks up to 50 matching LinkedIn notifications from the past 90 days, even before your first submission.
+
+Google grants permission to read the mailbox. Career Agent searches for application updates, accepted LinkedIn invitations, Greenhouse verification codes, and Workday activation links. The direct connection processes messages on the computer running Career Agent. The Tracker keeps status labels, receipt times, and message IDs. For connections it stores the saved profile URL and the notification time. Career Agent uses read-only Gmail calls.
 
 ## Setting up Google for a local install
 

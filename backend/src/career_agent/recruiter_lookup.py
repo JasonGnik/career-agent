@@ -15,7 +15,7 @@ from .monid_people import EMAIL, MONID_ORIGIN, PROFILE, SEARCH, MonidError, Moni
 from .profile_facts import profile_facts
 from .profile_projection import application_evidence, usable
 from .recruiter_identity import current_identity, identity, posting_identity, proof
-from .recruiter_ranking import (clean, employer_match, manager_title, profile_person, rank,
+from .recruiter_ranking import (clean, employer_match, linkedin_url, manager_title, profile_person, rank,
                                 search_people, shared_evidence, verified_email)
 from .store import now
 from .tailoring_keywords import extract_keywords
@@ -90,7 +90,11 @@ def enqueue(store, scope, job_id, job, *, db=None, manual=False, company_url='')
             (scope, KIND, job_id, json.dumps(record), record['updated_at'], manual, automatic))
 
 
-def public_lookup(row, settings, connection):
+def connection_dates(store, scope):
+    return {row['id']: row['connected_at'] for row in store.all(scope, 'linkedin_connection')}
+
+
+def public_lookup(row, settings, connection, dates):
     result = {field: row[field] for field in LOOKUP_FIELDS if field in row}
     if 'employer' not in row:
         result.update(status='no_match', contacts=[], shared_background=[],
@@ -98,10 +102,11 @@ def public_lookup(row, settings, connection):
         return result
     if not settings.get('shared_background'):
         result['shared_background'] = []
-    if not settings.get('verify_work_email'):
-        for contact in result['contacts']:
-            if contact.pop('verified_email', None):
-                contact['evidence'] = [line for line in contact['evidence'] if line != EMAIL_PROOF]
+    for contact in result['contacts']:
+        if date := dates.get(linkedin_url(contact['linkedin_url'])):
+            contact['connected_at'] = date
+        if not settings.get('verify_work_email') and contact.pop('verified_email', None):
+            contact['evidence'] = [line for line in contact['evidence'] if line != EMAIL_PROOF]
     if not row.get('manual') and not settings.get('enabled') and row.get('stage'):
         result.update(status='paused', message='Recruiter lookup is turned off.')
     elif row.get('stage') and connection.get('message'):
@@ -112,14 +117,16 @@ def public_lookup(row, settings, connection):
 def lookup_view(store, scope, job_id):
     row = store.get(scope, KIND, str(job_id))
     if row:
-        return public_lookup(row, lookup_preferences(store, scope), store.get(scope, KIND + '_connection', 'status') or {})
+        return public_lookup(row, lookup_preferences(store, scope),
+                             store.get(scope, KIND + '_connection', 'status') or {}, connection_dates(store, scope))
     return None
 
 
 def list_lookups(store, scope):
     settings = lookup_preferences(store, scope)
     connection = store.get(scope, KIND + '_connection', 'status') or {}
-    return [public_lookup(row, settings, connection) for row in store.all(scope, KIND)]
+    dates = connection_dates(store, scope)
+    return [public_lookup(row, settings, connection, dates) for row in store.all(scope, KIND)]
 
 
 class WaitForBudget(Exception):

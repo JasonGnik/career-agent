@@ -104,7 +104,7 @@ export function Gmail({ settings }: { settings: Settings }) {
           {connected ? 'Connected' : 'Not connected'}
         </strong>
       </header>
-      <p>Career Agent reads application emails to find verification codes and track employer replies.</p>
+      <p>Career Agent reads Gmail for verification codes, application updates and accepted LinkedIn invitations.</p>
       {composio
         ? <p>Messages and codes pass through Composio. Gmail access is read-only.</p>
         : <p>Messages are processed on this computer. Google grants read access to your mailbox.</p>}
