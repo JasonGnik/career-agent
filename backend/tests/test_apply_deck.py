@@ -2773,6 +2773,18 @@ def test_changing_years_hides_and_restores_prepared_finder_card(store):
     assert client.get('/apply-deck/1/detail').json()['job']['posting_level'] == assessment
 
 
+def test_review_shows_the_imported_resume_name(store):
+    from career_agent.profile_facts import import_document
+
+    pdf = Path(__file__).parent / 'fixtures/profile/resume.pdf'
+    import_document(store, SCOPE, pdf.read_bytes(), 'My resume.pdf', 'resume')
+    enqueue_prep(store, SCOPE, 1, offline=True)
+    assert tick(store)[0]
+    card = deck(store, SCOPE)['cards'][0]
+    assert card['resume_source_name'] == 'My resume.pdf'
+    assert card['attachments']['resume'] == Path(load_profile(store, SCOPE)[1]['resume']).name
+
+
 def test_review_resume_upload_keeps_greenhouse_slot_and_hash(store):
     client = TestClient(create_app(store.app_path.parent))
     enqueue_prep(store, SCOPE, 1, offline=True)

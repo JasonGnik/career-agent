@@ -127,6 +127,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     if (value === 'work_sample') return 'Selected projects · PDF generated on approval';
     if (value === 'writing_sample') return 'Writing sample · PDF generated on approval';
     if (value === 'cover_letter') return 'Cover letter';
+    if (value === 'resume' && card.resume_source_name) return card.resume_source_name;
     return card.attachments?.[value];
   }
   const showLetter = letterFields.length > 0 || !!card.letter;
@@ -259,7 +260,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     {preparingAnswers && <p className="review-note" role="status">Preparing application answers…</p>}
     {preparation === 'failed' && <p className="review-note" role="alert">Answers couldn’t be prepared. You can enter them now.</p>}
     {waiting && <p className="review-note">Your application tab is open. Answer here to continue.</p>}
-    {publicWorkday && <p className="review-note">Workday questions open after Yes{requiresLive && ' · Enable live submission to continue'}</p>}
+    {publicWorkday && <p className="review-note">{requiresLive ? 'This Workday form requires a live application.' : 'Workday questions open after Yes'}</p>}
     <div className="dossier-body">
       <div aria-hidden={!!panel} inert={!!panel}>
         <Dossier job={card.job}/>
@@ -276,9 +277,13 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
         {panel === 'posting' ? <Posting card={card}/> :
           <section className="graphite-proposal" aria-label="Proposed application">
         {publicWorkday && !isLetter ? <div className="graphite-question">
-          <h2>Workday questions open after Yes</h2>
-          {requiresLive && <p>Enable live submission to start this Workday application.</p>}
-          <p>Yes opens the employer form and fills it with your profile and resume. Any question that needs you returns at the end of this stack.</p>
+          {requiresLive ? <>
+            <h2>This Workday form requires a live application</h2>
+            <p>You can read the posting or move to the next card. Enabling real applications in Settings lets Yes send an application.</p>
+          </> : <>
+            <h2>Workday questions open after Yes</h2>
+            <p>Yes opens the employer form and fills it with your profile and resume. Any question that needs you returns at the end of this stack.</p>
+          </>}
         </div> : isLetter ? <div className="graphite-question">
           <h2>Cover letter</h2>
           <fieldset className="graphite-answer" disabled={busy}>
@@ -315,7 +320,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
             </div> :
             <div className="saved-answer" key={f.id}><div>{f.label || f.id}
               {f.description && <QuestionInstructions description={f.description}/>}</div>
-              <span>{attachmentName(f) || [values[f.id]].flat().map(v =>
+              <span title={f.type === 'file' && values[f.id] === 'resume' ? card.attachments?.resume : undefined}>
+                {attachmentName(f) || [values[f.id]].flat().map(v =>
                 f.options.find(o => o.value === v)?.label ?? v).join(', ')}</span>
               {['text','textarea','date','url','email','phone','number','file'].includes(f.type) &&
                 !letterFields.includes(f.id) && <button type="button" disabled={busy}
@@ -358,7 +364,10 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
         </div>}
         {waiting && <button disabled={busy} onClick={() => decide('later')}>Answer later</button>}
         <Button className="graphite-yes" disabled={!canApprove} data-agent-confirm={live || waiting ? "Continue a live application" : undefined} onClick={approve}>
-          {waiting ? 'Continue application' : live ? 'Yes — Apply' : 'Yes — Dry run'} <kbd aria-hidden="true">Y</kbd></Button>
+          {requiresLive ? 'Dry run unavailable' : <>
+            {waiting ? 'Continue application' : live ? 'Yes — Apply' : 'Yes — Dry run'} <kbd aria-hidden="true">Y</kbd>
+          </>}
+        </Button>
       </div>
     </footer>
   </article>;

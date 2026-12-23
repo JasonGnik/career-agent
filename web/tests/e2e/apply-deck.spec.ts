@@ -236,6 +236,19 @@ test('Workday email verification displays the pause and resumes without a second
   await expect(page.getByRole('heading', {name:'Submitted (0)', exact:true})).toBeVisible();
 });
 
+test('public Workday cards explain why dry runs are unavailable', async ({page}) => {
+  const card: Card = {finder_id: 1, version: 1, status: 'ready', reason: '',
+    job: {company: 'Example Instruments', title: 'Engineer', ats: 'workday', location: 'Remote',
+      url: 'https://example.wd42.myworkdayjobs.com/Careers/job/Engineer_J42'}, form: {fields: []}};
+  await page.route('**/api/apply-deck', route => route.fulfill({json: {
+    cards: [card], counts: {}, cost_usd: 0, unprepared: 0, submit_enabled: false,
+  }}));
+  await page.goto('/apply');
+  await expect(page.getByRole('button', {name: 'Dry run unavailable'})).toBeDisabled();
+  await page.getByRole('button', {name: 'Application answers', exact: true}).click();
+  await expect(page.getByRole('heading', {name: 'This Workday form requires a live application'})).toBeVisible();
+});
+
 test('Workday opens on Yes and returns a question after the remaining cards', async ({page}) => {
   const card:Card = {finder_id:2, version:4, status:'ready', reason:'',
     job:{company:'Example Instruments', title:'Fixture Engineer', location:'Remote', ats:'workday',
