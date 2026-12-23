@@ -281,7 +281,7 @@ def walkthrough(page, store, evidence, flow):
     pace.press('Shift+ArrowRight')
     if flow:
         shot('02-pace')
-    advance('Use this letter', 'Yes, use it')
+    advance('How should we handle cover letters', 'Yes, use it')
     if flow:
         click('Import my letter')
         page.get_by_label('Your letter').fill('Dear Canopy, I’m applying for Designer.\n\nTaylor Placeholder')
