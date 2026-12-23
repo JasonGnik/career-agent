@@ -6,7 +6,7 @@ import { searchPath } from './finder/search-path';
 
 export function Brand() {
   return <Link href="/" className="brand" aria-label="Career Agent home">
-    <span className="brand-mark" aria-hidden="true" />Career Agent
+    <img src="/wordmark-white.svg" alt="Career Agent" width="72" height="34" />
   </Link>;
 }
 

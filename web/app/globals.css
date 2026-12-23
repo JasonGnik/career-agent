@@ -12,15 +12,7 @@ button, summary { cursor: pointer; }
 button:disabled { cursor: default; }
 :focus-visible { outline: 2px solid var(--color-hover); outline-offset: 2px; }
 .top-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; min-height: var(--header-height); padding: 10px var(--gutter); border-bottom: 1px solid var(--color-border); }
-.brand { display: inline-flex; gap: 12px; align-items: center; font-weight: 500; font-size: 15px; white-space: nowrap; text-decoration: none; }
-.brand-mark {
-  width: 17px; height: 17px;
-  border: 1px solid currentColor;
-  display: grid; place-items: center;
-  color: var(--color-muted);
-}
-.brand-mark::before, .brand-mark::after { content: ""; grid-area: 1 / 1; background: currentColor; width: 1px; height: 100%; }
-.brand-mark::after { height: 1px; width: 100%; }
+.brand { display: inline-flex; }
 .bar-context, .home-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; font-size: 13px; }
 .bar-context { color: var(--color-muted); }
 .primary-button { display: inline-flex; align-items: center; justify-content: center; gap: 12px; min-height: 44px; padding: 10px 20px; border: 0; background: var(--color-primary); color: var(--color-on-primary); font-size: 15px; font-weight: 500; text-decoration: none; }

@@ -13,6 +13,13 @@ import './interview/facts.css';
 export const metadata: Metadata = {
   title: 'Career Agent',
   description: 'Your career interview, application review queue, and tracker.',
+  icons: {
+    icon: [
+      { url: '/favicon-16.png', sizes: '16x16', type: 'image/png' },
+      { url: '/favicon-32.png', sizes: '32x32', type: 'image/png' },
+    ],
+    apple: { url: '/apple-touch-icon-180.png', sizes: '180x180' },
+  },
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

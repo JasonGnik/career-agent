@@ -146,7 +146,7 @@ export function AccountGate({ children }: { children: ReactNode }) {
       if (forgot) void sendCode();
       else void authenticate(new FormData(event.currentTarget));
     }}>
-      <span className="brand"><span className="brand-mark" aria-hidden />Career Agent</span>
+      <img src="/wordmark-white.svg" alt="Career Agent" width="112" height="54" />
       <h1>{forgot ? 'Reset password' : reset ? 'Check your email' : actions[action]}</h1>
       {forgot && <p>Enter your account email to get a reset code. If you use Google, go back and choose Continue with Google.</p>}
       {reset && <p>If there's an account for <strong>{name}</strong>, look for a code from Career Agent. Check your spam folder too.</p>}
