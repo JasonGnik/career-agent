@@ -234,6 +234,13 @@ def writable_letter(field):
     return field.type in ('file', 'text', 'textarea') and cover_field(field) and not field.survey and not human_only(field)
 
 
+def selected_letter_answer(policy, field, letter):
+    value = None
+    if policy.wants(field.required):
+        value = 'cover_letter' if field.file_upload else letter or None
+    return standard(value, 'Saved cover letter choice.', 'letter preference')
+
+
 def question_context(field):
     context = normalize(html.unescape(re.sub(r'<[^>]*>', ' ', field.description)))
     if normalize(field.label) in ('time zone', 'timezone') and re.fullmatch(

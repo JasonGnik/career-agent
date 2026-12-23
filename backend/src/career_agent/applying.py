@@ -10,13 +10,14 @@ from urllib.parse import urlsplit
 from .store import ident, now
 from .review_receipt import save_review_receipt
 from .providers import create_provider
+from .letter_policy import get_policy
 from .applications import prepare_application, refresh_application, _original
 from .browser_source import _locked, _connection, BrowserStop
 from .search_policy import linkedin_host
 from .application_approvals import save_review, current_draft, approval_for, claim_approved_attempt
 from .discovery import public_url
 from .application_judgment import assess_questions, normalize, confirmed_equivalent, answers_for_job
-from .application_materials import cover_letter_artifact, writing_attachments
+from .application_materials import cover_letter_artifact, selected_pdf, writing_attachments
 from .ats_schema import parse_posting
 from .ats_forms import read_form
 from .ats_preparation import inspect_ats_review, prepare_ats_page
@@ -187,6 +188,13 @@ def employer_handoff(observation, target, landed_url, job_url, application_url=N
     return destination(landed_url)
 
 
+COVER_LABEL = re.compile(r'cover[\s_-]*letter', re.I)
+
+
+def required_control(control):
+    return control['required'] or control['label'].rstrip().endswith('*')
+
+
 def screening_questions(controls):
     """Required field labels need not be phrased as questions."""
     contact = re.compile(r'^(?:(?:first|last|full|given|family) name|name|e-?mail(?: address)?|phone(?: number)?|mobile(?: number)?|telephone|location(?: \(city\))?|city|state(?:/province)?|country|(?:street )?address(?: line [12])?|zip(?: code)?|postal(?: code)?|linkedin(?: profile| url)?|phone country code)$', re.I)
@@ -205,7 +213,7 @@ def assert_no_upload_error(page,element=None):
 
 
 def pending_document_action(controls,steps,letter_required):
-    for action,done,pattern in [('upload_resume',('upload_resume','reuse_resume'),r'resume|cv'),('upload_cover_letter',('upload_cover_letter','reuse_cover_letter'),r'cover[ _-]?letter')]:
+    for action,done,pattern in [('upload_resume',('upload_resume','reuse_resume'),r'resume|cv'),('upload_cover_letter',('upload_cover_letter','reuse_cover_letter'),COVER_LABEL.pattern)]:
         if action=='upload_cover_letter' and not letter_required:continue
         if any(s['action'] in done for s in steps):continue
         targets=[c for c in controls if c['type']=='file' and re.search(pattern,c['label'],re.I) and not c.get('disabled')]
@@ -292,7 +300,7 @@ def validate_action(action, observation, profile, job_title=None):
     elif kind=='uncheck_follow':
         if target['type']!='checkbox' or not re.match(r'^follow\b',label,re.I): raise ValueError('Only the optional Follow checkbox may be unchecked')
     elif kind=='upload_cover_letter':
-        if not (target['type']=='file' and re.search(r'cover[ _-]?letter',label,re.I) or target['tag']=='button' and re.fullmatch(r'upload cover letter',label,re.I)): raise ValueError('Not an identified cover-letter upload')
+        if not (target['type']=='file' and COVER_LABEL.search(label) or target['tag']=='button' and re.fullmatch(r'upload cover letter',label,re.I)): raise ValueError('Not an identified cover-letter upload')
     elif kind=='upload_resume':
         if not (target['type']=='file' and re.search(r'resume|cv',label,re.I) or target['tag']=='button' and re.fullmatch(r'upload (?:resume|cv)',label,re.I)): raise ValueError('Not an identified resume upload')
     else: raise ValueError('Unsupported action')
@@ -398,7 +406,11 @@ def submit_approved_application(store, scope, job_id, app_id, draft_version):
             if observed != packet['observed_fields']:
                 raise ValueError('Employer controls changed since review')
         else:
-            cover = cover_letter_artifact(store,scope,job_id,draft['writing_run_id'],app['base_resume']['source_id']) if draft['writing_run_id'] else None
+            policy = get_policy(store, scope)
+            if policy.mode == 'legacy':
+                cover = cover_letter_artifact(store,scope,job_id,draft['writing_run_id'],app['base_resume']['source_id']) if draft['writing_run_id'] else None
+            else:
+                cover = selected_pdf(store, policy, job) if draft.get('cover_letter_sha256') else None
             required_cover = cover if any(s['action'] in ('upload_cover_letter','reuse_cover_letter') for s in steps) else None
             _, fields, target = inspect_review(page, observation, job, profile, app['base_resume']['original_file'],
                                                steps, application_url, required_cover)
@@ -522,8 +534,12 @@ def execute_application(store,scope,job_id,*,provider_factory=create_provider,ma
         current=store.get(scope,'document',doc['id'])
         if not current or current.get('text')!=doc.get('text') or _original(store,current)!=_original(store,doc): raise ValueError('Frozen original resume changed')
     writer_files = writing_attachments(store, scope, job_id, writing_run_id, doc['id']) if writing_run_id and posting else {}
-    cover = writer_files.get('cover_letter') if posting else (
-        cover_letter_artifact(store,scope,job_id,writing_run_id,doc['id']) if writing_run_id else None)
+    policy = get_policy(store, scope)
+    if policy.mode == 'legacy':
+        cover = writer_files.get('cover_letter') if posting else (
+            cover_letter_artifact(store,scope,job_id,writing_run_id,doc['id']) if writing_run_id else None)
+    else:
+        cover = None
     app=prepare_application(store,scope,job_id,doc['id'])
     if app['job_id'] != job_id:
         raise ValueError('This posting belongs to another saved application')
@@ -573,11 +589,15 @@ def execute_application(store,scope,job_id,*,provider_factory=create_provider,ma
             browser=p.chromium.connect_over_cdp(connection['endpoint'],timeout=10000,no_defaults=True)
             context=browser.contexts[0]
             page=next((t for t in reversed(context.pages) if same_job(t.url,start_url)),None)
+            checkpoint=store.get(scope,'application_checkpoint',app['id']) or {}
+            if not posting and checkpoint and checkpoint.get('letter_revision') != policy.revision:
+                restart = True
             if restart and page is not None:
                 page.close()
                 page=None
                 store.event(scope,rid,'application_restarted',{'job_id':job_id,'new_page':True,'previous_page_closed':True})
-            checkpoint=store.get(scope,'application_checkpoint',app['id']) or {}
+            if restart:
+                checkpoint = {}
             if not restart and checkpoint.get('resume_sha256')==_original(store,doc)['sha256'] and checkpoint.get('cover_letter_sha256')==(cover['sha256'] if cover else None) and checkpoint.get('browser_pid')==connection.get('pid'):
                 resumed=next((t for t in reversed(context.pages) if t.url==checkpoint.get('page_url')),None)
                 if resumed is not None and same_job(resumed.url,start_url):
@@ -601,7 +621,7 @@ def execute_application(store,scope,job_id,*,provider_factory=create_provider,ma
                 if not reuse and not posting: page.goto(start_url,wait_until='domcontentloaded',timeout=25000)
                 page.bring_to_front()  # Safe: this harness requires headless mode; activates only a virtual tab.
                 messages=[];failures=0;last_outcome=None;assessed=set();judgments={};navigation_visits={}
-                letter_field_seen=checkpoint.get('cover_letter_field_seen', False)
+                letter_field_seen=policy.mode == 'legacy' and checkpoint.get('cover_letter_field_seen', False)
                 for turn in range(max_turns):
                     if time.monotonic()-start>max_seconds: break
                     if posting is None and application_url and same_job(application_url, page.url):
@@ -620,7 +640,22 @@ def execute_application(store,scope,job_id,*,provider_factory=create_provider,ma
                         try: page.wait_for_function('() => ('+OBSERVE+')().controls.length>0',timeout=12000,polling=200)
                         except Exception: pass
                         observation=inspect_application(page,OBSERVE)
-                    letter_field_seen = letter_field_seen or any(re.search(r'cover[ _-]?letter', c.get('label',''), re.I) for c in observation['controls'])
+                    letter_controls = [c for c in observation['controls'] if COVER_LABEL.search(c['label'])]
+                    if policy.mode == 'legacy':
+                        letter_field_seen = letter_field_seen or bool(letter_controls)
+                    else:
+                        if get_policy(store, scope).revision != policy.revision:
+                            raise ValueError('Cover letter settings changed. Prepare this form again.')
+                        letter_field_seen = letter_field_seen or any(
+                            c['type'] == 'file' and policy.wants(required_control(c)) for c in letter_controls)
+                        if letter_field_seen and not cover:
+                            cover = selected_pdf(store, policy, job)
+                        profile['answers'] = {q: a for q, a in profile['answers'].items()
+                                              if not COVER_LABEL.search(q)}
+                        for c in letter_controls:
+                            if (c['type'] in ('text', 'textarea') and policy.mode == 'text'
+                                    and policy.wants(required_control(c))):
+                                profile['answers'][c['label']] = policy.render(job)
                     letter_required = bool(cover and letter_field_seen)
                     handoff = required_handoff(observation)
                     if handoff:
@@ -652,7 +687,7 @@ def execute_application(store,scope,job_id,*,provider_factory=create_provider,ma
                             if prior_upload:
                                 steps.append({'action':'reuse_resume','label':'Original resume still attached','source_run_id':prior_upload['id'],'sha256':original['sha256']})
                                 store.event(scope,rid,'attachment_reused',{'source_run_id':prior_upload['id'],'document_id':doc['id'],'sha256':original['sha256'],'browser_pid':connection['pid'],'same_browser_session':True})
-                    if cover and not any(s['action'] in ('upload_cover_letter','reuse_cover_letter') for s in steps):
+                    if cover and letter_required and not any(s['action'] in ('upload_cover_letter','reuse_cover_letter') for s in steps):
                         attached=page.locator('.file-upload__filename').all_inner_texts()
                         if cover['filename'] in attached:
                             session_started=(root/'connection.json').stat().st_mtime
@@ -660,7 +695,7 @@ def execute_application(store,scope,job_id,*,provider_factory=create_provider,ma
                             if prior_letter:
                                 steps.append({'action':'reuse_cover_letter','label':'Exact edited cover letter still attached','source_run_id':prior_letter['id'],'sha256':cover['sha256']})
                                 store.event(scope,rid,'cover_letter_reused',{'source_run_id':prior_letter['id'],'sha256':cover['sha256'],'same_browser_session':True})
-                    store.put(scope,'application_checkpoint',app['id'],{'job_id':job_id,'run_id':rid,'page_url':page.url,'resume_id':doc['id'],'resume_sha256':_original(store,doc)['sha256'],'cover_letter_sha256':cover['sha256'] if cover else None,'cover_letter_field_seen':letter_field_seen,'steps':steps[-40:],'updated_at':now(),'restart':restart,'browser_pid':connection.get('pid')})
+                    store.put(scope,'application_checkpoint',app['id'],{'job_id':job_id,'run_id':rid,'page_url':page.url,'resume_id':doc['id'],'resume_sha256':_original(store,doc)['sha256'],'cover_letter_sha256':cover['sha256'] if cover else None,'letter_revision':policy.revision,'cover_letter_field_seen':letter_field_seen,'steps':steps[-40:],'updated_at':now(),'restart':restart,'browser_pid':connection.get('pid')})
                     store.event(scope,rid,'browser_observation',observation)
                     store.event(scope,rid,'application_tool_result',{'tool':'inspect_application','state_id':observation['state_id'],'validation_errors':observation['validation_errors'],'missing_required':observation['missing_required'],'pending_uploads':observation['pending_uploads']})
                     privacy_approval=store.get(scope,'application_privacy_authorization',job_id)
@@ -697,6 +732,8 @@ def execute_application(store,scope,job_id,*,provider_factory=create_provider,ma
                         if matches: confirmed_fields.append({'question':q,'answer':a,'verified_on_page':True})
                         else: pending_answer_targets.append({'target':c['index'],'question':c['label'],'answer':a})
                     questions=screening_questions(observation['controls'])
+                    if policy.mode != 'legacy':
+                        questions = [q for q in questions if not COVER_LABEL.search(q)]
                     for q in questions:
                         if q not in profile['answers']:
                             equivalent=confirmed_equivalent(profile,q,job)
@@ -709,7 +746,7 @@ def execute_application(store,scope,job_id,*,provider_factory=create_provider,ma
                     if unknown and not uploads_pending:
                         offered=screening_options(page,observation,unknown)
                         store.event(scope,rid,'screening_options_read',{'options':offered})
-                        for judgment in assess_questions(store,scope,rid,judgment_provider,doc,unknown,job_id=job_id,question_options=offered,job_context=application_job_context(job),cover_letter=(next((r for r in store.runs(scope) if r['id']==writing_run_id),{}).get('writing_report',{}).get('cover_letter_text') if writing_run_id else None)):
+                        for judgment in assess_questions(store,scope,rid,judgment_provider,doc,unknown,job_id=job_id,question_options=offered,job_context=application_job_context(job),cover_letter=(next((r for r in store.runs(scope) if r['id']==writing_run_id),{}).get('writing_report',{}).get('cover_letter_text') if writing_run_id and policy.mode == 'legacy' else None)):
                             q=judgment['question'];assessed.add(normalize(q));judgments[q]=judgment
                             if judgment['status']=='supported': profile['answers'][q]=judgment['answer']
                     pending=[j for q,j in judgments.items() if q in questions and j['status']=='ask_user']
@@ -724,16 +761,25 @@ def execute_application(store,scope,job_id,*,provider_factory=create_provider,ma
                         if target and not profile_corrections and not pending_answer_targets:
                             save_review(store, scope, app, page_url=review['url'], fields=fields,
                                         answers=profile['answers'], source_answers=source_answers, judgments=judgments,
-                                        cover=cover, steps=steps, run_id=rid,
+                                        cover=cover,
+                                        steps=steps, run_id=rid,
+                                        letter_revision=policy.revision,
                                         browser_pid=connection['pid'])
                             report={'status':'ready_for_review','reason':'Review this application in Applications.',
                                     'missing_details':[]}
                             break
                     except ValueError as exc:
                         submission_readiness['reason']=str(exc)
-                    messages=[{'role':'user','content':json.dumps({'submission_authorized':False,'submission_readiness':submission_readiness,'profile_fields_to_correct':profile_corrections,'supported_answer_targets':pending_answer_targets,'job':{'title':job['title'],'company':job['company']},'available_profile_keys':[k for k,v in profile.items() if v], 'verified_question_answers':{q:a for q,a in profile.get('answers',{}).items() if normalize(q) in {normalize(c['label']) for c in observation['controls']}},'answer_assessments':judgments,'answers_already_verified_on_page':confirmed_fields,'original_resume_available':True,'cover_letter_available':bool(cover),'next_priority':'Upload supplied documents before assessing screening questions' if uploads_pending else 'Complete supported answers','page':observation,'turns_remaining':max_turns-turn,'verified_phone_country':profile.get('phone_country'),'verified_phone_country_code':profile.get('phone_country_code'),'completed_actions':steps[-15:],'previous_outcome':last_outcome})}]
+                    letter_target = None
+                    visible_answers = profile['answers']
+                    if policy.mode != 'legacy':
+                        visible_answers = {q: a for q, a in visible_answers.items() if not COVER_LABEL.search(q)}
+                        confirmed_fields = [f for f in confirmed_fields if not COVER_LABEL.search(f['question'])]
+                        letter_target = next((a for a in pending_answer_targets if COVER_LABEL.search(a['question'])), None)
+                        pending_answer_targets = [a for a in pending_answer_targets if not COVER_LABEL.search(a['question'])]
+                    messages=[{'role':'user','content':json.dumps({'submission_authorized':False,'submission_readiness':submission_readiness,'profile_fields_to_correct':profile_corrections,'supported_answer_targets':pending_answer_targets,'job':{'title':job['title'],'company':job['company']},'available_profile_keys':[k for k,v in profile.items() if v], 'verified_question_answers':{q:a for q,a in visible_answers.items() if normalize(q) in {normalize(c['label']) for c in observation['controls']}},'answer_assessments':judgments,'answers_already_verified_on_page':confirmed_fields,'original_resume_available':True,'cover_letter_available':bool(cover and policy.mode == 'legacy'),'next_priority':'Upload supplied documents before assessing screening questions' if uploads_pending else 'Complete supported answers','page':observation,'turns_remaining':max_turns-turn,'verified_phone_country':profile.get('phone_country'),'verified_phone_country_code':profile.get('phone_country_code'),'completed_actions':steps[-15:],'previous_outcome':last_outcome})}]
                     turn_tool=copy.deepcopy(tool)
-                    if pending_answer_targets and not uploads_pending:
+                    if pending_answer_targets and not uploads_pending and not letter_target:
                         turn_tool['input_schema']['properties']['action']['enum']=['answer_question','finish']
                         turn_tool['input_schema']['properties']['target']['enum']=[x['target'] for x in pending_answer_targets]+[-1]
                         turn_tool['description']='Complete one of supported_answer_targets using its exact target index, or stop with a concrete blocker.'
@@ -745,10 +791,16 @@ def execute_application(store,scope,job_id,*,provider_factory=create_provider,ma
                     automatic_action = None
                     if document_action:
                         automatic_action=document_action
+                    elif letter_target:
+                        automatic_action = {'action': 'answer_question', 'target': letter_target['target'],
+                                            'reason': 'Enter the saved cover letter.'}
                     elif pending_answer_targets and not uploads_pending:
                         automatic_action={'action':'answer_question','target':pending_answer_targets[0]['target'],'reason':'Enter the exact evidence-backed answer at its validated field/option.'}
                     elif review_control:
                         automatic_action={'action':'click','target':review_control['index'],'reason':'All observed required answers and supplied documents are complete; open final review.'}
+                    allowed = turn_tool['input_schema']['properties']['action']['enum']
+                    if policy.mode != 'legacy' and not automatic_action and 'upload_cover_letter' in allowed:
+                        allowed.remove('upload_cover_letter')
                     offered_tools=model_tools(turn_tool)
                     if automatic_action:
                         from types import SimpleNamespace
@@ -849,7 +901,15 @@ def execute_application(store,scope,job_id,*,provider_factory=create_provider,ma
                         elif kind=='uncheck_follow': uncheck_follow(page,target)
                         elif kind=='upload_cover_letter':
                             if not cover: raise ValueError('No cover letter selected for this run')
-                            verified=cover_letter_artifact(store,scope,job_id,writing_run_id,doc['id'])
+                            if policy.mode == 'legacy':
+                                verified=cover_letter_artifact(store,scope,job_id,writing_run_id,doc['id'])
+                            else:
+                                if (policy.revision != get_policy(store, scope).revision or target['type'] != 'file'
+                                        or not policy.wants(required_control(target))):
+                                    raise ValueError('Cover letter not selected for this field')
+                                verified = cover
+                                if hashlib.sha256(Path(verified['path']).read_bytes()).hexdigest() != verified['sha256']:
+                                    raise ValueError('Selected cover letter changed')
                             if target['type']=='file': locator.set_input_files(verified['path'],timeout=10000)
                             else:
                                 with page.expect_file_chooser(timeout=8000) as chooser:

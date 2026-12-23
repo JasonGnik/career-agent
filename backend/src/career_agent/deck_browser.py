@@ -25,7 +25,7 @@ HANDOFF = re.compile(r'(?:sign|log) in to (?:apply|continue)|create an account t
 
 # Letter answers whose pasted-text twin is redundant once the same letter PDF is attached.
 LETTER_REASONS = ('Generated cover letter.', 'Reviewed letter.', 'Candidate template with selected proof point.',
-                  'Candidate cover letter template.')
+                  'Candidate cover letter template.', 'Saved cover letter choice.')
 
 DRY_RUN_RESUME = """Alex Example
 alex@example.invalid | +1 312-555-0142 | Chicago, IL
@@ -256,7 +256,7 @@ def submission_confirmed(form, text, company, url):
 
 
 def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized=False, verify_schema=None,
-                  data_dir=None, automatic=False, before_submit=None, event=None):
+                  data_dir=None, automatic=False, before_submit=None, event=None, offline=False):
     if form.ats == 'workday':
         raise ValueError('Workday requires the signed-in wizard.')
     screenshot = Path(screenshot)
@@ -278,7 +278,14 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
     placeholders = dry_run_placeholder_files()
     with TemporaryDirectory(dir=screenshot.parent) as folder, sync_playwright() as pw:
         if not can_submit:
+            fixture_letter = (offline and placeholders and urlsplit(browser_url).hostname == '127.0.0.1'
+                              and 'cover_letter' in files and any(draft.answers[key].source == 'letter preference'
+                              and draft.answers[key].value == 'cover_letter' for key in uploads))
+            originals, approved = files, hashes
             draft, files, hashes = dry_run_attachments(form, draft, Path(folder), placeholders)
+            if fixture_letter:
+                files['cover_letter'] = originals['cover_letter']
+                hashes['cover_letter'] = approved['cover_letter']
         result['attachment_mode'] = 'original' if can_submit else ('placeholder' if placeholders else 'skipped')
         browser, context = open_browser(pw, live=can_submit)
         if context is None:

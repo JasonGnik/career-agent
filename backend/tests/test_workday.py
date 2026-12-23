@@ -684,3 +684,35 @@ def test_workday_upload_uses_the_exact_card_letter(tmp_path, store):
         assert not gaps and rows[0]['status'] == 'filled'
         assert rows[0]['sha256'] == hashlib.sha256(bytes(uploaded)).hexdigest()
         browser.close()
+
+
+def test_workday_required_blank_letter_reaches_fixture_unchanged(store, monkeypatch):
+    from contextlib import contextmanager
+
+    from career_agent.letter_policy import LetterChoice, save_choice
+
+    policy = save_choice(store, SCOPE, LetterChoice(mode='blank'))
+    upload = """if(n===1) {
+      root.insertAdjacentHTML('beforeend',input('coverLetter','Cover letter','file'));
+      const file = root.querySelector('[data-automation-id=coverLetter]');
+      file.onchange = () => {
+        const data = new FormData(); data.append('file',file.files[0]);
+        write('/wday/cxs/example/attachments',data);
+      };
+    }"""
+    requests = []
+
+    @contextmanager
+    def wizard():
+        html = workday_offline.HTML.replace("if(n>0) button(", upload + " if(n>0) button(", 1)
+        with local_wizard(html=html) as (url, calls):
+            yield url, calls
+            requests.extend(calls)
+
+    monkeypatch.setattr(workday_offline, 'local_wizard', wizard)
+    ready = prepare(store)
+    apply_deck.decide(store, SCOPE, 2, action='accept', version=ready['version'])
+    result = apply_deck.execute_deck(store, store.claim())
+    assert result['status'] == 'dry_run_filled', result['reason']
+    assert not result['submit_clicked']
+    assert ('file_sha256', hashlib.sha256(policy.pdf(store)).hexdigest()) in requests

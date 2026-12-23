@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout, sync_playwright
 
+from .letter_policy import get_policy
 from .deck_answers import load_profile
 from .autonomy import PolicyBlocked, require_dispatch
 from .deck_browser import CAPTCHA, CHALLENGE_WAIT_S, HEADLESS_CHALLENGE, dry_run_placeholder_files, submit_enabled
@@ -333,6 +334,9 @@ def workday_draft_only_enabled():
 def fill_workday(store, scope, card, form, screenshot, event, await_answer):
     root = store.app_path.parent
     profile, files, cfg = load_profile(store, scope)
+    letter_policy = get_policy(store, scope)
+    if letter_policy.revision != card.get('letter_revision'):
+        raise PolicyBlocked('Your cover letter changed. Review this application again.')
     facts = profile_summary(store, scope)['facts']
     account = WorkdayAccount(root, urlsplit(card['job']['employer_url']).hostname, profile.get('email'))
     if card.get('automatic') and account.status() not in ('created', 'signed_in'):
@@ -483,7 +487,8 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
                                 with TemporaryDirectory(dir=folder) as attempt:
                                     rows, gaps, fields, answers = fill_step(page, form, step, store, scope, card,
                                         profile, cfg, facts, Path(attempt), placeholders, originals=live, written=written,
-                                        letter_path=Path(tmp) / 'cover-letter.pdf')
+                                        letter_path=Path(tmp) / 'cover-letter.pdf',
+                                        letter_policy=letter_policy if card.get('letter_mode') else None)
                             except (PlaywrightError, ValueError):
                                 if not page.evaluate(CAPTCHA):
                                     raise
@@ -502,6 +507,7 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
                             if draft_only:
                                 capture(shot)
                             card = await_answer(page, step, card, pending, {key:answers[key] for key in gap_ids})
+                            require_dispatch(store, scope, card)
                             candidate_answers.update(gap_ids)
                         for row in rows:
                             row['candidate_answer'] = step + '/' + row['id'] in candidate_answers

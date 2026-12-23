@@ -13,6 +13,7 @@ from .deck_answers import (ApplyProfile, confirmed_criteria, confirmed_interview
 from .deck_profile_answers import education_answer
 from .file_io import atomic_write
 from .deck_defaults import default_file
+from .letter_policy import get_policy
 from .deck_template import LEGACY_SLOTS, keeps_card_letter, letter_template, template_letter
 from .profile_facts import profile_facts
 
@@ -257,6 +258,9 @@ def manual_materials(store, scope, card):
         options = {o.value: o.label for o in field.options}
         values = value if isinstance(value, list) else [value]
         answers[field.label] = ', '.join(options.get(v, v) for v in values)
+    policy = get_policy(store, scope)
+    if policy.mode != 'legacy':
+        return dict(answers=answers, letter=policy.render(card['job']))
     if profile.get('cover_letters') is False:
         return dict(answers=answers, letter='')
     letter = card.get('letter')

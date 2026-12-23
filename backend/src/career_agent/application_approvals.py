@@ -5,7 +5,8 @@ import json
 from pydantic import Field
 
 from .application_judgment import answers_for_job
-from .application_materials import cover_letter_artifact, writing_attachments
+from .application_materials import cover_letter_artifact, selected_letter_bytes, writing_attachments
+from .letter_policy import get_policy
 from .applications import _original, _write, get_application_profile
 from .autonomy import require_capacity
 from .models import StrictModel
@@ -56,6 +57,17 @@ def current_draft(store, scope, job_id, application_id):
                 cover = cover_letter_artifact(store, scope, job_id, draft['writing_run_id'], document['id'])
         except ValueError:
             return None
+    policy = get_policy(store, scope)
+    if draft.get('letter_revision') != policy.revision:
+        return None
+    if policy.mode != 'legacy':
+        cover = None
+        if draft.get('cover_letter_sha256'):
+            try:
+                data = selected_letter_bytes(store, policy, job)
+                cover = {'sha256': hashlib.sha256(data).hexdigest()}
+            except (OSError, ValueError):
+                return None
     cover_sha256 = cover['sha256'] if cover else None
     if packet and packet['resume_sha256'] != (tailored or original)['sha256']:
         return None
@@ -78,13 +90,14 @@ def current_draft(store, scope, job_id, application_id):
             'resume_name': tailored['filename'] if tailored else resume['name'], 'resume_text': resume_text}
 
 
-def save_review(store, scope, app, *, page_url, fields, answers, source_answers, judgments, cover, steps, run_id, browser_pid, ats_packet=None, writing_run_id=None):
+def save_review(store, scope, app, *, page_url, fields, answers, source_answers, judgments, cover, steps, run_id, browser_pid, ats_packet=None, writing_run_id=None, letter_revision=None):
     job_id = app['job_id']
     if (store.get(scope, 'application', app['id']) or {}).get('version') != app['version']:
         raise ValueError('Preparation changed while the employer form was open')
     store.put(scope, 'application_review', app['id'], {
         'job_id': job_id, 'application_version': app['version'], 'page_url': page_url,
         'resume_sha256': app['base_resume']['original_file']['sha256'],
+        'letter_revision': letter_revision,
         'cover_letter_sha256': cover['sha256'] if cover else None,
         'writing_run_id': writing_run_id or (cover.get('writing_run_id') if cover else None),
         **({'ats_packet': ats_packet} if ats_packet else {}),
@@ -155,7 +168,8 @@ def review_queue(store, scope):
                       'resume_name', 'resume_text', 'attachments')} | {
             'application_id': app_id, 'job': draft['job'],
             'model_assessments': draft.get('model_assessments', []),
-            'cover_letter_text': writing.get('writing_report', {}).get('cover_letter_text'),
+            'cover_letter_text': (get_policy(store, scope).render(job) if draft.get('letter_revision')
+                                  else writing.get('writing_report', {}).get('cover_letter_text')),
             'approval_pending': bool(approval_for(store, scope, draft)),
         }
         queue.append((queue_rank(job), item))

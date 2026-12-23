@@ -777,6 +777,7 @@ def confirmed_form_answer(form, field, evidence, *, selected=''):
 def draft_form(form: ApplicationForm, profile: dict, files: dict[str, str], *, job: dict | None = None,
                job_answers: dict[str, str] | None = None,
                fact_evidence: dict[str, list[dict]] | None = None,
+               selected_letters: dict[str, Answer] | None = None,
                use_drafted_country: bool = True,
                assess: Callable[[list[str]], list[dict]] | None = None) -> Draft:
     """File values are attachment roles, never an employer- or model-supplied path."""
@@ -802,6 +803,8 @@ def draft_form(form: ApplicationForm, profile: dict, files: dict[str, str], *, j
             answer = Answer(reason='This field requires a personal acknowledgement or consent on the employer form.')
         elif f.survey or question_category(f.label) == 'demographic':
             answer = _survey_answer(f, profile, job_answers or {})
+        elif selected_letters and f.id in selected_letters:
+            answer = selected_letters[f.id]
         elif f.file_upload:
             label = re.sub(r'^(?:please )?(?:upload|attach|provide) (?:your |a )?', '', normalize(f.label))
             role = None

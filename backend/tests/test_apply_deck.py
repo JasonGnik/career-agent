@@ -3049,3 +3049,102 @@ def test_preparation_retry_excludes_prior_submission_attempt(store):
     assert not client.get('/apply-deck').json()['pipeline'][0].get('can_retry_preparation')
     assert client.post('/apply-deck/1/retry').status_code == 409
     assert store.claim() is None
+
+
+@pytest.mark.parametrize('ats,required,mode,optional', [
+    ('greenhouse', True, 'blank', False),
+    ('lever', False, 'blank', True),
+    ('ashby', True, 'pdf', False),
+    ('greenhouse', False, 'blank', False),
+])
+def test_selected_pdf_reaches_the_upload_in_dry_run(store, ats, required, mode, optional):
+    from career_agent.letter_policy import LetterChoice, save_choice
+
+    url = {'greenhouse': URL,
+           'lever': 'https://jobs.lever.co/example/00000000-0000-0000-0000-000000000001',
+           'ashby': 'https://jobs.ashbyhq.com/example/00000000-0000-0000-0000-000000000001'}[ats]
+    with store.db() as db:
+        db.execute("UPDATE finder_jobs SET posting=json_set(posting, '$.url', ?) WHERE id=1", (url,))
+    original = letter_pdf('Original {name} at {company}') if mode == 'pdf' else None
+    policy = save_choice(store, SCOPE, LetterChoice(mode=mode, optional=optional), pdf=original)
+    def reader(posting):
+        form = fixture_with_letter(posting)
+        form.ats = posting.ats
+        form.fields[-1].required = required
+        return form
+    def fill(form, draft, files, hashes, company, screenshot, **kwargs):
+        assert form.ats == ats and not kwargs['authorized']
+        with local_form(ats, letter_required=required) as (local, activity):
+            result = fill_approved(form.model_copy(update={'apply_url': local}), draft, files, hashes,
+                                   company, screenshot, offline=True)
+            assert not activity
+            return result
+    enqueue_prep(store, SCOPE, 1)
+    card = execute_deck(store, store.claim(), reader=reader)
+    assert card['status'] == 'ready', card['reason']
+    assert not card['letter']
+    decide(store, SCOPE, 1, action='accept', version=card['version'])
+    result = execute_deck(store, store.claim(), filler=fill)
+    assert result['status'] == 'dry_run_filled', result['reason']
+    assert not result['submit_clicked']
+    row = next(row for row in result['readback'] if row['id'] == 'cover_letter')
+    if required or optional:
+        assert row['status'] == 'filled'
+        assert row['sha256'] == hashlib.sha256(original or policy.pdf(store)).hexdigest()
+    else:
+        assert row['status'] == 'blank' and not row['sha256']
+
+
+def test_old_edited_card_follows_choice_and_blocks_a_replaced_pdf(store):
+    from career_agent.letter_policy import LetterChoice, save_choice
+
+    enqueue_prep(store, SCOPE, 1, offline=True)
+    card = execute_deck(store, store.claim())
+    saved = decide(store, SCOPE, 1, action='save', version=card['version'], letter='Old letter.')
+    choice = LetterChoice(mode='pdf', optional=True)
+    save_choice(store, SCOPE, choice, pdf=letter_pdf('First'))
+    review = deck(store, SCOPE)['cards'][0]
+    assert review['letter_mode'] == 'pdf' and not review['letter']
+    save_choice(store, SCOPE, choice, pdf=letter_pdf('Second'))
+    with pytest.raises(ValueError, match='changed'):
+        decide(store, SCOPE, 1, action='accept', version=saved['version'], reviewed_snapshot=review['review_snapshot'])
+    save_choice(store, SCOPE, LetterChoice(mode='none'))
+    latest = deck(store, SCOPE)['cards'][0]
+    assert not latest['answers']['cover_letter']['value']
+    approved = decide(store, SCOPE, 1, action='accept', version=saved['version'])
+    assert 'cover_letter' not in approved['files']
+
+
+def test_required_text_letter_needs_an_answer_when_only_a_pdf_was_selected(store, monkeypatch):
+    from career_agent.letter_policy import LetterChoice, save_choice
+
+    def reader(posting):
+        form = fixture_schema(posting)
+        form.fields.append(field('Cover letter', 'textarea'))
+        return form
+
+    monkeypatch.setattr('career_agent.apply_deck.write_materials', lambda *a, **kw: pytest.fail('drafted a letter'))
+    save_choice(store, SCOPE, LetterChoice(mode='blank'))
+    enqueue_prep(store, SCOPE, 1)
+    execute_deck(store, store.claim(), reader=reader)
+    card = deck(store, SCOPE)['cards'][0]
+    assert card['missing'] == [['Cover letter']]
+    assert not card['answers']['Cover letter']['value']
+    decide(store, SCOPE, 1, action='save', version=card['version'], edits={'Cover letter': 'Manual response.'})
+    assert deck(store, SCOPE)['cards'][0]['answers']['Cover letter']['value'] == 'Manual response.'
+    save_choice(store, SCOPE, LetterChoice(mode='text', text='For {role} at {company}. {name} {why_team}'))
+    card = deck(store, SCOPE)['cards'][0]
+    assert card['answers']['Cover letter']['value'] == 'For Engineer at Example Studio. {name} {why_team}'
+    assert not card['missing']
+
+
+def test_letter_change_while_waiting_requires_review(store):
+    from career_agent.autonomy import PolicyBlocked, require_dispatch
+    from career_agent.letter_policy import LetterChoice, save_choice
+
+    policy = save_choice(store, SCOPE, LetterChoice(mode='blank'))
+    card = dict(letter_revision=policy.revision, authorized_submit=False)
+    require_dispatch(store, SCOPE, card)
+    save_choice(store, SCOPE, LetterChoice(mode='blank', optional=True))
+    with pytest.raises(PolicyBlocked, match='cover letter changed'):
+        require_dispatch(store, SCOPE, card)

@@ -3,10 +3,13 @@ from pathlib import Path
 
 from playwright.sync_api import Page
 
+from .application_materials import selected_pdf
+from .deck_answers import selected_letter_answer, writable_letter
 from .application_approvals import save_review
 from .application_judgment import assess_questions
 from .application_submission import review_submit_target, same_job
 from .application_tools import application_job_context, inspect_application
+from .letter_policy import get_policy
 from .applications import _original
 from .ats_consent import human_only
 from .ats_drafting import draft_evidence, draft_form
@@ -85,6 +88,19 @@ def prepare_ats_page(store, scope, rid, app, job, doc, profile, source_answers, 
         raise ValueError('Original resume changed')
     files = {'resume': {'path': str(store.app_path.parent / 'uploads' / original['storage_key']),
                         'filename': original['storage_key'], 'sha256': original['sha256']}, **writer_files}
+    policy = get_policy(store, scope)
+    letters = {}
+    if policy.mode != 'legacy':
+        files.pop('cover_letter', None)
+        text = policy.render(job)
+        letters = {f.id: selected_letter_answer(policy, f, text) for f in form.fields if writable_letter(f)}
+        uploads = [f for f in form.fields if f.file_upload and f.id in letters and letters[f.id].value]
+        if uploads:
+            files['cover_letter'] = selected_pdf(store, policy, job)
+            groups = {f.alternative_group for f in uploads if f.alternative_group}
+            for field in form.fields:
+                if field.id in letters and not field.file_upload and field.alternative_group in groups:
+                    letters[field.id].value = None
     judgments = {}
 
     def assess(questions):
@@ -98,7 +114,7 @@ def prepare_ats_page(store, scope, rid, app, job, doc, profile, source_answers, 
     posting_job = {**job, 'country': posting_country(form)}
     draft = draft_form(form, profile, {k: f['filename'] for k,f in files.items()}, job=posting_job, fact_evidence=evidence,
                        job_answers=(store.get(scope, 'job_answers', job['id']) or {}).get('answers', {}),
-                       assess=assess if provider else None)
+                       selected_letters=letters, assess=assess if provider else None)
     store.event(scope, rid, 'ats_form_read', form.model_dump())
     store.event(scope, rid, 'ats_answers_drafted', draft.model_dump())
 
@@ -174,7 +190,8 @@ def prepare_ats_page(store, scope, rid, app, job, doc, profile, source_answers, 
         packet['observed_fields'] = observed
         save_review(store, scope, app, page_url=page.url, fields=fields, answers=source_answers,
                     source_answers=source_answers, judgments=judgments, cover=files.get('cover_letter'), steps=steps,
-                    run_id=rid, browser_pid=pid, ats_packet=packet, writing_run_id=writing_run_id)
+                    run_id=rid, browser_pid=pid, ats_packet=packet, writing_run_id=writing_run_id,
+                    letter_revision=policy.revision)
         return {**report, 'status': 'ready_for_review', 'reason': 'Review the filled employer form and attachments.'}
     finally:
         page.unroute('**/*', guard)
