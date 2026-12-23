@@ -82,7 +82,16 @@ and uses the same signing script before it creates installers.
 
 ## Desktop sign-in
 
-Enable email and password in Supabase, disable **Confirm email**, and set the minimum password length to 12. An email address on a password account is an unverified login name. There is no password reset by email.
+Enable email and password in Supabase, disable **Confirm email**, and set the minimum password length to 12. With confirmation off, registration does not prove mailbox ownership. Anyone who controls the mailbox can reset the password, including for an address entered incorrectly at signup. Review that risk for existing accounts before rollout.
+
+In Supabase **Authentication → Email Templates → Reset password**, use the subject `Your Career Agent password reset code` and this HTML body. The desktop app accepts a 6–10 digit code. It needs no redirect URL for password recovery.
+
+```html
+<h2>Reset your Career Agent password</h2>
+<p>Enter this code in Career Agent and choose a new password of at least 12 characters.</p>
+<p><strong>{{ .Token }}</strong></p>
+<p>Do not share this code. If you didn't request a password reset, you can ignore this email.</p>
+```
 
 Before enabling Google, apply [the profile policies](../../supabase/migrations/202612140001_profiles.sql) and [the identity trigger](../../supabase/migrations/202612210001_single_identity.sql) once in order. The trigger rejects adding another provider to an existing user. Review any existing users with multiple providers separately. The trigger does not change existing links or revoke sessions. Leave manual linking off.
 
