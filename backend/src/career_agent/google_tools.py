@@ -136,11 +136,14 @@ def classify_application_message(content):
                  r'|application (?:was unsuccessful|has been rejected|was not selected)'
                  r'|did not select your application|you were not selected)', decision):
         return 'rejection'
-    invitation = re.sub(r'\bif\b[^.!?]{0,100}?\b(?:selected|shortlisted|match|qualif\w*|meet the requirements'
-                        r'|move forward|proceed|we decide)\b[^.!?]*', '', content)
-    if re.search(r'\b(?:invite|invitation|schedule|arrange|book)[^.!?]{0,100}interview\b'
-                 r'|\binterview (?:invitation|request)', invitation):
-        return 'interview_invite'
+    for sentence in re.split(r'[.!?]', content):
+        if re.search(r"\bif\b", sentence) and not re.search(r'\b(?:available|availability|interested|free)\b', sentence):
+            continue
+        if re.search(r"(?:\bwill|'ll) (?:contact|reach out|invite|be invited)\b", sentence):
+            continue
+        if re.search(r'\b(?:invite|invitation|schedule|arrange|book)\b.{0,100}\binterview\b'
+                     r'|\binterview (?:invitation|request)', sentence):
+            return 'interview_invite'
     if re.search(r'\bapplication (?:was |has been )?viewed\b|\bviewed your application\b', content):
         return 'application_viewed'
     if re.search(r'\b(?:received your application|application (?:was |has been )?(?:received|sent to)'
@@ -155,7 +158,7 @@ def _application_content(message):
     payload = message.get('payload', {})
     _, subject = headers(payload)
     body = '\n'.join(text for text, _ in mail_parts(payload, separator=' '))
-    return '\n'.join((subject, message.get('snippet', ''), body[:12000]))
+    return '. '.join((subject, message.get('snippet', ''), body[:12000]))
 
 
 def _words(text):
