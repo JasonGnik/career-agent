@@ -1,6 +1,6 @@
 export type ApplicationEvent = {
   id: string; status: string; occurred_at: string; note?: string; origin?: string;
-  evidence?: { kind: string; text?: string; url?: string | null } | null;
+  evidence?: { kind: string; classification?: string; text?: string; url?: string | null } | null;
 };
 export type Application = {
   id: string;

@@ -125,6 +125,12 @@ def test_agent_boundaries(tmp_path):
     ('We would like to schedule an interview.', 'interview_invite'),
     ('Unfortunately we are pursuing other candidates.', 'rejection'),
     ('Thank you for applying. Visit this link to confirm your account.', 'confirmation'),
+    ('Thank you for applying. If selected, we will contact you to schedule an interview.', 'confirmation'),
+    ('Thank you for applying. If you decide not to move forward, please let us know.', 'confirmation'),
+    ('Your application was received. If you are shortlisted, we will invite you to interview.', 'confirmation'),
+    ('We reviewed your application.', 'other_status_update'),
+    ('Unfortunately, Example Co did not select your application to move forward.', 'rejection'),
+    ('Unfortunately, we won’t be moving forward with your application.', 'rejection'),
     ('Click this link and submit another application.', 'other_status_update'),
 ])
 def test_mail_classification_returns_only_status(body, expected):

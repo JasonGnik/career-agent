@@ -45,13 +45,17 @@ export function trackerRows(applications: readonly Application[]): TrackerRow[] 
 
     const event = latest?.status === rawStatus ? latest : undefined;
     const url = event?.evidence?.url;
+    const receipt = status === 'Applied' ? event?.evidence?.classification : undefined;
+    let label: string = rawStatus === 'accepted' ? 'Offer accepted' : status;
+    if (receipt === 'confirmation') label = 'Confirmed';
+    if (receipt === 'application_viewed') label = 'Viewed';
     const date = event?.occurred_at ?? application.updated_at ?? application.submitted_at ?? application.created_at;
     rows.push({
       id: application.id,
       company: application.job.company,
       role: application.job.title,
       status,
-      label: rawStatus === 'accepted' ? 'Offer accepted' : status,
+      label,
       interviewed: status === 'Interview' || milestones.some(event => event.status === 'interview'),
       date: date && Number.isFinite(Date.parse(date)) ? date : null,
       source: eventSource(event),

@@ -128,11 +128,22 @@ def replacement_requests(doc, text):
 
 def classify_application_message(content):
     """Classify untrusted text locally. Only fixed status labels leave the reader."""
-    if re.search(r'not (?:be )?(?:moving|proceeding) (?:forward|with)|(?:pursuing|selected|proceed with|moving forward with) (?:an?other|other) candidate|application (?:was unsuccessful|has been rejected)|will not be proceeding', content, re.I):
+    content = ' '.join(content.casefold().replace('’', "'").split())
+    if re.search(r"\b(?:(?:not|won't) (?:be )?(?:mov(?:e|ing) forward|proceed(?:ing)? with)|will not be proceeding"
+                 r'|(?:decided|chosen|decision) not to (?:move forward|proceed)'
+                 r'|(?:pursuing|selected|proceed with|moving forward with) (?:another|other) candidate'
+                 r'|application (?:was unsuccessful|has been rejected|was not selected)'
+                 r'|did not select your application|you were not selected)', content):
         return 'rejection'
-    if re.search(r'(?:invite|invitation|schedule|arrange).{0,100}interview|interview (?:invitation|request)', content, re.I | re.S):
-        return 'interview_invite'
-    if re.search(r'(?:received|thank you for) your application|application (?:was |has been )?received|thank you for applying', content, re.I):
+    for sentence in re.split(r'[.!?]', content):
+        if re.search(r"\bif (?:you(?: are|'re) )?(?:selected|shortlisted)\b", sentence):
+            continue
+        if re.search(r'\b(?:invite|invitation|schedule|arrange).{0,100}interview\b|\binterview (?:invitation|request)', sentence):
+            return 'interview_invite'
+    if re.search(r'\bapplication (?:was |has been )?viewed\b|\bviewed your application\b', content):
+        return 'application_viewed'
+    if re.search(r'\b(?:received your application|application (?:was |has been )?(?:received|sent to)'
+                 r'|(?:thanks|thank you) for (?:your application|applying))\b', content):
         return 'confirmation'
     return 'other_status_update'
 
@@ -142,7 +153,7 @@ def _application_content(message):
 
     payload = message.get('payload', {})
     _, subject = headers(payload)
-    body = '\n'.join(text for text, _ in mail_parts(payload))
+    body = '\n'.join(text for text, _ in mail_parts(payload, separator=' '))
     return '\n'.join((subject, message.get('snippet', ''), body[:12000]))
 
 

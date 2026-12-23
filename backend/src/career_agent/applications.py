@@ -137,7 +137,7 @@ class UserReportEvidence(StrictModel):
 class GmailEvidence(StrictModel):
     kind: Literal['gmail']
     message_id: str = Field(pattern=r'^[a-zA-Z0-9_-]{1,94}$')
-    classification: Literal['rejection', 'interview_invite', 'confirmation', 'other_status_update']
+    classification: Literal['rejection', 'interview_invite', 'confirmation', 'application_viewed', 'other_status_update']
     received_ms: int = Field(gt=0)
 
 
@@ -359,9 +359,8 @@ def sync_gmail(store, scope, *, receipts_since=None, page_token=None):
     from .google_tools import GoogleTools
 
     applications = []
-    pending = set()
+    active = set()
     seen = set()
-    recent = int((datetime.now(timezone.utc) - timedelta(days=7)).timestamp() * 1000)
     for row in list_applications(store, scope):
         job = row.get('job') or {}
         if row.get('submitted_at') and job.get('company') and job.get('title'):
@@ -371,10 +370,10 @@ def sync_gmail(store, scope, *, receipts_since=None, page_token=None):
                 gmail = [event['evidence'] for event in row.get('events', [])
                          if event.get('origin') == 'gmail' and event.get('evidence')]
                 seen.update(evidence.get('message_id') for evidence in gmail)
-                if submitted >= recent and not any(evidence.get('classification') == 'confirmation' for evidence in gmail):
-                    pending.add(row['id'])
+                if row['status'] in ('submitted', 'applied', 'interview'):
+                    active.add(row['id'])
     result = dict(updated=0, unmatched=[], skipped=0, truncated=False)
-    if not applications or (receipts_since is not None and not pending):
+    if not applications or (receipts_since is not None and not active):
         return result
     google = GoogleTools(store.app_path.parent)
     try:
@@ -391,7 +390,7 @@ def sync_gmail(store, scope, *, receipts_since=None, page_token=None):
         raise ValueError('Could not read Gmail. Check your Google connection and try again.') from None
     for update in updates:
         key = update.pop('application_id')
-        if receipts_since is not None and (key not in pending or update['classification'] != 'confirmation'):
+        if receipts_since is not None and (key not in active or update['classification'] == 'other_status_update'):
             continue
         if not key:
             result['unmatched'].append(update['message_id'])
@@ -401,7 +400,6 @@ def sync_gmail(store, scope, *, receipts_since=None, page_token=None):
         except ValueError:
             result['skipped'] += 1
             continue
-        pending.discard(key)
         result['updated' if changed else 'skipped'] += 1
     return result
 
@@ -430,6 +428,8 @@ def tracker_history(store, scope):
             entry = {key: event.get(key) for key in ('id', 'status', 'occurred_at', 'origin')}
             if evidence := event.get('evidence'):
                 entry['evidence'] = {key: evidence.get(key) for key in ('kind', 'url')}
+                if evidence.get('kind') == 'gmail':
+                    entry['evidence']['classification'] = evidence.get('classification')
             item['events'].append(entry)
         applications.append(item)
     gmail_connected = GoogleTools(store.app_path.parent).status(refresh=False)['connected']
@@ -455,7 +455,7 @@ def tracker_summary(store, scope, no_response_days=14, *, rows=None):
         current[status] = current.get(status, 0) + 1
         seen = set()
         for event in row.get('events', []):
-            if event.get('origin') == 'gmail' and (event.get('evidence') or {}).get('classification') in ('confirmation', 'other_status_update'):
+            if event.get('origin') == 'gmail' and (event.get('evidence') or {}).get('classification') not in GMAIL_OUTCOME:
                 continue
             milestone = event.get('status')
             if milestone in ('submitted','dry_run_filled') and milestone not in seen:

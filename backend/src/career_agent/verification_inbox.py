@@ -56,18 +56,18 @@ class MailHTML(HTMLParser):
         self.text.append(data)
 
 
-def mail_parts(payload):
+def mail_parts(payload, *, separator=''):
     mime = payload.get('mimeType')
     raw = payload.get('body', {}).get('data', '')
     if mime in ('text/plain', 'text/html') and not payload.get('filename') and 0 < len(raw) <= 128_000:
         try:
             body = base64.urlsafe_b64decode(raw + '=' * (-len(raw) % 4)).decode(errors='replace')
-            yield (body, []) if mime == 'text/plain' else (''.join((html := MailHTML(body)).text), html.links)
+            yield (body, []) if mime == 'text/plain' else (separator.join((html := MailHTML(body)).text), html.links)
         except (ValueError, AssertionError):
             pass  # a malformed MIME part cannot supply a value
     if mime and mime.startswith('multipart/'):
         for child in payload.get('parts', []):
-            yield from mail_parts(child)
+            yield from mail_parts(child, separator=separator)
 
 
 def gmail_value(api, query, since, extract, seen, deadline):
