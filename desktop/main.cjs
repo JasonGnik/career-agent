@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, Menu, shell, Tray } = require('electron')
 const path = require('node:path')
 
 if (process.env.CAREER_DESKTOP_TEST === '1') {
@@ -17,15 +17,7 @@ function show() {
 }
 
 function makeTray() {
-  const pixels = Buffer.alloc(16 * 16 * 4)
-  for (let y = 2; y < 14; y++) {
-    for (let x = 2; x < 14; x++) {
-      if (x < 5 || y < 5 || y > 10) pixels.writeUInt32LE(0xffffffff, (y * 16 + x) * 4)
-    }
-  }
-  const icon = nativeImage.createFromBitmap(pixels, { width: 16, height: 16 })
-  icon.setTemplateImage(true)
-  const tray = new Tray(icon)
+  const tray = new Tray(path.join(__dirname, 'icons', 'tray.png'))
   app.careerTray = tray
   tray.setToolTip('Career Agent')
   tray.setContextMenu(Menu.buildFromTemplate([
@@ -70,6 +62,7 @@ async function launch() {
   const { origin, key } = await runtime.start(failed)
   if (stopping) return
   window = new BrowserWindow({
+    icon: path.join(__dirname, 'icons', 'app-icon-1024.png'),
     width: 1240, height: 840, minWidth: 720, minHeight: 560, backgroundColor: '#111111',
     show: false, autoHideMenuBar: true,
     webPreferences: { partition: 'career', sandbox: true, contextIsolation: true,

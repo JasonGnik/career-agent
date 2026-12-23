@@ -21,6 +21,7 @@
   "build": {
     "appId": "com.jasongnik.careeragent",
     "files": [
+      "icons/*.png",
       "main.cjs",
       "google.cjs",
       "preload.cjs",
@@ -43,6 +44,7 @@
       "releaseType": "draft"
     },
     "mac": {
+      "icon": "icons/icon.icns",
       "target": [
         "dmg",
         "zip"
@@ -52,9 +54,11 @@
       "category": "public.app-category.productivity"
     },
     "win": {
+      "icon": "icons/icon.ico",
       "target": "nsis"
     },
     "linux": {
+      "icon": "icons/app-icon-1024.png",
       "target": "zip",
       "category": "Office"
     },
