@@ -14,6 +14,7 @@ from career_agent.store import Store
 
 
 PKCE = {'auth_code': 'one-use', 'code_verifier': 'a' * 43}
+GOOGLE = {'id_token': 'google-id-token', 'nonce': 'b' * 43}
 
 
 @pytest.mark.parametrize('provider', ['email', 'google'])
@@ -67,7 +68,7 @@ def test_desktop_signup_migration_backup_and_fresh_install(tmp_path, monkeypatch
             assert client.get('/settings').status_code == 401
             action = 'register' if machine == 'original' else 'login'
             if provider == 'google':
-                response = client.post('/account/google', json=PKCE)
+                response = client.post('/account/google', json=PKCE if machine == 'original' else GOOGLE)
             else:
                 response = client.post('/account/' + action, json=body)
             response.raise_for_status()
@@ -193,7 +194,7 @@ def test_google_rejects_linked_or_missing_identities_before_profile_access(tmp_p
     origin = 'http://127.0.0.1:43453'
     app = create_hosted(tmp_path / 'accounts', origin, None, cloud, legacy=tmp_path / 'legacy', worker=False)
     with TestClient(app, base_url=origin) as client:
-        response = client.post('/account/google', json=PKCE)
+        response = client.post('/account/google', json=GOOGLE)
         assert response.status_code == 403
         assert 'original sign-in method' in response.json()['detail']
         assert client.get('/account').status_code == 401

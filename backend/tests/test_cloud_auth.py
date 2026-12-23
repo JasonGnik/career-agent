@@ -10,16 +10,19 @@ from career_agent.cloud import Supabase
 
 
 PKCE = {'auth_code': 'one-use', 'code_verifier': 'a' * 43}
+GOOGLE = {'id_token': 'google-id-token', 'nonce': 'b' * 43}
+PASSWORD = {'name': 'daisy@example.test', 'password': 'sample password'}
+EMAIL = {'email': PASSWORD['name'], 'password': PASSWORD['password']}
 
 
-@pytest.mark.parametrize('action, endpoint', [
-    ('register', '/auth/v1/signup'),
-    ('login', '/auth/v1/token?grant_type=password'),
-    ('google', '/auth/v1/token?grant_type=pkce'),
+@pytest.mark.parametrize('action, endpoint, body, expected', [
+    ('register', '/auth/v1/signup', PASSWORD, EMAIL),
+    ('login', '/auth/v1/token?grant_type=password', PASSWORD, EMAIL),
+    ('google', '/auth/v1/token?grant_type=pkce', PKCE, PKCE),
+    ('google', '/auth/v1/token?grant_type=id_token', GOOGLE, {'provider': 'google', **GOOGLE}),
 ])
-def test_immediate_session_and_rotation(action, endpoint):
-    email = 'daisy@example.test'
-    body = PKCE if action == 'google' else dict(name=email, password='sample password')
+def test_immediate_session_and_rotation(action, endpoint, body, expected):
+    email = PASSWORD['name']
     provider = 'google' if action == 'google' else 'email'
     user = dict(id=str(UUID(int=1)), email=email, app_metadata={'provider': provider}, identities=[{'provider': provider}])
 
@@ -35,7 +38,7 @@ def test_immediate_session_and_rotation(action, endpoint):
             assert data == dict(refresh_token='two')
             return httpx.Response(200, json=dict(access_token='three', refresh_token='four', expires_in=3600, user=user))
         assert req.url.raw_path.decode() == endpoint
-        assert data == (PKCE if action == 'google' else dict(email=email, password=body['password']))
+        assert data == expected
         return httpx.Response(200, json=dict(access_token='one', refresh_token='two', expires_in=200))
 
     cloud = Supabase('https://example.test', 'fixture', httpx.MockTransport(upstream))
@@ -57,17 +60,21 @@ def test_supabase_unavailable():
         asyncio.run(cloud.authenticate('login', dict(name='daisy@example.test', password='sample password')))
 
 
-@pytest.mark.parametrize('body', [{}, {'auth_code': 'claimed'}, {**PKCE, 'code_verifier': 'short'}, {**PKCE, 'auth_code': ''}])
-def test_malformed_pkce_never_reaches_supabase(body):
+@pytest.mark.parametrize('body', [
+    {}, {'auth_code': 'claimed'}, {**PKCE, 'code_verifier': 'short'}, {**PKCE, 'auth_code': ''},
+    {'id_token': 'claimed'}, {**GOOGLE, 'nonce': 'short'}, {**GOOGLE, 'id_token': ''}, PKCE | GOOGLE,
+])
+def test_malformed_google_credentials_never_reach_supabase(body):
     cloud = Supabase('https://example.test', 'fixture', httpx.MockTransport(lambda _: pytest.fail('unexpected exchange')))
     with pytest.raises(HTTPException, match='Invalid Google sign-in'):
         asyncio.run(cloud.authenticate('google', body))
 
 
-def test_invalid_code():
+@pytest.mark.parametrize('body', [PKCE, GOOGLE])
+def test_rejected_google_credentials(body):
     cloud = Supabase('https://example.test', 'fixture', httpx.MockTransport(lambda _: httpx.Response(400)))
     with pytest.raises(HTTPException, match='Google sign-in expired'):
-        asyncio.run(cloud.authenticate('google', PKCE))
+        asyncio.run(cloud.authenticate('google', body))
 
 
 RESET = dict(name='daisy@example.test', code='012345', password='new password')

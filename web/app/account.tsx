@@ -9,7 +9,7 @@ import { Active, desktop, hosted, ImportAccount, Transfer, type Account } from '
 declare global {
   interface Window {
     careerGoogle: {
-      signIn(): Promise<{ auth_code: string; code_verifier: string } | { error: string }>;
+      signIn(): Promise<{ id_token: string; nonce: string } | { auth_code: string; code_verifier: string } | { error: string }>;
       cancel(): void;
       focus(): void;
     };
