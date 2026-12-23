@@ -830,7 +830,7 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
 def letter_pdf(text):
     """Fit the reviewed text on one US Letter page. Reject edits that would clip."""
     data = BytesIO()
-    canvas = Canvas(data, pagesize=(612, 792))
+    canvas = Canvas(data, pagesize=(612, 792), invariant=1)
     for size in (12, 11, 10):
         style = ParagraphStyle('Letter', fontName='Helvetica', fontSize=size, leading=size * 1.5)
         paragraphs = [PdfParagraph(escape(p).replace('\n', '<br/>'), style) for p in text.split('\n\n')]

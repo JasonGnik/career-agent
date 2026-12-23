@@ -75,6 +75,7 @@ def workspace(tmp_path, monkeypatch):
         store.put(LOCAL_SCOPE, 'job', key, dict(url=form.url, title='Analyst', company='Example', fit_tier='fit'))
     browser = MagicMock()
     browser.contexts[0].pages = [form.page for form in forms]
+    browser.contexts[0].new_page.return_value.url = "about:blank"
     chromium = MagicMock()
     chromium.connect_over_cdp.return_value = browser
     monkeypatch.setattr('playwright.sync_api.sync_playwright',
@@ -276,3 +277,52 @@ def test_failed_click_does_not_claim_dispatch(workspace, tmp_path, monkeypatch):
     assert response.json()['status'] == 'submission_uncertain'
     receipt, = store.all(LOCAL_SCOPE, 'submission_receipt')
     assert not forms[0].submits and not receipt['submit_clicked'] and receipt['dispatched_at'] is None
+
+
+@pytest.mark.parametrize('mode', ['blank', 'text'])
+def test_saved_pdf_is_attached_without_invoking_a_model_and_review_expires(workspace, monkeypatch, mode):
+    from career_agent.letter_policy import LetterChoice, save_choice
+
+    store, forms, _ = workspace
+    form = forms[0]
+    form.open = True
+    policy = save_choice(store, LOCAL_SCOPE, LetterChoice(mode=mode, text='For {role} at {company}. {name}'))
+    store.put(LOCAL_SCOPE, 'job_answers', 'one', {'answers': {'Cover  Letter *': 'Old letter.'}})
+    if mode == 'text':
+        monkeypatch.setattr(applying, 'selected_pdf', lambda *_: pytest.fail('Text field requested a PDF'))
+    evaluate = form.evaluate
+
+    def with_letter(script, *args):
+        result = evaluate(script, *args)
+        if script == applying.OBSERVE:
+            tag, kind = ('input', 'file') if mode == 'blank' else ('textarea', 'textarea')
+            result['controls'].append(control(4, 'Cover letter', tag, kind, required=True))
+            if mode == 'text' and not letter.input_value():
+                result['controls'].pop(2)
+        return result
+    form.page.evaluate.side_effect = with_letter
+    uploaded = []
+    def attach(path, **kwargs):
+        uploaded.append(Path(path).read_bytes())
+        form.filename += ' ' + Path(path).name
+    letter = MagicMock()
+    letter.evaluate.return_value = "cover-letter.pdf"
+    letter.input_value.return_value = ''
+    letter.fill.side_effect = lambda value, **kw: setattr(letter.input_value, 'return_value', value)
+    letter.set_input_files.side_effect = attach
+    letter.evaluate_handle.return_value.as_element.return_value = None
+    monkeypatch.setattr(applying, 'element_at', lambda page, i: letter if i == 4 else form.element(i))
+    provider = MagicMock(return_value=SimpleNamespace(generate=MagicMock()))
+    result = applying.execute_application(store, LOCAL_SCOPE, 'one', max_turns=4, provider_factory=provider)
+    provider.return_value.generate.assert_not_called()
+    assert result['report']['status'] == 'ready_for_review', result['report']
+    assert not form.submits
+    if mode == 'blank':
+        assert uploaded == [policy.pdf(store)]
+    else:
+        assert not uploaded and letter.input_value() == 'For Analyst at Example. {name}'
+    assert len(review_queue(store, LOCAL_SCOPE)) == 1
+    save_choice(store, LOCAL_SCOPE, LetterChoice(mode='none'))
+    assert not review_queue(store, LOCAL_SCOPE)
+    applying.execute_application(store, LOCAL_SCOPE, 'one', max_turns=0, provider_factory=provider)
+    form.page.close.assert_called_once()

@@ -10,7 +10,7 @@ from .store import now
 
 
 @contextmanager
-def local_form(ats='greenhouse', *, grouped_source=False, receipt=None, narrative=False):
+def local_form(ats='greenhouse', *, grouped_source=False, receipt=None, narrative=False, letter_required=False):
     activity = []
     if receipt is None:
         receipt = ("Example Studio\nWe've received your application." if ats == 'greenhouse'
@@ -27,7 +27,7 @@ def local_form(ats='greenhouse', *, grouped_source=False, receipt=None, narrativ
             self.end_headers()
             self.wfile.write("""<form method="post" id="application-form"><label>First name<input id="first" required></label>
                 <label>Resume<input type=file id="resume"></label>
-                <label>Cover letter<input type=file id="cover_letter"></label>CHECKBOX_GROUP
+                <label>Cover letter<input type=file id="cover_letter" REQUIRED></label>CHECKBOX_GROUP
                 NARRATIVE SUBMIT_BUTTON</form>
                 <script>document.querySelector('#first').oninput=()=>fetch('/application',{method:'POST'}).catch(()=>{});
                 const send=async()=>{
@@ -47,6 +47,7 @@ def local_form(ats='greenhouse', *, grouped_source=False, receipt=None, narrativ
                   const selected=document.querySelectorAll('input[type=checkbox]:checked');
                   if (selected.length===1 && selected[0].value==='1' && document.querySelector('#first').validity.valid) void send();
                 };</script>"""
+                .replace('REQUIRED', 'required' if letter_required else '')
                 .replace('ATS', json.dumps(ats)).replace('GROUPED_SOURCE', json.dumps(grouped_source))
                 .replace('RECEIPT', json.dumps(receipt))
                 .replace('NARRATIVE', '<label>Describe a project.<textarea id="story"></textarea></label>' if narrative else '')
@@ -120,7 +121,7 @@ def offline_services():
 
     def fill(form, draft, files, hashes, company, screenshot, **_):
         with local_form() as (url, _activity):
-            return fill_approved(form.model_copy(update={'apply_url': url}), draft, files, hashes, company, screenshot)
+            return fill_approved(form.model_copy(update={'apply_url': url}), draft, files, hashes, company, screenshot, offline=True)
     return fixture_with_letter, call, fill
 
 

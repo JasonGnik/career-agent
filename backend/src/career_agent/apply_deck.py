@@ -44,11 +44,12 @@ from .deck_answers import (PROJECT_OUTCOME_QUESTION, adjacent_follow_up, answer_
                            project_outcome_parent, record_card_edit, refresh_profile_answers, remember_answer,
                            resolve_follow_ups, resolve_selected_sponsorship,
                            review_question_ids, screening_key, selected_sponsorship_country, selected_sponsorship_fields,
-                           standard, visa_details_follow_up, writable_letter)
+                           selected_letter_answer, standard, visa_details_follow_up, writable_letter)
 from .deck_browser import EMAIL_VERIFICATION_REASON, dry_run_placeholder_files, fill_approved, submit_enabled
 from .deck_profile_answers import reconcile_ashby_education
 from .deck_choices import automatic_salary, CHOICE_PROPOSAL, SENSITIVE_PROPOSALS, choice_proposal
-from .deck_template import keeps_card_letter, render_letter, resolved_template, template_letter
+from .deck_template import keeps_card_letter, render_letter, resolved_template
+from .letter_policy import get_policy
 from .deck_intake import private_apply_path, template_path
 from .finder.job_key import board_employer
 from .finder.levels import posting_level
@@ -525,7 +526,7 @@ SAMPLE_FILES = {'writing_sample': 'writing-sample.pdf', 'work_sample': 'selected
 
 def review_snapshot(card):
     samples = [a['reason'] for a in card['answers'].values() if isinstance(a.get('value'), str) and a['value'] in SAMPLE_FILES]
-    return digest(answer_snapshot(card['answers']), card.get('letter'), *samples)
+    return digest(answer_snapshot(card['answers']), card.get('letter'), card.get('letter_revision'), *samples)
 
 
 def reconcile_employer(card, board=None):
@@ -542,7 +543,7 @@ def reconcile_employer(card, board=None):
     if not match or not re.search(rf'\b{brand} (?:is|does|will|has)\b', text, re.I):
         return
     job['company'] = match[1]
-    if keeps_card_letter(card) or not card.get('letter'):
+    if card.get('letter_mode') or keeps_card_letter(card) or not card.get('letter'):
         return
     card['letter'] = card['letter'].replace(company, match[1])
     for key in ('files', 'hashes'):
@@ -552,23 +553,44 @@ def reconcile_employer(card, board=None):
             answer['value'] = card['letter']
 
 
-def refresh_review_letter(card, job, form, profile, template):
-    if keeps_card_letter(card):
-        return
+def refresh_review_letter(card, job, form, profile, template, policy):
+    explicit = policy.mode != 'legacy'
     fields = [field for field in form.fields if writable_letter(field)]
-    letter, flags = render_letter(template, job, profile, fields)
-    if card.get('letter') != letter:
+    if explicit:
+        letter, flags = policy.render(job), []
+    elif template is None:
+        return
+    elif keeps_card_letter(card):
+        letter, flags = card['letter'], []
+    else:
+        letter, flags = render_letter(template, job, profile, fields)
+    changed = policy.revision != card.get('letter_revision')
+    if changed or card.get('letter') != letter:
         for key in ('files', 'hashes'):
             card.get(key, {}).pop('cover_letter', None)
     card.update(letter=letter, letter_needs_review=bool(flags), letter_field_ids=[f.id for f in fields],
+                letter_mode=policy.mode if explicit else None, letter_revision=policy.revision,
                 flags=[flag for flag in card.get('flags', []) if not flag.startswith('Cover letter')] + flags)
+    if explicit:
+        card['letter_edited'] = False
     for field in fields:
-        if card['answers'][field.id].get('source') == 'job_answer':
+        if not changed and card['answers'][field.id].get('source') == 'job_answer':
             continue
-        value = ('cover_letter' if field.file_upload else letter) if letter else None
-        answer = standard(value, 'Candidate cover letter template.', 'letter template')
-        answer.needs_review = bool(flags)
+        if explicit:
+            answer = selected_letter_answer(policy, field, letter)
+        else:
+            value = ('cover_letter' if field.file_upload else letter) if letter else None
+            answer = standard(value, 'Candidate cover letter template.', 'letter template')
+            answer.needs_review = bool(flags)
         card['answers'][field.id] = answer.model_dump()
+
+
+def prepared_letter(store, card, job, form, profile, policy, answers, flags):
+    prepared = dict(answers=answers, flags=flags, letter=card.get('letter', ''),
+                    letter_revision=card.get('letter_revision'), letter_edited=keeps_card_letter(card))
+    template = resolved_template(template_path(store), profile) if policy.mode == 'legacy' else None
+    refresh_review_letter(prepared, job, form, profile, template, policy)
+    return prepared
 
 
 def normalize_deck_form(form):
@@ -633,7 +655,7 @@ def apply_answer_rules(form, job, answers, candidate, applied):
         answer = answers[field.id]
         source = answer['source']
         survey_default = source == 'job_answer' and answer['reason'] == 'Required survey decline option.'
-        if source in ('answer memory', 'saved_answer', 'confirmed_equivalent', 'profile.response'):
+        if source in ('letter preference', 'answer memory', 'saved_answer', 'confirmed_equivalent', 'profile.response'):
             continue
         if survey_default:
             answer.update(source='survey decline', needs_review=True)
@@ -721,7 +743,7 @@ def complete_review(form, card, job, candidate, applied):
             answer['needs_review'] = True
         if field.alternative_group in filled:
             continue
-        if answer.get('value') or source == 'job_answer' or outside_applicant_section(field):
+        if answer.get('value') or source in ('job_answer', 'letter preference') or outside_applicant_section(field):
             continue
         if field.file_upload:
             draft_attachment(field, card, candidate)
@@ -882,6 +904,7 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
     posting = parse_deck_posting(job['employer_url'])
     if not posting:
         return 'unsupported', dict(job=job, reason='This posting has no supported application form.')
+    policy = get_policy(store, scope)
     if posting.ats == 'workday':
         if card.get('offline'):
             from .workday_offline import posting_response
@@ -928,9 +951,6 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
                                locations=parsed, country=country, source_url=posting.source_url,
                                apply_url=posting.apply_url, fields=[])
         profile, _, _ = load_profile(store, scope)
-        letter, letter_flags = template_letter(template_path(store), job, profile, [])
-        if card.get('letter_edited'):
-            letter, letter_flags = card['letter'], []
         saved = dict(card.get('workday_saved', {}))
         for field in (card.get('form') or {}).get('fields', []):
             answer = card.get('answers', {}).get(field['id'])
@@ -943,9 +963,9 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
                     continue
                 retained.update(path=path, sha256=digest)
             saved[field['id']] = retained
-        return 'ready', dict(job=job, form=form.model_dump(), answers={}, missing=[], files={}, hashes={},
-                             letter=letter, flags=flags + letter_flags, letter_needs_review=bool(letter_flags),
-                             workday_on_approval=True, workday_saved=saved)
+        prepared = prepared_letter(store, card, job, form, profile, policy, answers={}, flags=flags)
+        return 'ready', dict(job=job, form=form.model_dump(), missing=[], files={}, hashes={},
+                             workday_on_approval=True, workday_saved=saved, **prepared)
     else:
         raw = reader(posting) if card.get('offline') else read_schema(store, scope, posting, reader)
         form = normalize_deck_form(raw)
@@ -957,30 +977,18 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
     answers, _ = draft_answers(store, scope, form, job, profile,
                                {k: Path(v).name for k, v in files.items()}, cfg, facts)
     prepare_education(posting, form.fields, answers, transport)
-    letter_fields = [f for f in form.fields if writable_letter(f)]
-    template = template_path(store)
-    letter, flags = template_letter(template, job, profile, letter_fields)
-    if keeps_card_letter(card):
-        letter, flags = card['letter'], []
-    letter_needs_review = bool(flags)
-    if letter:
-        for f in letter_fields:
-            answers[f.id] = standard('cover_letter' if f.file_upload else letter,
-                                     'Candidate cover letter template.', 'letter template')
-            answers[f.id].needs_review = letter_needs_review
     values = {k: a.model_dump() for k, a in answers.items()}
     hashes = {k: hashlib.sha256(Path(v).read_bytes()).hexdigest() for k, v in files.items()}
     restore_preparation(card, form, values, files, hashes)
+    prepared = prepared_letter(store, card, job, form, profile, policy, answers=values, flags=form.risk_flags)
     questions = draft_questions(form, dict(job=job, answers=values))
     citations = []
     if questions and (card.get('offline') or not can_draft()):
         _, proposals, citations, _ = write_materials(None, job, facts, questions, include_letter=False)
         values.update({key: proposal.model_dump() for key, proposal in proposals.items()})
     blanks = missing(form, values)
-    return ('needs_you' if blanks else 'ready'), dict(job=job, form=form.model_dump(), answers=values,
-        files=files, hashes=hashes,
-        letter=letter, letter_field_ids=[f.id for f in letter_fields], letter_needs_review=letter_needs_review,
-        citations=citations, flags=form.risk_flags + flags, missing=blanks)
+    return ('needs_you' if blanks else 'ready'), dict(job=job, form=form.model_dump(), files=files,
+        hashes=hashes, citations=citations, missing=blanks, **prepared)
 
 
 def attachment(store, job_id, field_id, content):
@@ -1314,9 +1322,13 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                                      candidate[0].get('email') if candidate else None)
             if account.status() not in ('created', 'signed_in'):
                 raise ValueError('Sign in to Workday before enabling automatic application.')
-        if candidate and not waiting and (path := template_path(store)).is_file():
-            profile = candidate[0]
-            refresh_review_letter(card, card['job'], form, profile, resolved_template(path, profile))
+        policy = get_policy(store, scope)
+        if not waiting:
+            profile = candidate[0] if candidate else {}
+            path = template_path(store)
+            template = resolved_template(path, profile) if policy.mode == 'legacy' and (
+                card.get('letter_mode') or candidate and path.is_file()) else None
+            refresh_review_letter(card, card['job'], form, profile, template, policy)
         if automatic or reviewed_snapshot is not None or reviewed_answers is not None:
             applied = bool(company_tags(company_applications(db, scope), card['job']['company'], job_id))
             complete_review(form, card, card['job'], candidate, applied)
@@ -1329,6 +1341,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         if reviewed_answers is not None and reviewed_answers != {key: answers[key]['value'] for key in review_ids}:
             raise ValueError('The proposed answers changed. Review the latest answers before approving.')
         if letter is not None and letter != card['letter']:
+            if card.get('letter_mode'):
+                raise ValueError('Change the cover letter in Settings.')
             card['letter'] = letter.strip()
             card['letter_edited'] = True
             card['letter_needs_review'] = False
@@ -1345,6 +1359,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             f = fields.get(key)
             if not f or f.type in ('hidden','unsupported'):
                 raise ValueError('Unknown or unsupported form control.')
+            if answers[key]['source'] == 'letter preference' and answers[key]['value']:
+                raise ValueError('Change the cover letter in Settings.')
             if value is not None and (not isinstance(value, (str, list)) or
                     isinstance(value, list) and not all(isinstance(v, str) for v in value)):
                 raise ValueError('Answers must be text or offered choices.')
@@ -1445,8 +1461,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                 data = letter_pdf(answer['reason'])
                 card['files'][role] = save_pdf(store, data, SAMPLE_FILES[role])
                 card['hashes'][role] = hashlib.sha256(data).hexdigest()
-        if card['letter'] and any(f.file_upload and answers[f.id]['value'] == 'cover_letter' for f in letter_fields):
-            data = letter_pdf(card['letter'])
+        if any(f.file_upload and answers[f.id]['value'] == 'cover_letter' for f in letter_fields):
+            data = policy.pdf(store) if policy.mode in ('blank', 'pdf') else letter_pdf(card['letter'])
             card['files']['cover_letter'] = save_pdf(store, data)
             card['hashes']['cover_letter'] = hashlib.sha256(data).hexdigest()
         db.execute("UPDATE finder_jobs SET status='saved',feedback=?,feedback_at=? WHERE scope=? AND id=? AND status='new'",
@@ -1743,18 +1759,21 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
         return answer_memory(store, scope)
 
     drafting = can_draft()
+    policy = get_policy(store, scope)
 
     @cache
-    def template():
+    def template(restore=False):
         profile = candidate()
         path = template_path(store)
-        return resolved_template(path, profile[0]) if profile and path.is_file() else None
+        if policy.mode == 'legacy' and (restore or profile and path.is_file()):
+            return resolved_template(path, profile[0] if profile else {})
 
     @cache
     def shared_inputs():
         profile = candidate()
         supplied = profile[1].model_dump(exclude_unset=True) if profile else None
-        return digest('review-ai-facts-v6', ANSWER_DRAFT_VERSION, date.today(), profile, supplied, memories(), template(), criteria.locations, drafting, submit_enabled())
+        return digest('review-ai-facts-v6', ANSWER_DRAFT_VERSION, date.today(), profile, supplied, memories(),
+                      template(), policy.revision, criteria.locations, drafting, submit_enabled())
 
     with store.db() as db:
         history = company_applications(db, scope)
@@ -1802,8 +1821,9 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
             card['job']['web_fill_supported'] = False
         if form_to_review and (card['job']['web_fill_supported'] or card['status'] == 'awaiting_answer'):
             form = prepared_review_form(card, job, candidate, memories, drafting=drafting)
-            if template() is not None and card['status'] != 'awaiting_answer':
-                refresh_review_letter(card, job, form, candidate()[0], template())
+            if card['status'] != 'awaiting_answer':
+                profile = candidate()[0] if candidate() else {}
+                refresh_review_letter(card, job, form, profile, template(bool(card.get('letter_mode'))), policy)
             form_to_review = card['form']
             answers = card['answers']
             questions = draft_questions(form, {**card, 'job': job}) if eligible else []

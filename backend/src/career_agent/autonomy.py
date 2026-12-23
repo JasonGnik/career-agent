@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import Field
 
+from .letter_policy import get_policy
 from .models import StrictModel
 from .submission_mode import submit_enabled
 from .store import now
@@ -101,6 +102,8 @@ def require_automatic(store, db, scope, card):
 
 def require_dispatch(store, scope, card):
     """Policy can change while a browser is queued or waiting on a wizard step."""
+    if card.get('letter_revision') != get_policy(store, scope).revision:
+        raise PolicyBlocked('Your cover letter changed. Review this application again.')
     if card.get('automatic') and card.get('authorized_submit'):
         raise PolicyBlocked('Use Apply to approve this employer submission.')
     if card.get('automatic') or card['authorized_submit']:

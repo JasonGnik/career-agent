@@ -43,3 +43,15 @@ def cover_letter_artifact(store, scope, job_id, writing_run_id, resume_id):
     if not run['writing_report'].get('no_resume_changes') or 'cover_letter' not in files:
         raise ValueError('Cover letter for the unchanged original resume required')
     return files['cover_letter']
+
+
+def selected_letter_bytes(store, policy, job):
+    from .deck_writing import letter_pdf
+    return letter_pdf(policy.render(job)) if policy.mode == 'text' else policy.pdf(store)
+
+
+def selected_pdf(store, policy, job):
+    from .apply_deck import save_pdf
+    data = selected_letter_bytes(store, policy, job)
+    return {'path': save_pdf(store, data), 'filename': 'cover-letter.pdf',
+            'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data)}

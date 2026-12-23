@@ -163,7 +163,7 @@ def written_drafts(form, job, answers, candidate):
             continue
         parent, previous = previous, field
         answer = answers[field.id]
-        if (answer.get('value') or answer.get('source') == 'job_answer' or field.options or field.file_upload
+        if (answer.get('value') or answer.get('source') in ('job_answer', 'letter preference') or field.options or field.file_upload
                 or field.type not in ('text', 'textarea', 'number') or field.alternative_group in filled
                 or outside_applicant_section(field) or ashby_education_part(field) or field.survey
                 or clean_posting(field.label + ' ' + field.description)[1]):

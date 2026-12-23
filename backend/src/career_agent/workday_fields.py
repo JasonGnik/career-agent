@@ -14,7 +14,7 @@ from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement
 from .ats_drafting import Answer, DECLINE_OPTIONS, Draft, _choice
 from .ats_filler import _attr
 from .ats_schema import FormField, Option, coverage
-from .deck_answers import draft_answers, policy_answer, standard, writable_letter
+from .deck_answers import draft_answers, policy_answer, selected_letter_answer, standard, writable_letter
 from .deck_browser import dry_run_attachments
 from .deck_writing import letter_pdf
 from .employment_history import previous_employer_answer
@@ -535,7 +535,7 @@ def write_control(control, field, answer, paths, hashes, *, originals):
 
 
 def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder, placeholders, *,
-              originals, written, letter_path=None):
+              originals, written, letter_path=None, letter_policy=None):
     job = card['job']
     profile = dict(profile, _employer=job.get('company') or '')
     seen = {key:row[0] for key,row in written.items()}
@@ -575,6 +575,9 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
                         field.raw_type != 'prompt' and prior['options'] != [o.model_dump() for o in field.options]):
                     raise ValueError('Workday questions changed since review.')
             saved = card.get('answers', {}).get(key)
+            if letter_policy and writable_letter(field) and not saved:
+                answers[field.id] = selected_letter_answer(letter_policy, field, card['letter'])
+                continue
             if not saved and (retained := card.get('workday_saved', {}).get(key)):
                 previous = FormField.model_validate(retained['field'])
                 current = field.model_copy(update={'id': key, 'required': previous.required})
@@ -597,19 +600,21 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
                 answers[field.id] = standard('cover_letter' if field.file_upload else card['letter'],
                                              'Candidate cover letter template.', 'letter template')
         draft = Draft(answers=answers, **coverage(batch, set()))
-        if originals:
-            if letter_path and any(f.file_upload and answers[f.id].value == 'cover_letter' for f in batch):
-                if not letter_path.exists():
-                    letter_path.write_bytes(letter_pdf(card['letter']))
-                paths['cover_letter'] = letter_path
-                hashes['cover_letter'] = hashlib.sha256(letter_path.read_bytes()).hexdigest()
-        else:
+        if not originals:
             directory = folder / str(attempt)
             directory.mkdir()
             draft, paths, hashes = dry_run_attachments(dynamic, draft, directory, placeholders)
+        if (letter_path and (originals or letter_policy and card.get('offline') and placeholders)
+                and any(f.file_upload and draft.answers[f.id].value == 'cover_letter' for f in batch)):
+            if not letter_path.exists():
+                content = (letter_policy.pdf(store) if letter_policy and letter_policy.mode in ('pdf', 'blank')
+                           else letter_pdf(card['letter']))
+                letter_path.write_bytes(content)
+            paths['cover_letter'] = letter_path
+            hashes['cover_letter'] = hashlib.sha256(letter_path.read_bytes()).hexdigest()
         def resolve_field(field):
             answer = draft.answers[field.id]
-            if answer.source == 'job_answer':
+            if answer.source in ('job_answer', 'letter preference'):
                 return answer
             return field_answer(field, answer, step, profile, cfg, facts, authorized=True)
         resolved = {f.id: resolve_field(f) for f in batch}
