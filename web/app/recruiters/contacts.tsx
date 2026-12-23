@@ -8,6 +8,7 @@ type Contact = Person & {
   confidence: 'possible' | 'likely';
   verified_email?: string;
   draft: string;
+  connected_at?: string;
 };
 export type Lookup = {
   job_id: string;
@@ -38,7 +39,7 @@ function lookupId(id: string) {
   return /^finder-\d+$/.test(id) ? id.slice(7) : 'application:' + id;
 }
 
-export function useRecruiterLookups() {
+export function useRecruiterLookups(trackConnections = false) {
   const [lookups, setLookups] = useState<Lookup[]>([]);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -56,6 +57,8 @@ export function useRecruiterLookups() {
         setLookups(rows);
         if (rows.some(row => row.status === 'queued' || row.status === 'searching' || row.status === 'waiting')) {
           timer = setTimeout(load, rows.some(row => row.status === 'queued' || row.status === 'searching') ? 2000 : 15000);
+        } else if (trackConnections && rows.some(row => row.contacts.length)) {
+          timer = setTimeout(load, 15_000);
         }
       } catch {
         if (!controller.signal.aborted) timer = setTimeout(load, 15000);
@@ -70,7 +73,7 @@ export function useRecruiterLookups() {
       clearTimeout(timer);
       window.removeEventListener('focus', load);
     };
-  }, [attempt]);
+  }, [attempt, trackConnections]);
 
   const dialog = useRef<HTMLDialogElement>(null);
   const [target, setTarget] = useState<Job>();
@@ -153,9 +156,16 @@ function CopyButton({ label, text }: { label: string; text: string }) {
   </>;
 }
 
+const connectionDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+
+function Connected({ at }: { at: string }) {
+  return <time dateTime={at}>Connected {connectionDate.format(new Date(at))}</time>;
+}
+
 function Outreach({ person }: { person: Contact }) {
   const [draft, setDraft] = useState(person.draft);
   return <div className="recruiter-draft">
+    {person.connected_at && <strong>Next, message them</strong>}
     <label>Draft outreach
       <textarea aria-label={`Draft for ${person.name}`} rows={5} value={draft} onChange={event => setDraft(event.target.value)} />
     </label>
@@ -178,6 +188,7 @@ export function RecruiterContacts({ lookup, showJob = false }: { lookup: Lookup;
         <strong>{person.name}</strong>
         <LinkedIn person={person} />
       </div>
+      {person.connected_at && <Connected at={person.connected_at} />}
       <p>{person.title}</p>
       <p>{person.confidence === 'likely' ? 'Likely' : 'Possible'} {person.kind === 'recruiter' ? 'recruiter' : 'hiring manager'} match</p>
       {person.verified_email && <div className="recruiter-email">
@@ -204,6 +215,14 @@ export function RecruiterContacts({ lookup, showJob = false }: { lookup: Lookup;
 
 export type FindRecruiter = (job: Job) => void;
 
+function LookupSummary({ lookup }: { lookup: Lookup }) {
+  const dates = lookup.contacts.flatMap(person => person.connected_at ? [person.connected_at] : []);
+  const latest = dates.sort().at(-1);
+  if (latest) return <Connected at={latest} />;
+  const count = lookup.contacts.length;
+  return count ? count + (count === 1 ? ' match' : ' matches') : lookup.message || states[lookup.status];
+}
+
 export function TrackedRecruiters({ lookups, jobs, findRecruiter, busy }: {
   lookups: Lookup[]; jobs: Job[]; findRecruiter: FindRecruiter; busy: boolean;
 }) {
@@ -222,7 +241,7 @@ export function TrackedRecruiters({ lookups, jobs, findRecruiter, busy }: {
     {lookups.map(lookup => <details key={lookup.job_id}>
       <summary>
         <span>{lookup.company} · {lookup.job_title}</span>
-        <small>{lookup.contacts.length ? lookup.contacts.length + (lookup.contacts.length === 1 ? ' match' : ' matches') : lookup.message || states[lookup.status]}</small>
+        <small><LookupSummary lookup={lookup} /></small>
       </summary>
       <RecruiterContacts lookup={lookup} />
       {['needs_company', 'paused', 'error', 'no_match'].includes(lookup.status) &&

@@ -357,7 +357,13 @@ def _append_event(store, scope, id, request: ApplicationEventRequest | GmailEvid
 
 def sync_gmail(store, scope, *, receipts_since=None, page_token=None):
     from .google_tools import GoogleTools
+    from .linkedin_connections import sync_connections
 
+    google = GoogleTools(store.app_path.parent)
+    result = dict(updated=0, unmatched=[], skipped=0, truncated=False)
+    if receipts_since is not None and not google.status(refresh=False)['connected']:
+        return result
+    since_ms = int(receipts_since.timestamp() * 1000) if receipts_since is not None else None
     applications = []
     active = set()
     seen = set()
@@ -372,20 +378,14 @@ def sync_gmail(store, scope, *, receipts_since=None, page_token=None):
                 seen.update(evidence.get('message_id') for evidence in gmail)
                 if row['status'] in ('submitted', 'applied', 'interview'):
                     active.add(row['id'])
-    result = dict(updated=0, unmatched=[], skipped=0, truncated=False)
-    if not applications or (receipts_since is not None and not active):
-        return result
-    google = GoogleTools(store.app_path.parent)
+    updates = []
     try:
-        options = {}
-        if receipts_since is not None:
-            if not google.status(refresh=False)['connected']:
-                return result
-            options = dict(since_ms=int(receipts_since.timestamp() * 1000), seen=seen, pages=4, page_token=page_token)
-        updates, next_page = google.tracker_messages(applications, **options)
-        result['truncated'] = bool(next_page)
-        if receipts_since is not None:
-            result['next_page'] = next_page
+        if applications and (since_ms is None or active):
+            options = {} if since_ms is None else dict(since_ms=since_ms, seen=seen, pages=4, page_token=page_token)
+            updates, next_page = google.tracker_messages(applications, **options)
+            result['truncated'] = bool(next_page)
+            if since_ms is not None:
+                result['next_page'] = next_page
     except Exception:
         raise ValueError('Could not read Gmail. Check your Google connection and try again.') from None
     for update in updates:
@@ -401,6 +401,14 @@ def sync_gmail(store, scope, *, receipts_since=None, page_token=None):
             result['skipped'] += 1
             continue
         result['updated' if changed else 'skipped'] += 1
+    if not page_token:
+        try:
+            connected, truncated = sync_connections(store, scope, google, since_ms)
+        except Exception:
+            raise ValueError('Could not check LinkedIn connections in Gmail. Try syncing again.') from None
+        if connected:
+            result['connected'] = connected
+        result['truncated'] |= truncated
     return result
 
 

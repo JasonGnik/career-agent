@@ -43,31 +43,33 @@ def approved_workday_link(value, origin):
 
 
 class MailHTML(HTMLParser):
-    def __init__(self, body):
+    def __init__(self, body, inline_links):
         super().__init__(convert_charrefs=True)
         self.links, self.text = [], []
+        self.inline_links = inline_links
         self.feed(body)
 
     def handle_starttag(self, tag, attrs):
         if tag == 'a':
-            self.links.extend(v for k, v in attrs if k == 'href' and v)
+            target = self.text if self.inline_links else self.links
+            target.extend(v for k, v in attrs if k == 'href' and v)
 
     def handle_data(self, data):
         self.text.append(data)
 
 
-def mail_parts(payload, *, separator=''):
+def mail_parts(payload, *, separator='', inline_links=False):
     mime = payload.get('mimeType')
     raw = payload.get('body', {}).get('data', '')
     if mime in ('text/plain', 'text/html') and not payload.get('filename') and 0 < len(raw) <= 128_000:
         try:
             body = base64.urlsafe_b64decode(raw + '=' * (-len(raw) % 4)).decode(errors='replace')
-            yield (body, []) if mime == 'text/plain' else (separator.join((html := MailHTML(body)).text), html.links)
+            yield (body, []) if mime == 'text/plain' else (separator.join((html := MailHTML(body, inline_links)).text), html.links)
         except (ValueError, AssertionError):
             pass  # a malformed MIME part cannot supply a value
     if mime and mime.startswith('multipart/'):
         for child in payload.get('parts', []):
-            yield from mail_parts(child, separator=separator)
+            yield from mail_parts(child, separator=separator, inline_links=inline_links)
 
 
 def gmail_value(api, query, since, extract, seen, deadline):
