@@ -17,6 +17,7 @@ from .deck_facts import FactError, draft_from_notes, missing_facts, open_fields,
 from .intake import confirm_jobs, ranked, repeated_confirmations, save_entries
 from .deck_intake import intake, manual_materials, private_apply_path, save_intake
 from .letter_import import import_letter
+from .letter_policy import LetterChoice, get_policy, save_choice
 from .models import StrictModel
 from .profile_import import MAX_FILE_BYTES, read_document
 from .provider_retry import draft
@@ -167,6 +168,26 @@ def deck_router(store, scope, views):
         response.headers['Cache-Control'] = 'no-store'
         return intake(store, scope)
 
+    @router.get('/letter-policy')
+    def read_letter_policy():
+        return get_policy(store, scope).public()
+
+    @router.put('/letter-policy')
+    def update_letter_policy(body: LetterChoice):
+        try:
+            return save_choice(store, scope, body).public()
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+
+    @router.get('/letter-policy/pdf')
+    def download_letter():
+        try:
+            content = get_policy(store, scope).pdf(store)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        return Response(content, media_type='application/pdf', headers={
+            'Cache-Control': 'no-store', 'Content-Disposition': 'attachment; filename="cover-letter.pdf"'})
+
     @router.get('/cover-letters')
     def read_letters():
         profile = get_application_profile(store, scope)
@@ -192,6 +213,8 @@ def deck_router(store, scope, views):
             source = source.rstrip('\n')
         if len(source) > 12000:
             raise HTTPException(422, 'Shorten the letter to 12,000 characters or fewer.')
+        if detect and get_policy(store, scope).mode != 'legacy':
+            raise HTTPException(409, 'AI swaps are off for this cover letter choice.')
         return import_letter(store, scope, source, detect)
 
     @router.post('/intake')

@@ -9,6 +9,7 @@ import json
 import re
 import time
 from pathlib import Path
+from .letter_policy import get_policy
 from .providers import create_provider, BudgetStop
 from .research import retrieve
 from .store import now
@@ -157,6 +158,11 @@ def validate_drafts(submission, snapshot):
 
 
 def execute_writing(store, run, provider=None):
+    if (run['payload'].get('snapshot', {}).get('include_cover_letter')
+            and get_policy(store, run['scope']).mode != 'legacy'):
+        store.finish(run['scope'], run['id'], 'partial', {
+            'summary': 'Cover letter settings changed. Prepare again.', 'finished_at': now()})
+        return
     if run['payload'].get('document_format') in ('structured_v2', 'tailored_materials'):
         from .writing_structured import execute_structured_writing
         return execute_structured_writing(store, run, provider)
