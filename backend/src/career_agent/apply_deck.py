@@ -1747,8 +1747,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
         document = store.get(scope, 'document', Path(filename).stem) or {}
         original = document.get('original_file') or {}
         if checksum and original.get('sha256') == checksum and original.get('storage_key') == filename:
-            return document.get('name') or filename
-        return filename
+            return document.get('name')
 
     drafting = can_draft()
 
@@ -1781,7 +1780,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
             reconcile_employer(card)
         applied = bool(company_tags(history, card['job']['company'], job_id))
         if card['status'] in ('ready', 'needs_you', 'awaiting_answer') or (card['status'] == 'needs_manual' and eligible):
-            fingerprint = digest('applicant-prompts-v16', shared_inputs(), card, applied, eligible, assessments.get(job_id))
+            fingerprint = digest('applicant-prompts-v17', shared_inputs(), card, applied, eligible, assessments.get(job_id))
             if job_id in cached and cached[job_id]['fingerprint'] == fingerprint:
                 cards[index] = json.loads(cached[job_id]['payload'])
                 continue
@@ -1835,14 +1834,14 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
         fields = {f['id']: f['label'] or f['id'] for f in (card.get('form') or {}).get('fields', [])}
         card['missing_labels'] = [[fields.get(key, key) for key in group] for group in card.get('missing') or []]
         card['attachments'] = {key: Path(path).name for key,path in card.pop('files', {}).items()}
-        if 'resume' in card['attachments']:
-            card['attachments']['resume'] = resume_name(card['attachments']['resume'], card.get('hashes', {}).get('resume'))
         card['can_prepare_workday'] = legacy_workday_draft(card)
-        for key in ('hashes','citations','original_drafts','proof_id','workday_draft_id','workday_saved','answer_fact_inputs'):
-            card.pop(key, None)
         if card['status'] not in (*REVIEW, 'awaiting_answer'):
             for key in ('form','answers','letter','attachments'):
                 card.pop(key, None)
+        elif 'resume' in card['attachments']:
+            card['resume_source_name'] = resume_name(card['attachments']['resume'], card.get('hashes', {}).get('resume'))
+        for key in ('hashes','citations','original_drafts','proof_id','workday_draft_id','workday_saved','answer_fact_inputs'):
+            card.pop(key, None)
         if fingerprint:
             updates.append((scope, job_id, fingerprint, json.dumps(card)))
     if updates:

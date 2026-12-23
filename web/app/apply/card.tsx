@@ -127,6 +127,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     if (value === 'work_sample') return 'Selected projects · PDF generated on approval';
     if (value === 'writing_sample') return 'Writing sample · PDF generated on approval';
     if (value === 'cover_letter') return 'Cover letter';
+    if (value === 'resume' && card.resume_source_name) return card.resume_source_name;
     return card.attachments?.[value];
   }
   const showLetter = letterFields.length > 0 || !!card.letter;
@@ -319,7 +320,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
             </div> :
             <div className="saved-answer" key={f.id}><div>{f.label || f.id}
               {f.description && <QuestionInstructions description={f.description}/>}</div>
-              <span>{attachmentName(f) || [values[f.id]].flat().map(v =>
+              <span title={f.type === 'file' && values[f.id] === 'resume' ? card.attachments?.resume : undefined}>
+                {attachmentName(f) || [values[f.id]].flat().map(v =>
                 f.options.find(o => o.value === v)?.label ?? v).join(', ')}</span>
               {['text','textarea','date','url','email','phone','number','file'].includes(f.type) &&
                 !letterFields.includes(f.id) && <button type="button" disabled={busy}

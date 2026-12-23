@@ -11,7 +11,7 @@ export type Card = {has_form?: boolean; finder_id: number; version: number; defe
     company_type?: string | null; company_size?: string | null; title: string; company: string; location: string; url: string; employer_url?: string; ats?: string; web_fill_supported?: boolean; employment_type?: string;
     salary?: string; overall?: number | null; band?: string; snapshot?: JobSnapshot & {role_overview?: string; work_arrangement?: string};
     description?: string | null; posted_at?: string; remote_status?: string}; letter?: string; form?: {fields: Field[]}; answers?: Record<string, Answer>;
-  attachments?: Record<string,string>; flags?: string[]; letter_field_ids?: string[];
+  attachments?: Record<string,string>; resume_source_name?: string | null; flags?: string[]; letter_field_ids?: string[];
   review_question_ids?: string[];
   note_draft_ids?: string[];
   review_snapshot?: string;
