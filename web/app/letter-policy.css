@@ -1,0 +1,9 @@
+.letter-policy { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; }
+.letter-policy :is(select, textarea, input[type=file]) { width: 100%; min-width: 0; padding: 10px; font-size: 16px; }
+.letter-policy p { color: var(--color-muted); font-size: 15px; }
+.letter-policy label { display: grid; gap: 6px; font-size: 15px; }
+.letter-policy .letter-optional, .letter-actions { display: flex; gap: 10px; align-items: center; min-height: 44px; }
+.letter-policy .letter-optional { cursor: pointer; }
+.letter-policy .letter-optional input[type=checkbox] { width: 18px; height: 18px; min-height: 0; margin: 0; flex: none; }
+.letter-actions button:last-child { border: none; background: none; padding: 10px; }
+.letter-policy a { justify-self: start; font-size: 15px; }

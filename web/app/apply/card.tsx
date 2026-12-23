@@ -126,11 +126,12 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     if (field.type !== 'file' || typeof value !== 'string') return;
     if (value === 'work_sample') return 'Selected projects · PDF generated on approval';
     if (value === 'writing_sample') return 'Writing sample · PDF generated on approval';
-    if (value === 'cover_letter') return 'Cover letter';
     if (value === 'resume' && card.resume_source_name) return card.resume_source_name;
+    if (value === 'cover_letter') return card.letter_mode === 'blank' ? 'Blank page · PDF'
+      : card.letter_mode === 'pdf' ? 'Original PDF' : 'Cover letter';
     return card.attachments?.[value];
   }
-  const showLetter = letterFields.length > 0 || !!card.letter;
+  const showLetter = !card.letter_mode && (letterFields.length > 0 || !!card.letter);
   const values = {...Object.fromEntries(Object.entries(card.answers ?? {}).map(([k,a]) => [k,a.value])), ...edits};
   if (letter !== (card.letter ?? '')) {
     for (const f of fields) {

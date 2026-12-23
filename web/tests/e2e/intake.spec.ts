@@ -22,6 +22,11 @@ async function setup(page: Page) {
   };
   const posts: unknown[] = [];
   await page.route('**/api/**', route => route.abort());
+  const policy = { mode: 'legacy', optional: false, text: '', has_pdf: false };
+  await page.route('**/api/apply-deck/letter-policy', route => {
+    if (route.request().method() === 'PUT') Object.assign(policy, route.request().postDataJSON());
+    return route.fulfill({ json: policy });
+  });
   await page.route('**/api/profile/intake/resume*', route => {
     expect(route.request().headers()['content-type']).toContain('multipart/form-data');
     expect(route.request().postDataBuffer()?.toString()).toContain('Sample Candidate');
@@ -44,7 +49,7 @@ async function setup(page: Page) {
     }
     return route.fulfill({ json: draft });
   });
-  return { draft, posts };
+  return { draft, posts, policy };
 }
 
 test('manual entry works without a provider and retains edits to uploaded résumé facts', async ({ page }) => {
@@ -459,4 +464,48 @@ test('returning candidates see unanswered personal facts and can still confirm',
   await expect(page.getByRole('button', { name: /Confirm profile/ })).toBeEnabled();
   await page.getByRole('link', { name: 'Back to interview' }).click();
   await expect(page.getByRole('heading', { name: 'Start with your résumé' })).toBeVisible();
+});
+
+test('cover letter choice carries across settings, interview and profile without importing text', async ({ page }) => {
+  const { draft, policy } = await setup(page);
+  draft.tap_step = 'cover_letters';
+  draft.values.cover_letters = true;
+  await page.route('**/api/settings', route => route.fulfill({ json: { model_provider: 'anthropic', locked: [] } }));
+  await page.route('**/api/documents?kind=cover_letter&optional=false', route => {
+    expect(route.request().postDataBuffer()?.toString()).toContain('%PDF');
+    Object.assign(policy, { mode: 'pdf', optional: false, has_pdf: true });
+    return route.fulfill({ json: { message: 'Saved' } });
+  });
+
+  await page.goto('/settings');
+  const choice = page.getByLabel('Cover letter choice');
+  await choice.selectOption('blank');
+  const optional = page.getByLabel('Also include it when optional');
+  await expect(optional).not.toBeChecked();
+  await optional.check();
+  await click(page, 'Save choice');
+  await expect(page.getByRole('link', { name: 'Download PDF' })).toBeVisible();
+
+  await page.goto('/interview');
+  await expect(choice).toHaveValue('blank');
+  await expect(optional).toBeChecked();
+  await expect(page.getByRole('button', { name: 'Import my letter' })).toHaveCount(0);
+  await choice.selectOption('pdf');
+  await expect(page.getByRole('button', { name: 'Next' })).toBeDisabled();
+  await page.getByLabel(/Choose PDF/).setInputFiles(sample);
+  await click(page, 'Save choice');
+  await expect(page.getByText('Choose a PDF up to 5 MB.')).toBeVisible();
+  await page.getByLabel(/Choose PDF/).setInputFiles({ name: 'letter.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF') });
+  await click(page, 'Save choice');
+  await expect(page.getByLabel(/Replace saved PDF/)).toBeVisible();
+
+  await page.goto('/interview#review');
+  await expect(choice).toHaveValue('pdf');
+  await expect(page.getByText('Cover letter template', { exact: true })).toHaveCount(0);
+  await choice.selectOption('text');
+  await page.getByLabel('Cover letter text').fill('I am interested in {role} at {company}.');
+  await click(page, 'Save choice');
+  await expect(page.getByText('Cover letter choice saved.')).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel('Cover letter text')).toHaveValue('I am interested in {role} at {company}.');
 });

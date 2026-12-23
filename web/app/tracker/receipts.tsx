@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, screenshotUrl } from '../api';
+import { api, accountUrl } from '../api';
 import './receipts.css';
 
 export type Summary = {
@@ -73,7 +73,7 @@ function Details({ item, refresh }: { item: Receipt; refresh: () => void }) {
     </form>;
   }
 
-  const shot = screenshotUrl(path + '/screenshot');
+  const shot = accountUrl(path + '/screenshot');
   return <>
     <div className="receipt-bar"><strong>{mode(item)}</strong>{flag(null)}</div>
     <p>{item.final_status === 'dry_run_filled' ? 'Form filled' : item.final_status.replaceAll('_', ' ')}

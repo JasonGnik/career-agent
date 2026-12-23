@@ -10,7 +10,7 @@ export function bindAccount(value: string) {
   binding = value;
 }
 
-export function screenshotUrl(path: string) {
+export function accountUrl(path: string) {
   return '/api' + path + (binding ? '?career_account=' + encodeURIComponent(binding) : '');
 }
 

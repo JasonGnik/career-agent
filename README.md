@@ -2,8 +2,8 @@
 
 Career Agent helps job seekers discover roles and prepare employer applications in
 the background. In **Application review**, check the employer and form answers
-before deciding on each application. The deck uses your saved résumé and fills in
-your cover letter template with the employer and role. Choose **Yes, draft answers** to write
+before deciding on each application. The deck uses your saved résumé and the cover
+letter choice you save in **Settings**. Choose **Yes, draft answers** to write
 and check open-ended answers from your profile and the posting. Review the
 result before you approve the application.
 
@@ -47,8 +47,8 @@ and an independent queue worker, bound locally. Ctrl-C stops the owned processes
   locally. The resulting profile supplies ATS answers and review-card criteria.
   [Implementation details and offline scores](docs/pr3-notes.md)
 - **Application review:** check prepared forms, edit or skip individual answers, and
-  follow the application pipeline. Update the cover letter template in Application
-  review and replace the saved résumé in Finder. [Application deck guide](docs/apply-deck.md)
+  follow the application pipeline. Choose how to handle cover letters in **Settings**
+  or the interview. Replace the saved résumé in Finder. [Application deck guide](docs/apply-deck.md)
 - **LLM Ops:** per-agent/run tracing, tokens, latency, cost, deterministic checks,
   and human quality reviews. Quality is not inferred from a successful execution.
 - **Search settings:** titles, keywords/exclusions, location/radius, workplace,
@@ -260,9 +260,10 @@ answer for the same EEO topic. The form must offer the chosen option.
 An unfamiliar type remains inspectable as `unsupported` and needs review.
 
 The worker fills by name, ID or a scoped selector and checks the value.
-The application deck uses the saved original résumé and the rendered cover letter
-template. Standalone application runs can consume artifacts from a separate writing
-run. The worker attaches a cover letter when the form offers a matching upload. A required control with
+You can skip letters, attach a blank page, reuse a PDF unchanged, or use saved
+text with only `{company}` and `{role}` filled in. These choices use no AI for letters.
+Optional fields stay empty unless you opt in. [Cover letter settings](docs/apply-deck.md#cover-letters)
+also let you keep your existing template. A required control with
 a known answer and no unique selector appears in the report's
 `selector_handoffs`. This is the handoff hook for screen-based assistance.
 The default worker takes no screenshots.
