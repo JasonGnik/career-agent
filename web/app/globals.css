@@ -66,15 +66,10 @@ button:disabled { cursor: default; }
 .account-entry { min-height: 100svh; padding-block: clamp(12px, 5vh, 48px); }
 .password-options { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: center; margin-top: -10px; font-size: 14px; }
 .password-options label { margin-left: auto; }
-.password-options button, .recovery-links button { padding: 0; }
-.recovery-links { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; }
-.recovery-links button:only-child { margin-inline: auto; }
-.recovery input[name=code] { font-family: var(--font-mono), monospace; letter-spacing: .15em; }
 .account-form h1 { margin-top: 16px; font-size: 40px; letter-spacing: -.04em; }
 .account-form input, .account-form select { width: 100%; display: block; margin-top: 6px; padding: 10px; }
 .account-form p { color: var(--color-muted); }
 .account-form [role=alert] { color: var(--color-danger); }
-.recovery [role=alert], .recovery strong { color: var(--color-ink); font-weight: 500; }
 .account-menu, .account-form button[type=button]:not(.google-button) { background: none; border: none; color: var(--color-copy); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
 .google-button { gap: 10px; padding: 0 12px; background: #131314; border-color: #8e918f; color: #e3e3e3; font: 500 14px/20px 'Google Sans', var(--font-body); }
 .google-pending { display: flex; align-items: center; justify-content: space-between; }
