@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Career Agent PDF</title>
+<style>
+  body { width: 270px; padding: 14px; background: #202020; color: white; font: 14px/1.4 system-ui; }
+  h1 { font-size: 18px; margin: 0; }
+  label { display: block; margin: 14px 0; }
+  input { accent-color: #333; vertical-align: middle; margin: 0 4px 0 0; }
+  button, .picker { background: white; color: black; border: 0; border-radius: 6px; padding: 8px 12px; font: inherit; cursor: pointer; }
+  .picker { position: relative; background: none; color: white; border: 1px solid #999; text-align: center; }
+  .picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+  button:disabled { opacity: .45; }
+  button:enabled:hover { background: #a2ebcd; }
+  :focus-visible, .picker:focus-within, .picker:hover { outline: 2px solid #a2ebcd; outline-offset: 3px; }
+  #file { overflow-wrap: anywhere; }
+</style>
+<h1>Easy Apply cover letter</h1>
+<p id="file"></p>
+<label class="picker">Choose a PDF<input type="file" accept=".pdf"></label>
+<label><input type="checkbox"> Attach to optional fields too</label>
+<button id="attach" disabled>Attach PDF</button>
+<button id="forget" disabled>Forget PDF</button>
+<p role="status"></p>
+<script src="popup.js"></script>
+</html>
