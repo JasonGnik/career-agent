@@ -212,3 +212,51 @@ def test_password_signup_after_google_does_not_open_existing_account(tmp_path):
         assert response.status_code == 400
         assert 'sign in' in response.json()['detail']
         assert client.get('/account').status_code == 401
+
+
+def test_desktop_password_recovery_opens_only_the_verified_workspace(tmp_path, monkeypatch):
+    origin = 'http://127.0.0.1:43453'
+    owner = str(UUID(int=1))
+    email = 'daisy@example.test'
+    password = 'new password'
+    codes = iter(['012345', '23456789'])
+
+    def upstream(request):
+        path = request.url.path
+        body = json.loads(request.content)
+        if path == '/auth/v1/recover':
+            assert body == {'email': email}
+            return httpx.Response(200, json={})
+        if path == '/auth/v1/verify':
+            assert request.method == 'POST'
+            assert body == dict(email=email, type='recovery', token=body['token'])
+            if body['token'] == '000000':
+                return httpx.Response(403, json={'error_code': 'otp_expired'})
+            assert body['token'] == next(codes)
+            return httpx.Response(200, json=dict(access_token='secret', refresh_token='private', expires_in=3600))
+        assert request.method == 'PUT' and path == '/auth/v1/user'
+        assert request.headers['authorization'] == 'Bearer secret'
+        if body == {'password': 'old password'}:
+            return httpx.Response(422, json={'error_code': 'same_password'})
+        assert body == {'password': password}
+        return httpx.Response(200, json={'id': owner, 'email': email})
+
+    monkeypatch.setenv('CAREER_ISOLATED_PROFILE', '1')
+    monkeypatch.setenv('CAREER_DATA_DIR', str(tmp_path / 'test'))
+    accounts = tmp_path / 'accounts'
+    Store(accounts / owner / 'data')
+    cloud = Supabase('https://example.test', 'fixture', httpx.MockTransport(upstream))
+    app = create_hosted(accounts, origin, None, cloud, legacy=tmp_path / 'legacy', worker=False)
+    with TestClient(app, base_url=origin) as client:
+        assert client.post('/account/forgot', json={'name': email}).json() == {}
+        assert client.get('/account').status_code == 401
+        for code, attempt, message in [('000000', password, 'expired'), ('012345', 'old password', 'new code')]:
+            response = client.post('/account/reset', json=dict(name=email, code=code, password=attempt))
+            assert response.is_client_error and message in response.json()['detail']
+            assert client.get('/account').status_code == 401
+        result = client.post('/account/reset', json=dict(name=email, code='23456789', password=password))
+        result.raise_for_status()
+        assert 'secret' not in result.text and 'private' not in result.text
+        assert result.json()['name'] == email
+        assert client.get('/account').json() == result.json()
+        assert client.get('/profile', headers={'X-Career-Account': result.json()['binding']}).is_success

@@ -201,7 +201,7 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
             return {'checkpoint_pending': tenant.warning} if desktop else {}
         if desktop and action in ('start', 'backup'):
             return await workspace('start' if action == 'start' else 'save', request)
-        actions = ('login', 'register', 'google', 'migrate') if desktop else ('login', 'register')
+        actions = ('login', 'register', 'google', 'migrate', 'forgot', 'reset') if desktop else ('login', 'register')
         if action not in actions or request.headers.get('content-type') != 'application/json':
             raise HTTPException(400, 'Invalid account request.')
         try:
@@ -222,12 +222,16 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
                     raise HTTPException(409, 'Close your old app and retry the import.') from None
                 await tenant.workspace.start(worker)
             return status(login)
-        session = await cloud.authenticate(action, body)
         if desktop:
             async with sign_in:
                 if sessions:
                     raise HTTPException(409, 'Already signed in. Reload this window.')
+                if action == 'forgot':
+                    await cloud.request_code(body.get('name'))
+                    return {}
+                session = await cloud.authenticate(action, body)
                 return await activate(session, token, response)
+        session = await cloud.authenticate(action, body)
         return await activate(session, token, response)
 
     async def activate(session, token, response):

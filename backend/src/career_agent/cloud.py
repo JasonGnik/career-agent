@@ -62,6 +62,12 @@ class Login:
     refresh: str | None
 
 
+def account_email(value):
+    if not isinstance(value, str) or len(value) > 254 or not re.fullmatch(r'[^@\s]+@[^@\s]+', value):
+        raise HTTPException(400, 'Enter your email address.')
+    return value
+
+
 def google_email(user):
     match user:
         case {'app_metadata': {'provider': 'google'}, 'identities': [{'provider': 'google'}], 'email': str(email)} if email:
@@ -92,10 +98,21 @@ class Supabase:
             raise HTTPException(503, UNAVAILABLE) from None
         if result.is_success:
             return result
-        if result.status_code >= 500 or result.status_code == 404:
-            raise HTTPException(503, UNAVAILABLE)
+        if path == '/auth/v1/recover':
+            if result.status_code in (400, 403, 404, 422):
+                return result
+            if result.status_code == 429:
+                try:
+                    if result.json().get('error_code') == 'over_email_send_rate_limit':
+                        return result
+                except (ValueError, AttributeError):
+                    pass
         if result.status_code == 429:
             raise HTTPException(429, 'Too many attempts. Wait a minute, then retry.')
+        if path == '/auth/v1/verify' and 400 <= result.status_code < 500:
+            raise HTTPException(400, 'That code is incorrect or expired. Check the code or request a new one.')
+        if result.status_code >= 500 or result.status_code == 404:
+            raise HTTPException(503, UNAVAILABLE)
         if path.startswith('/auth/'):
             if path.endswith('grant_type=pkce'):
                 raise HTTPException(401, 'Google sign-in expired or failed. Try again.')
@@ -103,6 +120,9 @@ class Supabase:
                 raise HTTPException(400, 'Could not create this account. If you already have one, sign in.')
             raise HTTPException(401, 'Incorrect email or password.')
         raise HTTPException(503, 'Supabase could not access your private profile. Retry or check storage limits.')
+
+    async def request_code(self, name):
+        await self.request('POST', '/auth/v1/recover', json={'email': account_email(name)})
 
     async def authenticate(self, action, body):
         if action == 'google':
@@ -113,19 +133,35 @@ class Supabase:
             path = 'token?grant_type=pkce'
             credentials = {'auth_code': code, 'code_verifier': verifier}
         else:
-            email, password = body.get('name'), body.get('password')
-            if not isinstance(email, str) or '@' not in email or len(email) > 254:
-                raise HTTPException(400, 'Enter your email address.')
+            email, password = account_email(body.get('name')), body.get('password')
             if not isinstance(password, str) or not 12 <= len(password) <= 256:
                 raise HTTPException(400, 'Enter a password of at least 12 characters.')
-            path = 'signup' if action == 'register' else 'token?grant_type=password'
-            credentials = {'email': email, 'password': password}
+            if action == 'reset':
+                code = body.get('code')
+                if not isinstance(code, str) or not re.fullmatch(r'[0-9]{6,10}', code):
+                    raise HTTPException(400, 'Enter the code from your email.')
+                path = 'verify'
+                credentials = {'email': email, 'token': code, 'type': 'recovery'}
+            else:
+                path = 'signup' if action == 'register' else 'token?grant_type=password'
+                credentials = {'email': email, 'password': password}
         result = await self.request('POST', '/auth/v1/' + path, json=credentials)
         auth = result.json()
         bearer = auth.get('access_token')
         if not bearer:
             raise HTTPException(503, 'Could not start a session. Try signing in again.')
-        user = (await self.request('GET', '/auth/v1/user', bearer)).json()
+        if action == 'reset':
+            try:
+                user = (await self.request('PUT', '/auth/v1/user', bearer, json={'password': password})).json()
+            except HTTPException as error:
+                if error.status_code == 503:
+                    raise HTTPException(503, 'Could not confirm the change. Try signing in with your new password '
+                                             'or request a new code.') from None
+                if error.status_code == 429:
+                    raise HTTPException(429, 'Too many attempts. Wait a minute, then request a new code.') from None
+                raise HTTPException(400, 'Request a new code and choose a different password.') from None
+        else:
+            user = (await self.request('GET', '/auth/v1/user', bearer)).json()
         name = google_email(user) if action == 'google' else user.get('email', email)
         return Login(str(UUID(user['id'])), name, bearer, secrets.token_hex(16),
                      time.monotonic() + min(3600, int(auth['expires_in'])), auth.get('refresh_token'))
