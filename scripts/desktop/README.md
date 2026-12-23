@@ -95,6 +95,13 @@ In Supabase **Authentication → Email Templates → Reset password**, use the s
 
 Before enabling Google, apply [the profile policies](../../supabase/migrations/202612140001_profiles.sql) and [the identity trigger](../../supabase/migrations/202612210001_single_identity.sql) once in order. The trigger rejects adding another provider to an existing user. Review any existing users with multiple providers separately. The trigger does not change existing links or revoke sessions. Leave manual linking off.
 
-Configure Google as a web client with the Supabase callback URI. Use only OpenID, email and profile. Allow `http://127.0.0.1:*/**` in Supabase redirect URLs. In Google Testing mode, add each tester to the audience. Gmail access requires a separate connection in Settings.
+Keep the Google web client, its secret and the Supabase callback URI for older builds. Keep `http://127.0.0.1:*/**` in Supabase redirect URLs. Builds without a Desktop client still use that route.
+
+To use Career Agent branding in the system browser, configure the same Google project and Supabase project as the web client.
+
+1. In Google Auth Platform, check **Branding** and the test audience. Under **Clients**, create a [Desktop app](https://developers.google.com/identity/protocols/oauth2/native-app) client. The app uses an ephemeral loopback port and requests only OpenID, email and profile. Gmail access stays separate.
+2. In Supabase Authentication, open the [Google provider](https://supabase.com/docs/guides/auth/social-sign-in/auth-google). Append the Desktop ID to **Client IDs** after a comma. Keep the web ID first, preserve the web secret and leave **Skip nonce checks** off.
+3. Set `googleOAuth.clientId` in `desktop/package.json` to the public Desktop client ID. Commit that ID and rebuild both packages with **Desktop builds**. Never commit the downloaded JSON or a secret.
+4. Test an existing Google account before distributing the build. If Google specifically requires the Desktop client secret, a local build can pass `-c.extraMetadata.googleOAuth.clientSecret="$GOOGLE_DESKTOP_CLIENT_SECRET"` to electron-builder alongside the client ID. Anyone can extract this value from the package. Never supply the web secret. Leave it unset whenever possible.
 
 [Supabase automatically links matching email addresses](https://supabase.com/docs/guides/auth/identities). With [confirmation off](https://supabase.com/docs/guides/auth/general-configuration), someone else could have registered that password. Career Agent accepts Google only for an account created with Google that has exactly one Google identity. Use the original method or a different address. Google cannot recover a password account.

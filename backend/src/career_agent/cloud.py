@@ -68,6 +68,17 @@ def account_email(value):
     return value
 
 
+def google_grant(body):
+    match body:
+        case {'id_token': str(token), 'nonce': str(nonce)} if len(body) == 2:
+            if token.strip() and re.fullmatch(r'[A-Za-z0-9_-]{43}', nonce):
+                return 'token?grant_type=id_token', {'provider': 'google', **body}
+        case {'auth_code': str(code), 'code_verifier': str(verifier)} if len(body) == 2:
+            if code and re.fullmatch(r'[A-Za-z0-9._~-]{43,128}', verifier):
+                return 'token?grant_type=pkce', body
+    raise HTTPException(400, 'Invalid Google sign-in. Try again.')
+
+
 def google_email(user):
     match user:
         case {'app_metadata': {'provider': 'google'}, 'identities': [{'provider': 'google'}], 'email': str(email)} if email:
@@ -114,7 +125,7 @@ class Supabase:
         if result.status_code >= 500 or result.status_code == 404:
             raise HTTPException(503, UNAVAILABLE)
         if path.startswith('/auth/'):
-            if path.endswith('grant_type=pkce'):
+            if path.endswith(('grant_type=pkce', 'grant_type=id_token')):
                 raise HTTPException(401, 'Google sign-in expired or failed. Try again.')
             if path.endswith('/signup'):
                 raise HTTPException(400, 'Could not create this account. If you already have one, sign in.')
@@ -126,12 +137,7 @@ class Supabase:
 
     async def authenticate(self, action, body):
         if action == 'google':
-            code, verifier = body.get('auth_code'), body.get('code_verifier')
-            if (not isinstance(code, str) or not code or not isinstance(verifier, str)
-                    or not re.fullmatch(r'[A-Za-z0-9._~-]{43,128}', verifier)):
-                raise HTTPException(400, 'Invalid Google sign-in. Try again.')
-            path = 'token?grant_type=pkce'
-            credentials = {'auth_code': code, 'code_verifier': verifier}
+            path, credentials = google_grant(body)
         else:
             email, password = account_email(body.get('name')), body.get('password')
             if not isinstance(password, str) or not 12 <= len(password) <= 256:

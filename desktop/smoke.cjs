@@ -12,7 +12,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 const executablePath = path.resolve(process.argv[2])
 const user = { id: '12345678-1234-1234-1234-123456789abc', email: 'demo@example.invalid' }
 const password = 'local test password'
-let manifest, backup, challenge, provider, updateChecks = 0
+let manifest, backup, challenge, hashedNonce, provider, updateChecks = 0
 
 const cloud = http.createServer(async (req, res) => {
   const url = req.url.split('?')[0]
@@ -35,7 +35,22 @@ const cloud = http.createServer(async (req, res) => {
     redirect.searchParams.set('code', 'one-use')
     return res.writeHead(302, { Location: redirect.href }).end()
   }
+  if (url === '/google/token') {
+    const form = new URLSearchParams(data.toString())
+    assert.equal(form.get('client_id'), 'offline-desktop')
+    assert.equal(form.get('code'), 'google-code')
+    assert.equal(createHash('sha256').update(form.get('code_verifier')).digest('base64url'), challenge)
+    return json({ id_token: 'offline-identity' })
+  }
   assert.equal(req.headers.apikey, 'offline')
+  if (req.url === '/auth/v1/token?grant_type=id_token') {
+    const { provider: issuer, id_token, nonce } = JSON.parse(data)
+    assert.equal(issuer, 'google')
+    assert.equal(id_token, 'offline-identity')
+    assert.equal(createHash('sha256').update(nonce).digest('hex'), hashedNonce)
+    provider = 'google'
+    return json({ access_token: 'offline', refresh_token: 'offline', expires_in: 3600 })
+  }
   if (url === '/auth/v1/logout') return json({})
   if (url === '/auth/v1/signup' || req.url === '/auth/v1/token?grant_type=password') {
     provider = 'email'
@@ -83,6 +98,7 @@ async function launch(mode) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'Career Agent test '))
   const legacy = path.join(dir, 'legacy', 'example')
   const env = { ...process.env, CAREER_DESKTOP_TEST: '1', CAREER_TEST_DIR: dir,
+    CAREER_TEST_GOOGLE_ID: mode === 'restore' ? 'offline-desktop' : '',
     CAREER_TEST_CLOUD: 'http://127.0.0.1:' + cloud.address().port,
     PATH: process.platform === 'win32' ? path.join(process.env.SystemRoot, 'System32') : dir }
   delete env.CAREER_ALLOW_SUBMIT
@@ -160,8 +176,20 @@ if len(sys.argv) > 3:
       await page.getByText(/Google sign-in canceled/).waitFor()
       const url = await startGoogle()
       await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].hide())
-      assert.equal(new URL(url).origin, env.CAREER_TEST_CLOUD)
-      const callback = await fetch(url)
+      let target = new URL(url)
+      if (mode === 'restore') {
+        assert.equal(target.origin + target.pathname, 'https://accounts.google.com/o/oauth2/v2/auth')
+        const params = target.searchParams
+        assert.equal(params.get('client_id'), env.CAREER_TEST_GOOGLE_ID)
+        challenge = params.get('code_challenge')
+        hashedNonce = params.get('nonce')
+        target = new URL(params.get('redirect_uri'))
+        assert.equal(target.hostname, '127.0.0.1')
+        target.search = new URLSearchParams({ code: 'google-code', state: params.get('state') })
+      } else {
+        assert.equal(target.origin, env.CAREER_TEST_CLOUD)
+      }
+      const callback = await fetch(target)
       assert.match(await callback.text(), /Return to Career Agent/)
       await button(user.email + ' · Sign out').waitFor()
       await page.waitForFunction(() => document.visibilityState === 'visible' && document.hasFocus())

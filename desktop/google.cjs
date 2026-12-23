@@ -22,10 +22,16 @@ h1 { font-size: 24px }
   }
 </script>`
 
-function googleSignIn(cloud, openExternal, timeout = 120000) {
-  const path = '/google/' + randomBytes(32).toString('base64url')
+function googleSignIn(cloud, openExternal, {
+  timeout = 120000, clientId = '', clientSecret, tokenEndpoint = 'https://oauth2.googleapis.com/token',
+} = {}) {
+  const state = randomBytes(32).toString('base64url')
+  const path = clientId ? '/' : '/google/' + state
   const verifier = randomBytes(32).toString('base64url')
+  const nonce = randomBytes(32).toString('base64url')
+  const controller = new AbortController()
   const { promise, resolve } = Promise.withResolvers()
+  let redirect
   const server = createServer((req, res) => {
     const [target, query] = req.url.split('?', 2)
     if (!server.listening || req.method !== 'GET' || target !== path ||
@@ -33,13 +39,21 @@ function googleSignIn(cloud, openExternal, timeout = 120000) {
       return res.writeHead(404).end()
     }
     const params = new URLSearchParams(query)
+    if (clientId && (params.getAll('state').length !== 1 || params.get('state') !== state)) {
+      return res.writeHead(400).end()
+    }
     const codes = params.getAll('code')
     const error = params.get('error') || params.get('error_code')
     if (error) {
       const message = params.get('error_description') || error
       finish({ error: 'Google sign-in failed. ' + message.slice(0, 500) })
     } else if (codes.length === 1 && codes[0]) {
-      finish({ auth_code: codes[0], code_verifier: verifier })
+      if (clientId) {
+        server.close()
+        exchange(codes[0])
+      } else {
+        finish({ auth_code: codes[0], code_verifier: verifier })
+      }
     } else if (query) {
       return res.writeHead(400).end()
     }
@@ -55,19 +69,43 @@ function googleSignIn(cloud, openExternal, timeout = 120000) {
   const timer = setTimeout(() => finish({ error: 'Google sign-in timed out. Try again.' }), timeout)
   function finish(result) {
     clearTimeout(timer)
-    server.close()
+    controller.abort()
+    if (server.listening) server.close()
     resolve(result)
+  }
+
+  async function exchange(code) {
+    try {
+      const response = await fetch(tokenEndpoint, {
+        method: 'POST', redirect: 'error', signal: controller.signal,
+        body: new URLSearchParams({
+          client_id: clientId, code, code_verifier: verifier,
+          ...(clientSecret && { client_secret: clientSecret }),
+          grant_type: 'authorization_code', redirect_uri: redirect,
+        }),
+      })
+      const { id_token, error_description } = await response.json()
+      if (!clientSecret && error_description === 'client_secret is missing.') {
+        return finish({ error: 'Google requires a Desktop client secret. Contact the app owner.' })
+      }
+      if (response.ok && typeof id_token === 'string' && id_token) return finish({ id_token, nonce })
+    } catch {}
+    finish({ error: 'Could not complete Google sign-in. Try again.' })
   }
 
   server.setTimeout(5000)
   server.on('error', () => finish({ error: 'Could not start Google sign-in. Try again.' }))
   server.listen(0, '127.0.0.1', async () => {
-    const url = new URL('/auth/v1/authorize', cloud)
-    url.search = new URLSearchParams({
-      provider: 'google',
-      redirect_to: 'http://127.0.0.1:' + server.address().port + path,
-      code_challenge: createHash('sha256').update(verifier).digest('base64url'),
-      code_challenge_method: 's256',
+    if (controller.signal.aborted) return server.close()
+    redirect = 'http://127.0.0.1:' + server.address().port + path
+    const challenge = createHash('sha256').update(verifier).digest('base64url')
+    const url = clientId ? new URL('https://accounts.google.com/o/oauth2/v2/auth') : new URL('/auth/v1/authorize', cloud)
+    url.search = new URLSearchParams(clientId ? {
+      client_id: clientId, redirect_uri: redirect, response_type: 'code', scope: 'openid email profile',
+      state, nonce: createHash('sha256').update(nonce).digest('hex'),
+      code_challenge: challenge, code_challenge_method: 'S256',
+    } : {
+      provider: 'google', redirect_to: redirect, code_challenge: challenge, code_challenge_method: 's256',
     })
     try {
       await openExternal(url.href)

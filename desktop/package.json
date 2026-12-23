@@ -3,6 +3,9 @@
   "productName": "Career Agent",
   "version": "0.1.0",
   "main": "main.cjs",
+  "googleOAuth": {
+    "clientId": ""
+  },
   "private": true,
   "author": "Career Agent",
   "description": "Personal job search and application review",

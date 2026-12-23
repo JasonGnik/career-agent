@@ -70,10 +70,13 @@ async function launch() {
   })
   const contents = window.webContents
   const trusted = event => event.senderFrame === contents.mainFrame && new URL(contents.getURL()).origin === origin
+  const google = runtime.test
+    ? { clientId: process.env.CAREER_TEST_GOOGLE_ID, tokenEndpoint: runtime.cloud + '/google/token' }
+    : require('./package.json').googleOAuth
   let pending
   ipcMain.handle('google-sign-in', async event => {
     if (!trusted(event) || pending) return { error: 'Cannot start Google sign-in.' }
-    pending = googleSignIn(runtime.cloud, url => shell.openExternal(url))
+    pending = googleSignIn(runtime.cloud, url => shell.openExternal(url), google)
     const result = await pending.result
     pending = null
     return result
