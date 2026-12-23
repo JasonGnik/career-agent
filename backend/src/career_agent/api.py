@@ -1,4 +1,3 @@
-import io
 import hashlib
 import os
 import re
@@ -7,7 +6,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, UploadFile, Request, Query
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse, FileResponse
-from pypdf import PdfReader
+from .letter_policy import LetterChoice, save_choice
 from .models import Preferences, Feedback, RunRequest, QualityReview
 from . import onboarding, interview_intake
 from .autonomy import ApplyPolicy, read_policy, save_policy
@@ -335,30 +334,30 @@ def create_app(data_dir=None):
         return match_criteria(job, profile_criteria())
 
     @app.post("/documents")
-    def document(file: UploadFile, kind: Literal["resume", "cover_letter"] = "resume", preferred: bool = False):
+    def document(file: UploadFile, kind: Literal["resume", "cover_letter"] = "resume",
+                 preferred: bool = False, optional: bool = False):
         data = file.file.read(5_000_001)
         if kind == 'resume':
             return {**import_upload(file, data, kind), 'message': 'Base resume and profile facts saved.'}
         if len(data) > 5_000_000:
-            raise HTTPException(413, "Resume must be smaller than 5 MB")
-        name = Path(file.filename or "resume.txt").name
+            raise HTTPException(413, "Cover letter must be 5 MB or smaller.")
+        name = Path(file.filename or "letter.txt").name
+        if name.lower().endswith(".pdf"):
+            try:
+                choice = LetterChoice(mode='pdf', optional=optional)
+                policy = save_choice(store, LOCAL_SCOPE, choice, pdf=data)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from None
+            return {'id': policy.pdf_sha256, 'message': 'Original cover letter PDF saved.'}
+        if not name.lower().endswith(".txt"):
+            raise HTTPException(415, "Use a PDF or UTF-8 TXT file.")
         try:
-            if name.lower().endswith(".pdf"):
-                reader = PdfReader(io.BytesIO(data))
-                if reader.is_encrypted or len(reader.pages) > 15:
-                    raise ValueError("Unsupported PDF")
-                text = "\n".join((page.extract_text() or "")[:20000] for page in reader.pages)
-            elif name.lower().endswith(".txt"):
-                text = data.decode("utf-8")
-            else:
-                raise HTTPException(415, "Use a text-based PDF or UTF-8 TXT file")
-        except HTTPException:
-            raise
-        except Exception:
-            raise HTTPException(422, "Could not read this resume. Try a text-based PDF or TXT export.")
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            raise HTTPException(422, "Choose a UTF-8 text file.") from None
         text = text.strip()[:40000]
         if len(text) < 20:
-            raise HTTPException(422, "No readable text found. Scanned PDFs need a text export.")
+            raise HTTPException(422, "Enter at least 20 characters for a text letter.")
         material = save_material(store, LOCAL_SCOPE, kind='cover_letter_base', name=name, text=text, preferred=preferred)
         return {'id': material['id'], 'preferred': material['preferred'], 'message': 'Optional cover letter saved.'}
 

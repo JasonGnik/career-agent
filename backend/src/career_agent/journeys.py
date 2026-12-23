@@ -11,6 +11,7 @@ from pathlib import Path
 import subprocess
 import sys
 from .relevance import queue_candidates
+from .letter_policy import get_policy
 from .store import Store, ident, now
 
 SCOPE='local-candidate'
@@ -62,6 +63,7 @@ def create(store,source,*,max_results=1,cover_letter=True):
     _capacity(store)
     sources=material_sources_snapshot(store,SCOPE)
     if not sources['documents']:raise ValueError('Upload your original resume first')
+    cover_letter = cover_letter and get_policy(store, SCOPE).mode == 'legacy'
     if cover_letter and not any(m['kind']=='cover_letter_base' for m in sources['materials']):raise ValueError('Upload a base cover letter first')
     from .job_identity import job_identity_keys
     # An uncertain submission is not proof of success, but must be excluded

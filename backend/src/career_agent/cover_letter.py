@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import Field, ValidationError
 
+from .letter_policy import get_policy
 from .applications import get_application_profile
 from .claim_checker import HAIKU, Step, check_cover_units, response_issue, sentence_texts
 from .models import StrictModel
@@ -184,7 +185,7 @@ def _fit_limits(groups, attempts, max_words, max_characters):
 
 def build_cover_letter(store, scope, job, resume, *, call, samples=None):
     settings = get_application_profile(store, scope)
-    if settings.get('cover_letters') is False:
+    if get_policy(store, scope).mode != 'legacy' or settings.get('cover_letters') is False:
         return _finish([], [], {}, [])
     posting = posting_context(job)
     source = posting_fact(posting)

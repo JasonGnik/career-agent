@@ -5,6 +5,7 @@ so a crash between queueing and checkpointing can safely repeat the advance.
 """
 import hashlib
 import json
+from .letter_policy import get_policy
 from .store import ident, now
 from .relevance import queue_candidates
 from .models import StrictModel
@@ -22,6 +23,8 @@ class CampaignRequest(StrictModel):
 
 def create_campaign(store, scope, request):
     from .writing_store import material_sources_snapshot
+    if get_policy(store, scope).mode != 'legacy':
+        request = {**request, 'cover_letter': False}
     preferences = store.discovery_snapshot(scope)
     sources = material_sources_snapshot(store, scope)
     documents = sources['documents']
