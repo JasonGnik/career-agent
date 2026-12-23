@@ -72,8 +72,8 @@ test('onboarding checks CLI installation and sign-in again without saving or res
     { ok: true, code: 'ok', message: 'Signed in.' },
   ];
   await page.route('**/api/**', route => route.abort());
-  await page.route('**/api/profile/letter', route => route.fulfill({
-    json: { cover_letters: true, cover_letter_voice: 'Friendly' },
+  await page.route('**/api/apply-deck/letter-policy', route => route.fulfill({
+    json: { mode: 'legacy', optional: false, text: '', has_pdf: false },
   }));
   await page.route('**/api/profile/onboarding', route => route.fulfill({ json: { questions: [], documents: [] } }));
   await page.route('**/api/settings', route => {

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, Clipboard, Upload } from 'lucide-react';
 import { AnimatePresence, motion, MotionConfig, useIsPresent, useReducedMotion } from 'motion/react';
 import { api } from '../api';
+import { LetterPolicy } from '../letter-policy';
 import type { Intake } from './intake-fields';
 import { Letter, Pace, Pay, Recency, Roles, Start, Travel, spring } from './animated';
 import { Choice, Inputs, Locations, Quote, StandingAnswers, type Control } from './choices';
@@ -44,7 +45,7 @@ const steps: Step[] = [
   { id: 'experience_summary', title: 'What work did you do in your latest role?', inputs: ['experience_summary'] },
   { id: 'posting_age', title: 'How recent should the postings be?', control: Recency },
   { id: 'picks', title: 'How many jobs do you want to review?', control: Pace, defaults: { picks: 10, period: 'week' } },
-  { id: 'cover_letters', title: 'Use this letter for each job?', control: Letter },
+  { id: 'cover_letters', title: 'How should we handle cover letters?', control: Letter },
   { id: 'eeo_pronouns', title: 'What pronouns do you use?', optional: true },
   { id: 'eeo_gender', title: 'What’s your gender?', optional: true },
   { id: 'eeo_race', title: 'What’s your race?', optional: true },
@@ -108,6 +109,7 @@ function interviewPath(data: Intake, values: Intake['values']) {
 
 export function Interview({ data, update }: { data: Intake; update: (data: Intake) => void }) {
   const [edits, edit] = useState<Intake['values']>({});
+  const [letterDirty, setLetterDirty] = useState(false);
   const [visit, revisit] = useState(0);
   const [busy, working] = useState('');
   const [error, fail] = useState('');
@@ -124,7 +126,7 @@ export function Interview({ data, update }: { data: Intake; update: (data: Intak
   const local = (values.work_modes as string[] ?? []).some(m => m !== 'remote');
   const ready = optional || id === 'resume' || (id === 'salary_expectation' && values.salary_depends) ||
     (inputs ?? [id]).every(key => (inputs && data.optional.includes(key)) || filled(values[key]));
-  const valid = ready && (id !== 'locations.tiers' || (filled(values.work_modes) && (!local || places.some(p => !p.startsWith('remote_')))))
+  const valid = ready && !letterDirty && (id !== 'locations.tiers' || (filled(values.work_modes) && (!local || places.some(p => !p.startsWith('remote_')))))
     && (id !== 'willing_to_relocate' || values.willing_to_relocate || !places.includes('anywhere'))
     && (id !== 'start_date' || filled(values.notice_period));
   const last = index === path.length - 1;
@@ -225,6 +227,7 @@ export function Interview({ data, update }: { data: Intake; update: (data: Intak
           <CurrentQuestion>
             <h1 tabIndex={-1}>{title}</h1>
             {id === 'resume' ? <Resume data={data} upload={file => send('resume', { file })} />
+              : Widget === Letter ? <LetterPolicy onDirty={setLetterDirty}><Letter {...control} /></LetterPolicy>
               : Widget ? <Widget {...control} />
               : inputs ? <Inputs {...control} ids={inputs} />
               : <>

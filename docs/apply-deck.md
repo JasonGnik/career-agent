@@ -4,7 +4,7 @@ Start the interview, upload your résumé and confirm your profile. **Plan** sho
 
 **Apply** opens when the search finds jobs. Choose **Yes** to proceed or **No** to skip a job. A job may need another answer or your approval of a draft. Dry runs never submit. **Setup** shows the confirmed interview alongside editable application answers. **Tracker** shows progress and manual steps.
 
-Use **Import my letter** during the interview or in **Setup**. Paste text or upload a PDF, DOCX, TXT or Markdown file. **Find swaps** sends the letter to your configured model once. **Mark manually** works offline. Check the highlighted text and choose **Edit swaps** to change it. **Confirm template** saves your version. Each job then fills `{company}`, `{role}`, `{name}` and the `{why_team}` sentence locally.
+Choose [how to handle cover letters](#cover-letters) in **Settings** or the interview.
 
 The worker queues results for preparation even if you close the page. Opening Application review also queues eligible older jobs. Supported forms enter the Yes/No stack once prepared. The application pipeline gives access to specific review cards and earlier decisions. Start the local worker with `cd backend && uv run python3 -m career_agent.worker`. The worker and API must point at the same private `CAREER_DATA_DIR`.
 
@@ -41,7 +41,7 @@ The file overlays the existing application profile for deck preparation. Missing
 
 The worker fills known employer fields from your profile and saved answers. Opening a card or a manual row makes no model request. In Finder, **Yes** moves preparation and any needed answer drafting ahead of background work. A Yes on the labeling screen only records a label.
 
-For a card with unanswered prose questions, **Yes, draft answers** starts writing and checking immediately. Review the result and fill any gaps. You can also enter your own answers. **Yes — Apply** authorizes the reviewed application and moves it ahead of background work. Submission requires separate permission. **No** skips the application. **Y** and **N** match the buttons. **E** opens the cover letter. Open **Tracker** to see submitted and in-progress applications.
+For a card with unanswered prose questions, **Yes, draft answers** starts writing and checking immediately. Review the result and fill any gaps. You can also enter your own answers. **Yes — Apply** authorizes the reviewed application and moves it ahead of background work. Submission requires separate permission. **No** skips the application. **Y** and **N** match the buttons. **E** opens the cover letter in template mode. Open **Tracker** to see submitted and in-progress applications.
 
 After the cards, open a row under **Needs attention / manual** to see the worker’s reason, missing field labels, and any screenshot or readback. Workday cards use the public posting. The questions appear after Yes opens the employer form. If a question needs you, it returns at the end of the review stack. Choose **Continue application** to use your answer on the open tab, or **Answer later** to move it to the end again. Closing the application or restarting the worker requires manual follow-up.
 
@@ -53,7 +53,20 @@ The decline policy uses a required pronouns field's explicit free-text opt-out w
 
 To record answers you already confirmed without approving a prepared card, use `python3 -m career_agent.apply_deck save <finder-id> --remember --edits '<JSON object keyed by field ID>'`. For choice questions, use the choice values listed by `apply_deck status <finder-id>`.
 
+### Cover letters
+
+Open **Settings** or the interview, choose an option under **Cover letters**, then select **Save choice**.
+
+- **No cover letter** leaves the field empty. A required field needs your attention.
+- **Attach a blank page** uses the same blank, one-page PDF for every required upload.
+- **Use my PDF as-is** accepts an unencrypted PDF up to 5 MB, including a scanned or blank page. The file stays unchanged.
+- **Use my text** replaces only `{company}` and `{role}`. Keep the result short enough for one page when a PDF is required.
+
+These choices skip AI for cover letters. Check **Also include it when optional** to include a letter on optional fields. Otherwise, the app leaves those fields empty. For an upload, **Download PDF** gives you a copy for manual applications. A text-only field cannot accept a PDF.
+
 ### Cover letter template
+
+**Use profile template settings** preserves the previous behavior. In template mode, use **Import my letter** in the interview or profile. Paste text or upload a PDF, DOCX, TXT or Markdown file. **Find swaps** sends the letter to your configured model once. **Mark manually** works offline. Check the highlighted text and choose **Edit swaps** to change it. **Confirm template** saves your version. Each job then fills `{company}`, `{role}`, `{name}` and the `{why_team}` sentence locally.
 
 Fresh preparation uses the bundled `backend/letter-template.example.md` as the fallback. Use **Your application answers** to edit the template saved at `$CAREER_DATA_DIR/letter-template.md`. The approved letter fills `{role}` and `{company}` from the posting using string substitution. Custom templates can also use `{name}`. An older private template with `{reason}` or `{proof}` falls back to the bundled letter and shows a note on the card. Update the private template to use it again.
 
@@ -63,7 +76,7 @@ The deck proposes the rendered letter for job-specific free-text prompts such as
 
 With `CAREER_ALLOW_SUBMIT` unset, the deck displays **DRY RUN — submit disabled**. **Y** approves the current card for a headless Chromium fill. The worker verifies the current public schema, fills approved fields, uploads attachments, reads back selected values and file hashes, and writes a full-page PNG to `$CAREER_DATA_DIR/apply-screenshots/finder-<id>.png`. Dry runs allow public reads and attachment transfers. The submit control is only sought in the live-dispatch branch. Form events and the Playwright route guard block application submission during preparation and dry-run filling.
 
-**Dry run uses placeholder attachments** is the default. Each approved file field gets a generated one-page PDF with a generic filename. Readback verifies and records the SHA-256 of the actual placeholder. This applies to the resume, cover-letter PDF and manually replaced attachments. The reviewed prose still fills ordinary text fields. Set `CAREER_DRY_RUN_PLACEHOLDER_FILES=0` on the API and worker to skip dry-run uploads entirely. An unanswered required upload then needs manual attention. The deck uses original documents only when the accepted card authorizes submission and the worker has submission enabled.
+**Dry run uses placeholder attachments** is the default for employer websites. Offline loopback fixtures can verify the exact selected letter. Each approved file field gets a generated one-page PDF with a generic filename. Readback verifies and records the SHA-256 of the actual placeholder. This applies to the resume, cover-letter PDF and manually replaced attachments. The reviewed prose still fills ordinary text fields. Set `CAREER_DRY_RUN_PLACEHOLDER_FILES=0` on the API and worker to skip dry-run uploads entirely. An unanswered required upload then needs manual attention. The deck uses original documents only when the accepted card authorizes submission and the worker has submission enabled.
 
 In dry-run mode, **Yes, with missing answers** can queue a partial fill for inspection. Missing required answers prevent submission. A mismatch, closed form, login, captcha, redirect or unrecognized required control leads to **needs manual**. Browser results include a screenshot when Chromium could open the page. Application events and readback are available locally. A browser that fails to launch cannot produce a screenshot.
 

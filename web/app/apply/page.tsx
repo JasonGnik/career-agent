@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { api, screenshotUrl } from '../api';
+import { api, accountUrl } from '../api';
 import { DeckSearch } from './deck-search';
 import { ReviewBar, type Filter } from './review-bar';
 import { ApplyCard } from './card';
@@ -255,7 +255,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
             <span>{lastApproved.job.company} · {lastApproved.job.title}</span>
             {approval.group === 'Needs attention / manual' && lastApproved.reason && <p>{lastApproved.reason}</p>}
           </div>
-          {lastApproved.screenshot ? <a href={screenshotUrl(lastApproved.screenshot)} target="_blank" rel="noreferrer">
+          {lastApproved.screenshot ? <a href={accountUrl(lastApproved.screenshot)} target="_blank" rel="noreferrer">
             {approval.group === 'Approved, filled as a dry run (not submitted)' ? 'View filled form' : 'View form screenshot'}</a>
             : approval.group === 'Needs attention / manual' && <Link href="/apply/activity">View next steps</Link>}
           <button className="finder-new" onClick={() => setLastYes(undefined)}>Dismiss</button>

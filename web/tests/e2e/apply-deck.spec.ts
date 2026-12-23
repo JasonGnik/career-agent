@@ -1017,3 +1017,21 @@ test('written answers grow across employer field types and keep keyboard focus',
     await expect.poll(() => editor.evaluate(el => el.clientHeight)).toBeLessThan(100);
   }
 });
+
+test('a blank PDF appears in application answers without a letter editor', async ({ page }) => {
+  const card: Card = {
+    finder_id: 1, version: 1, status: 'ready', reason: '', letter_mode: 'blank', letter_field_ids: ['letter'],
+    job: { ats: 'greenhouse', company: 'Studio', title: 'Designer', location: 'Remote', url: 'https://example.invalid/jobs/1' },
+    form: { fields: [{ id: 'letter', type: 'file', label: 'Cover letter', required: true, options: [] }] },
+    answers: { letter: { value: 'cover_letter', source: 'letter preference', reason: '', needs_review: false } },
+  };
+  await page.route('**/api/apply-deck', route => route.fulfill({ json: {
+    cards: [card], counts: {}, cost_usd: 0, unprepared: 0, submit_enabled: false,
+  } }));
+  await page.goto('/apply');
+  await page.getByRole('button', { name: 'Application answers' }).click();
+  await expect(page.getByText('Blank page · PDF')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Edit cover letter/ })).toHaveCount(0);
+  await page.keyboard.press('e');
+  await expect(page.getByRole('textbox', { name: 'Cover letter' })).toHaveCount(0);
+});

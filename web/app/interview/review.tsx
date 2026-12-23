@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, ArrowRight, Pencil, Search } from 'lucide-react';
 import { api } from '../api';
+import { LetterPolicy } from '../letter-policy';
 import { displayValue, FieldEditor, type Intake } from './intake-fields';
 import { CoverTemplate } from './cover-template';
 import { WeeklyTarget } from './weekly-target';
@@ -17,6 +18,7 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
   const router = useRouter();
   const [editing, setEditing] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [letterDirty, setLetterDirty] = useState(false);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'unanswered'>('all');
@@ -47,6 +49,13 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
     if (id === 'target_roles') ids.unshift(id);
     else if (id === 'adjacent_roles') ids.splice(ids.includes('target_roles') ? 1 : 0, 0, id);
     else ids.push(id);
+  }
+
+  const sections = [...groups];
+  const letters = sections.findIndex(([, ids]) => ids.includes('cover_letters'));
+  if (letters >= 0 && groups.has('Weekly target')) {
+    const [section] = sections.splice(letters, 1);
+    sections.splice(sections.findIndex(([, ids]) => ids.includes('picks')) + 1, 0, section);
   }
 
   useEffect(() => {
@@ -112,12 +121,12 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
       {groups.size > 1 && <select className="review-jump" aria-label="Jump to section" value=""
         onChange={event => document.getElementById(event.target.value)?.focus()}>
         <option value="" disabled>Jump to section…</option>
-        {[...groups].map(([group, ids], index) => <option key={group} value={ids.includes('picks') ? 'target' : 'section-' + index}>{group}</option>)}
+        {sections.map(([group, ids], index) => <option key={group} value={ids.includes('picks') ? 'target' : 'section-' + index}>{group}</option>)}
       </select>}
       {data.fields.willing_any_location && <p>Confirming activates the selected standing answers{data.values.agree_acknowledgements
         ? ', including consent and certification answers' : ''}. <button type="button"
         onClick={() => { setFilter('all'); setSearch('Standing answers'); }}>Check rules</button></p>}
-      <button className="primary-button" disabled={busy || !!required.size} onClick={() => save()}>
+      <button className="primary-button" disabled={busy || letterDirty || !!required.size} onClick={() => save()}>
         Confirm profile &amp; see plan <ArrowRight size={16} />
       </button>
       <a href="#missing">Review unanswered job questions <ArrowRight size={14} /></a>
@@ -125,9 +134,8 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
     </aside>
     <div>
       {!groups.size && <p>No matches. Try another search or select all fields.</p>}
-      {[...groups].map(([group, ids], index) => <section key={group} id={ids.includes('picks') ? 'target' : 'section-' + index} tabIndex={-1}>
-        <h2>{group}</h2>
-        {ids.map(id => {
+      {sections.map(([group, ids], index) => {
+        const rows = ids.map(id => {
           if (id === 'picks') return <WeeklyTarget key={id} data={data} update={next => {
             update(next);
             if (!unanswered(next).size) setFilter('all');
@@ -147,10 +155,15 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
             </span>
             <Pencil size={15} />
           </button>;
-        })}
-        {ids.includes('cover_letters') && <CoverTemplate template={data.cover_template ?? ''}
-          onSaved={cover_template => update({ ...data, cover_template })} />}
-      </section>)}
+        });
+        return <section key={group} id={ids.includes('picks') ? 'target' : 'section-' + index} tabIndex={-1}>
+          <h2>{group}</h2>
+          {ids.some(id => id === 'cover_letters' || id === 'cover_letter_voice') ? <LetterPolicy onDirty={setLetterDirty}>
+            {rows}
+            <CoverTemplate template={data.cover_template ?? ''} onSaved={cover_template => update({ ...data, cover_template })} />
+          </LetterPolicy> : rows}
+        </section>;
+      })}
       <button className="review-top" onClick={() => window.scrollTo(0, 0)}>Back to top</button>
     </div>
     <dialog ref={dialog} aria-label="Edit answer" onCancel={event => busy ? event.preventDefault() : close()}>

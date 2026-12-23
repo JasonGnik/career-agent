@@ -12,6 +12,7 @@ export type Card = {has_form?: boolean; finder_id: number; version: number; defe
     salary?: string; overall?: number | null; band?: string; snapshot?: JobSnapshot & {role_overview?: string; work_arrangement?: string};
     description?: string | null; posted_at?: string; remote_status?: string}; letter?: string; form?: {fields: Field[]}; answers?: Record<string, Answer>;
   attachments?: Record<string,string>; resume_source_name?: string | null; flags?: string[]; letter_field_ids?: string[];
+  letter_mode?: 'none' | 'blank' | 'pdf' | 'text' | null;
   review_question_ids?: string[];
   note_draft_ids?: string[];
   review_snapshot?: string;

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { ArrowUpRight } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../api';
+import { LetterPolicy } from '../letter-policy';
 import { Transfer } from '../transfer';
 import { Gmail } from './gmail';
 import { Monid } from './monid';
@@ -56,6 +57,10 @@ export default function SettingsPage() {
               </div>
               {submitError && <p role="alert">{submitError}</p>}
               <Link href="/interview#target">Daily cap and cover letter in Profile <ArrowUpRight size={16} aria-hidden /></Link>
+            </section>
+            <section className="settings-panel" id="cover-letters" aria-label="Cover letters">
+              <h2>Cover letters</h2>
+              <LetterPolicy />
             </section>
             <Gmail settings={settings} />
             <Monid />
