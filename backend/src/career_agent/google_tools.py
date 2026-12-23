@@ -136,7 +136,9 @@ def classify_application_message(content):
                  r'|application (?:was unsuccessful|has been rejected|was not selected)'
                  r'|did not select your application|you were not selected)', outcome):
         return 'rejection'
-    if re.search(r'\b(?:invite|invitation|schedule|arrange)[^.!?]{0,100}interview\b|\binterview (?:invitation|request)', outcome):
+    if (re.search(r'\bplease (?:schedule|arrange|book) (?:an? |your )?interview\b', content)
+            or re.search(r'\b(?:invite|invitation|schedule|arrange)[^.!?]{0,100}interview\b'
+                         r'|\binterview (?:invitation|request)', outcome)):
         return 'interview_invite'
     if re.search(r'\bapplication (?:was |has been )?viewed\b|\bviewed your application\b', content):
         return 'application_viewed'

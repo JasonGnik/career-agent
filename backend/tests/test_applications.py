@@ -177,6 +177,8 @@ def tracked_application(store, key, company='Example Co', title='Project Coordin
      'Thanks for applying to the Project Coordinator position. If we do not move forward, we will notify you.', 'confirmation', 'submitted'),
     ('notifications@ashbyhq.com', 'Interview invitation • Example Co',
      'Please choose a time to meet our team for the Project Coordinator role.', 'interview_invite', 'interview'),
+    ('notifications@ashbyhq.com', 'Your application to Example Co',
+     'If you are available, please schedule an interview for the Project Coordinator role.', 'interview_invite', 'interview'),
     ('example@myworkday.com', 'Update on your application at Example Co',
      'Thank you for applying for R-100 Project Coordinator. We have decided not to move forward with your application.',
      'rejection', 'rejected'),
@@ -190,7 +192,7 @@ def tracked_application(store, key, company='Example Co', title='Project Coordin
     ('jobs-noreply@linkedin.com', 'Your application to Example Co',
      'Thank you for your interest in the Project Coordinator position at Example Co. '
      'Unfortunately, your application was not selected to move forward.', 'rejection', 'rejected'),
-], ids=['greenhouse', 'lever', 'ashby', 'workday', 'linkedin-html', 'linkedin-easy-apply', 'linkedin-view', 'linkedin-rejection'])
+], ids=['greenhouse', 'lever', 'ashby', 'ashby-availability', 'workday', 'linkedin-html', 'linkedin-easy-apply', 'linkedin-view', 'linkedin-rejection'])
 def test_tracker_mail_templates(tracker, tracker_gmail, sender, subject, body, classification, status):
     store, client = tracker
     stamp = tracked_application(store, 'target')
