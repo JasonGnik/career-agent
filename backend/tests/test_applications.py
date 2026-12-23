@@ -170,6 +170,70 @@ def tracked_application(store, key, company='Example Co', title='Project Coordin
     return stamp
 
 
+@pytest.mark.parametrize(('sender', 'subject', 'body', 'classification', 'status'), [
+    ('no-reply@greenhouse-mail.io', 'Thank you for applying to Example Co!',
+     'We have received your application for Project Coordinator.', 'confirmation', 'submitted'),
+    ('no-reply@hire.lever.co', 'Your application to Example Co',
+     'Thanks for applying to the Project Coordinator position. If we do not move forward, we will notify you.', 'confirmation', 'submitted'),
+    ('notifications@ashbyhq.com', 'Interview invitation • Example Co',
+     'Please choose a time to meet our team for the Project Coordinator role.', 'interview_invite', 'interview'),
+    ('notifications@ashbyhq.com', 'Your application to Example Co',
+     'If you are available, please schedule an interview for the Project Coordinator role.', 'interview_invite', 'interview'),
+    ('example@myworkday.com', 'Update on your application at Example Co',
+     'Thank you for applying for R-100 Project Coordinator. We have decided not to move forward with your application.',
+     'rejection', 'rejected'),
+    ('LinkedIn Jobs <jobs-noreply@linkedin.com>', 'Your application was sent to Example Co',
+     '<div>Project <b>Coordinator</b></div><div>Example Co</div><div>Applied just now</div>',
+     'confirmation', 'submitted'),
+    ('jobs-noreply@linkedin.com', 'Your application was sent to Example Co',
+     'Project Coordinator • Example Co', 'confirmation', 'submitted'),
+    ('jobs-noreply@linkedin.com', 'Your application was viewed by Example Co',
+     'Project Coordinator • Example Co', 'application_viewed', 'submitted'),
+    ('jobs-noreply@linkedin.com', 'Your application to Example Co',
+     'Thank you for your interest in the Project Coordinator position at Example Co. '
+     'Unfortunately, your application was not selected to move forward.', 'rejection', 'rejected'),
+], ids=['greenhouse', 'lever', 'ashby', 'ashby-availability', 'workday', 'linkedin-html', 'linkedin-easy-apply', 'linkedin-view', 'linkedin-rejection'])
+def test_tracker_mail_templates(tracker, tracker_gmail, sender, subject, body, classification, status):
+    store, client = tracker
+    stamp = tracked_application(store, 'target')
+    tracked_application(store, 'other', title='UX Designer')
+    tracker_gmail.add(sender, subject, body + ' private-reference', mime='text/html')
+    result = client.post('/applications/sync-gmail').json()
+    assert result['updated'] == 1 and not result['unmatched']
+    history = client.get('/applications/history').json()
+    rows = {row['id']: row for row in history['applications']}
+    assert rows['target']['submitted_at'] == stamp
+    assert rows['target']['status'] == status
+    saved = store.get(SCOPE, 'application', 'target')
+    assert saved['events'][-1]['evidence']['classification'] == classification
+    assert rows['target']['events'][-1]['evidence']['classification'] == classification
+    assert len(rows['other']['events']) == 1
+    assert history['application_tracker']['totals']['submitted'] == 2
+    assert 'private-reference' not in repr((history, result, saved))
+    assert client.post('/applications/sync-gmail').json()['updated'] == 0
+
+
+def test_watcher_keeps_tracking_after_confirmation(tracker, tracker_gmail):
+    from types import SimpleNamespace
+    from career_agent.gmail_receipts import watch_receipts
+
+    store, client = tracker
+    tracked_application(store, 'target')
+    start = datetime.now(timezone.utc) - timedelta(minutes=10)
+    for index, subject in enumerate(['Your application was sent to Example Co',
+                                    'Example Co viewed your application',
+                                    'Your application to Example Co']):
+        body = 'Project Coordinator'
+        if index == 2:
+            body += ' • Unfortunately, we will not be moving forward with your application.'
+        tracker_gmail.add('jobs-noreply@linkedin.com', subject, body, received=start + timedelta(minutes=index))
+        watch_receipts(store, SCOPE, SimpleNamespace(wait=bool))
+    row, = client.get('/applications/history').json()['applications']
+    assert row['status'] == 'rejected'
+    assert [e['evidence']['classification'] for e in row['events'][1:]] == [
+        'confirmation', 'application_viewed', 'rejection']
+
+
 def test_sync_gmail_orders_updates_preserves_submissions_and_retries(tracker, fake_gmail):
     store, client = tracker
     stamp = tracked_application(store, 'one')

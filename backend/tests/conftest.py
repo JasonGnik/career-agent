@@ -76,7 +76,35 @@ def fake_gmail(monkeypatch):
         original(self, *args, **{'service_factory': factory, **kwargs})
 
     monkeypatch.setattr(GoogleTools, '__init__', init)
-    return SimpleNamespace(add=add, queries=queries)
+    return SimpleNamespace(add=add, queries=queries, messages=messages)
+
+
+@pytest.fixture(params=['direct', 'composio'])
+def tracker_gmail(request, fake_gmail, tmp_path, monkeypatch):
+    from career_agent.composio_gmail import ComposioGmail, MAILBOX
+    from career_agent.google_tools import GoogleTools
+
+    if request.param == 'direct':
+        monkeypatch.setattr(GoogleTools, 'status', lambda self, **kw: {'connected': True})
+    else:
+        monkeypatch.setenv('COMPOSIO_API_KEY', 'fixture')
+        monkeypatch.setenv('COMPOSIO_USER_ID', 'fixture')
+        monkeypatch.setenv('COMPOSIO_GMAIL_AUTH_CONFIG_ID', 'fixture')
+        GoogleTools(tmp_path).save_gmail(provider='composio', account=dict(id='fixture', user='fixture', config='fixture'))
+
+        def proxy(self, path, body):
+            assert path == '/tools/execute/proxy' and body['method'] == 'GET'
+            endpoint = body['endpoint']
+            if endpoint == MAILBOX + '/messages':
+                fake_gmail.queries.extend(p['value'] for p in body['parameters'] if p['name'] == 'q')
+                data = {'messages': [{'id': key} for key in fake_gmail.messages]}
+            else:
+                assert endpoint.startswith(MAILBOX + '/messages/')
+                data = fake_gmail.messages[endpoint.rsplit('/', 1)[1]]
+            return dict(status=200, data=data)
+
+        monkeypatch.setattr(ComposioGmail, '_post', proxy)
+    return fake_gmail
 
 
 @pytest.fixture
