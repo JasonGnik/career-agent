@@ -131,6 +131,8 @@ def test_agent_boundaries(tmp_path):
     ('Thank you for applying. If we do not move forward with your application, you will be notified by email.', 'confirmation'),
     ('Thank you for applying. If your qualifications are a match, we will contact you to schedule an interview.', 'confirmation'),
     ('Please schedule an interview if you are available.', 'interview_invite'),
+    ("If you're still interested, we'd like to schedule an interview.", 'interview_invite'),
+    ('Please let us know if you are available to schedule an interview.', 'interview_invite'),
     ('We reviewed your application.', 'other_status_update'),
     ('Unfortunately, Example Co did not select your application to move forward.', 'rejection'),
     ('Unfortunately, we won’t be moving forward with your application.', 'rejection'),

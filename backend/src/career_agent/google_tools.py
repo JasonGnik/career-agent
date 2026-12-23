@@ -129,16 +129,17 @@ def replacement_requests(doc, text):
 def classify_application_message(content):
     """Classify untrusted text locally. Only fixed status labels leave the reader."""
     content = ' '.join(content.casefold().replace('’', "'").split())
-    outcome = re.sub(r'\bif\b[^.!?]*', '', content)
+    decision = re.sub(r'\bif\b[^.!?]*', '', content)
     if re.search(r"\b(?:(?:not|won't) (?:be )?(?:mov(?:e|ing) forward|proceed(?:ing)? with)|will not be proceeding"
                  r'|(?:decided|chosen|decision) not to (?:move forward|proceed)'
                  r'|(?:pursuing|selected|proceed with|moving forward with) (?:another|other) candidate'
                  r'|application (?:was unsuccessful|has been rejected|was not selected)'
-                 r'|did not select your application|you were not selected)', outcome):
+                 r'|did not select your application|you were not selected)', decision):
         return 'rejection'
-    if (re.search(r'\bplease (?:schedule|arrange|book) (?:an? |your )?interview\b', content)
-            or re.search(r'\b(?:invite|invitation|schedule|arrange)[^.!?]{0,100}interview\b'
-                         r'|\binterview (?:invitation|request)', outcome)):
+    invitation = re.sub(r'\bif\b[^.!?]{0,100}?\b(?:selected|shortlisted|match|qualif\w*|meet the requirements'
+                        r'|move forward|proceed|we decide)\b[^.!?]*', '', content)
+    if re.search(r'\b(?:invite|invitation|schedule|arrange|book)[^.!?]{0,100}interview\b'
+                 r'|\binterview (?:invitation|request)', invitation):
         return 'interview_invite'
     if re.search(r'\bapplication (?:was |has been )?viewed\b|\bviewed your application\b', content):
         return 'application_viewed'
