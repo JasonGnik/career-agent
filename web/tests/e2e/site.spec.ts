@@ -43,7 +43,10 @@ test('build and check the static download site', async ({ page }, testInfo) => {
     const hrefs = await page.locator('a').evaluateAll(nodes => nodes.map(a => a.getAttribute('href')));
     for (const href of hrefs) expect(links).toContain(href);
     expect(hrefs).toEqual(expect.arrayContaining(['/', '/privacy', '/terms']));
-    if (path === '/') expect(hrefs).toEqual(expect.arrayContaining(downloads));
+    if (path === '/') {
+      await expect(page.locator(`a[href="${downloads[0]}"]`)).toContainText('Apple silicon');
+      await expect(page.locator(`a[href="${downloads[1]}"]`)).toContainText('x64');
+    }
   }
   expect(unexpected).toEqual([]);
 });
