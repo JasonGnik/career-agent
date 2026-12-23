@@ -66,7 +66,7 @@ export function Choice({ data, set, id }: Control & { id: string }) {
 export function StandingAnswers({ data, set }: Control) {
   const rules = Object.entries(data.fields).filter(([, field]) => field.group === 'Standing answers');
   return <>
-    <p>Selected rules apply across jobs. Turn off any you want to handle individually.</p>
+    <p>Choose which answers to reuse across jobs. Leave a rule off to decide for each job.</p>
     {rules.map(([key, field]) => <div className="tap-options" key={key}>
       <button type="button" data-pick className="pill" aria-pressed={Boolean(data.values[key])}
         onClick={() => set({ [key]: !data.values[key] })}>{field.label}</button>

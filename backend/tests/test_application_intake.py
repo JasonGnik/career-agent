@@ -187,9 +187,15 @@ def test_profile_reuses_application_answers_and_preserves_explicit_opt_out(tmp_p
         return interview(store, 'synthetic', Turn(**kwargs))
 
     fill_required(send)
+    values = interview(store, 'synthetic')['values']
+    assert values['willing_to_relocate'] is False
+    assert values['draft_unverified'] is True
+    for key in ('willing_any_location', 'accept_compensation', 'agree_acknowledgements', 'no_referrals', 'no_conflicts'):
+        assert values[key] is False
     answers = dict(date_of_birth='1994-02-14', gpa='3.25', linkedin_url='https://linkedin.com/in/sample',
                    preferred_name='Sam', languages='English, French', criminal_history=False,
-                   willing_any_location=False, agree_acknowledgements=False, eeo_pronouns='They/them',
+                   accept_compensation=True, willing_any_location=False, agree_acknowledgements=False,
+                   eeo_pronouns='They/them',
                    eeo_transgender='Decline to answer')
     draft = send(edits=answers)
     assert draft['values']['accept_compensation'] is True
