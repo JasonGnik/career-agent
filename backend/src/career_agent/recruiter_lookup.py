@@ -4,14 +4,13 @@ from datetime import UTC, datetime, timedelta
 from .file_io import lock_exclusive
 import json
 import logging
-import os
 import re
 import time
 
 import httpx
 
 from .finder.job_key import board_employer, employer_name
-from .monid_connection import monid_connected
+from .monid_connection import monid_available, monid_connected
 from .monid_people import EMAIL, MONID_ORIGIN, PROFILE, SEARCH, MonidError, MonidPeople
 from .profile_facts import profile_facts
 from .profile_projection import application_evidence, usable
@@ -64,7 +63,7 @@ def outreach(task, person):
 def enqueue(store, scope, job_id, job, *, db=None, manual=False, company_url=''):
     company = employer_name(clean(job.get('company')), clean(job.get('employer')))
     title = clean(job.get('title'))
-    if not company or not title or board_employer(company) or os.getenv('CAREER_ISOLATED_PROFILE') == '1':
+    if not company or not title or board_employer(company) or not monid_available():
         return
     job_id = str(job_id)
     with (store.db() if db is None else nullcontext(db)) as connection:
@@ -387,7 +386,7 @@ class RecruiterWorker:
 def run_worker(store, scope, stop):
     from .monid_connection import credential_path, monid_headers
 
-    if os.getenv('CAREER_ISOLATED_PROFILE') == '1':
+    if not monid_available():
         return
     worker = RecruiterWorker(store, scope)
     with (store.app_path.parent / 'recruiter-worker.lock').open('a', encoding='utf-8') as lease:

@@ -97,8 +97,12 @@ def exchange(client_id, data, refresh_token=None):
     return {'access_token': access, 'refresh_token': refresh, 'expires_at': time() + seconds}
 
 
+def monid_available():
+    return os.getenv('CAREER_ISOLATED_PROFILE') != '1' or os.getenv('CAREER_DESKTOP') == '1'
+
+
 def monid_connected(root):
-    if os.getenv('CAREER_ISOLATED_PROFILE') == '1':
+    if not monid_available():
         return False
     if environment_key():
         return True

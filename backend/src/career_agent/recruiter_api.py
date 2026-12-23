@@ -1,12 +1,11 @@
 from datetime import UTC, datetime
-import os
 import re
 
 from fastapi import APIRouter, HTTPException
 from pydantic import Field, StrictBool
 
 from .models import StrictModel
-from .monid_connection import monid_connected
+from .monid_connection import monid_available, monid_connected
 from .monid_people import SEARCH
 from .recruiter_identity import identity
 from .recruiter_lookup import KIND, SEND_LIMITS, enqueue, list_lookups, lookup_preferences, lookup_view
@@ -38,11 +37,11 @@ def recruiter_router(store, scope):
                 'shared_background': values.get('shared_background', False),
                 'verify_work_email': values.get('verify_work_email', False),
                 'searches_used': len(quota.get(SEARCH, [])), 'search_limit': SEND_LIMITS[SEARCH],
-                'available': os.getenv('CAREER_ISOLATED_PROFILE') != '1'}
+                'available': monid_available()}
 
     @router.put('/preferences')
     def save_preferences(body: RecruiterPreferences):
-        if os.getenv('CAREER_ISOLATED_PROFILE') == '1':
+        if not monid_available():
             raise HTTPException(409, 'Recruiter lookups are available in the local workspace.')
         if body.enabled and not monid_connected(store.app_path.parent):
             raise HTTPException(409, 'Connect Monid in Settings or set MONID_API_KEY before enabling outreach.')
@@ -51,7 +50,7 @@ def recruiter_router(store, scope):
 
     @router.post('/{application_id}')
     def find(application_id: str, body: RecruiterRequest = RecruiterRequest()):
-        if os.getenv('CAREER_ISOLATED_PROFILE') == '1':
+        if not monid_available():
             raise HTTPException(409, 'Recruiter lookups are available in the local workspace.')
         if not monid_connected(store.app_path.parent):
             raise HTTPException(409, 'Connect Monid in Settings to find a recruiter.')

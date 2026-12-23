@@ -49,6 +49,32 @@ def test_manual_connection_is_checked_and_write_only(client, tmp_path, monkeypat
     assert monid.monid_headers(tmp_path) is None
 
 
+def test_desktop_uses_only_the_current_accounts_monid_key(client, tmp_path, monkeypatch):
+    monkeypatch.setenv('CAREER_ISOLATED_PROFILE', '1')
+    monkeypatch.setenv('MONID_API_KEY', 'inherited')
+    monkeypatch.setenv('CAREER_DESKTOP', '1')
+    assert not client.get(PATH).json()['connected']
+    assert monid.monid_headers(tmp_path) is None
+
+    async def inspect(self, url, *, headers, json):
+        assert headers == {'Authorization': 'Bearer ' + KEY}
+        return httpx.Response(200)
+
+    monkeypatch.setattr(httpx.AsyncClient, 'post', inspect)
+    assert client.post(PATH + '/code', json={'code': KEY}).json()['connected']
+    assert monid.monid_headers(tmp_path) == {'Authorization': 'Bearer ' + KEY}
+    assert not monid.monid_connected(tmp_path / 'other')
+    assert client.get('/recruiters/preferences').json()['available']
+    job = {'company': 'Example Studio', 'company_url': 'https://www.example.test/', 'title': 'Engineer'}
+    client.app.state.store.put('local-candidate', 'application', 'example', {'job': job})
+    assert client.post('/recruiters/example').json()['status'] == 'queued'
+
+    monkeypatch.delenv('CAREER_DESKTOP')
+    assert not client.get(PATH).json()['connected']
+    assert not client.get('/recruiters/preferences').json()['available']
+    assert client.post('/recruiters/example').status_code == 409
+
+
 def test_oauth_checks_state_uses_pkce_selects_workspace_and_refreshes(client, tmp_path, monkeypatch):
     monkeypatch.setenv('MONID_OAUTH_CLIENT_ID', 'fixture-client')
     monkeypatch.setenv('MONID_OAUTH_REDIRECT_URI', REDIRECT)
