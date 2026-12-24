@@ -23,10 +23,11 @@ h1 { font-size: 24px }
 </script>`
 
 function googleSignIn(cloud, openExternal, {
-  timeout = 120000, clientId = '', clientSecret, tokenEndpoint = 'https://oauth2.googleapis.com/token',
+  timeout = 120000, clientId, clientSecret, tokenEndpoint = 'https://oauth2.googleapis.com/token',
 } = {}) {
+  const direct = Boolean(clientId && clientSecret)
   const state = randomBytes(32).toString('base64url')
-  const path = clientId ? '/' : '/google/' + state
+  const path = direct ? '/' : '/google/' + state
   const verifier = randomBytes(32).toString('base64url')
   const nonce = randomBytes(32).toString('base64url')
   const controller = new AbortController()
@@ -39,7 +40,7 @@ function googleSignIn(cloud, openExternal, {
       return res.writeHead(404).end()
     }
     const params = new URLSearchParams(query)
-    if (clientId && (params.getAll('state').length !== 1 || params.get('state') !== state)) {
+    if (direct && (params.getAll('state').length !== 1 || params.get('state') !== state)) {
       return res.writeHead(400).end()
     }
     const codes = params.getAll('code')
@@ -48,7 +49,7 @@ function googleSignIn(cloud, openExternal, {
       const message = params.get('error_description') || error
       finish({ error: 'Google sign-in failed. ' + message.slice(0, 500) })
     } else if (codes.length === 1 && codes[0]) {
-      if (clientId) {
+      if (direct) {
         server.close()
         exchange(codes[0])
       } else {
@@ -79,15 +80,11 @@ function googleSignIn(cloud, openExternal, {
       const response = await fetch(tokenEndpoint, {
         method: 'POST', redirect: 'error', signal: controller.signal,
         body: new URLSearchParams({
-          client_id: clientId, code, code_verifier: verifier,
-          ...(clientSecret && { client_secret: clientSecret }),
+          client_id: clientId, client_secret: clientSecret, code, code_verifier: verifier,
           grant_type: 'authorization_code', redirect_uri: redirect,
         }),
       })
-      const { id_token, error_description } = await response.json()
-      if (!clientSecret && error_description === 'client_secret is missing.') {
-        return finish({ error: 'Google requires a Desktop client secret. Contact the app owner.' })
-      }
+      const { id_token } = await response.json()
       if (response.ok && typeof id_token === 'string' && id_token) return finish({ id_token, nonce })
     } catch {}
     finish({ error: 'Could not complete Google sign-in. Try again.' })
@@ -99,8 +96,8 @@ function googleSignIn(cloud, openExternal, {
     if (controller.signal.aborted) return server.close()
     redirect = 'http://127.0.0.1:' + server.address().port + path
     const challenge = createHash('sha256').update(verifier).digest('base64url')
-    const url = clientId ? new URL('https://accounts.google.com/o/oauth2/v2/auth') : new URL('/auth/v1/authorize', cloud)
-    url.search = new URLSearchParams(clientId ? {
+    const url = direct ? new URL('https://accounts.google.com/o/oauth2/v2/auth') : new URL('/auth/v1/authorize', cloud)
+    url.search = new URLSearchParams(direct ? {
       client_id: clientId, redirect_uri: redirect, response_type: 'code', scope: 'openid email profile',
       state, nonce: createHash('sha256').update(nonce).digest('hex'),
       code_challenge: challenge, code_challenge_method: 'S256',

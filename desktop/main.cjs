@@ -71,7 +71,11 @@ async function launch() {
   const contents = window.webContents
   const trusted = event => event.senderFrame === contents.mainFrame && new URL(contents.getURL()).origin === origin
   const google = runtime.test
-    ? { clientId: process.env.CAREER_TEST_GOOGLE_ID, tokenEndpoint: runtime.cloud + '/google/token' }
+    ? {
+        clientId: process.env.CAREER_TEST_GOOGLE_ID,
+        clientSecret: process.env.CAREER_TEST_GOOGLE_SECRET,
+        tokenEndpoint: runtime.cloud + '/google/token',
+      }
     : require('./package.json').googleOAuth
   let pending
   ipcMain.handle('google-sign-in', async event => {

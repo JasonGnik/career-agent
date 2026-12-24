@@ -38,6 +38,7 @@ const cloud = http.createServer(async (req, res) => {
   if (url === '/google/token') {
     const form = new URLSearchParams(data.toString())
     assert.equal(form.get('client_id'), 'offline-desktop')
+    assert(form.get('client_secret') === 'offline-fixture')
     assert.equal(form.get('code'), 'google-code')
     assert.equal(createHash('sha256').update(form.get('code_verifier')).digest('base64url'), challenge)
     return json({ id_token: 'offline-identity' })
@@ -98,7 +99,8 @@ async function launch(mode) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'Career Agent test '))
   const legacy = path.join(dir, 'legacy', 'example')
   const env = { ...process.env, CAREER_DESKTOP_TEST: '1', CAREER_TEST_DIR: dir,
-    CAREER_TEST_GOOGLE_ID: mode === 'restore' ? 'offline-desktop' : '',
+    CAREER_TEST_GOOGLE_ID: 'offline-desktop',
+    CAREER_TEST_GOOGLE_SECRET: mode === 'restore' ? 'offline-fixture' : '',
     CAREER_TEST_CLOUD: 'http://127.0.0.1:' + cloud.address().port,
     PATH: process.platform === 'win32' ? path.join(process.env.SystemRoot, 'System32') : dir }
   delete env.CAREER_ALLOW_SUBMIT
