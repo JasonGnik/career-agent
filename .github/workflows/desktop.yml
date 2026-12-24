@@ -92,6 +92,8 @@ jobs:
             --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD"
           echo CAREER_NOTARY_PROFILE=career-ci >> "$GITHUB_ENV"
       - name: Build installer and update feed
+        env:
+          GOOGLE_DESKTOP_CLIENT_SECRET: ${{ github.event_name != 'pull_request' && secrets.GOOGLE_DESKTOP_CLIENT_SECRET || '' }}
         run: npm --prefix desktop run dist -- --${{ matrix.target }} --${{ matrix.arch }}
       - name: Smoke test packaged app
         timeout-minutes: 5

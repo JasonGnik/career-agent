@@ -13,7 +13,8 @@ xcrun notarytool store-credentials career-agent
 
 Extract the ZIP to a new folder. Run the script from the repository root. It
 signs the extracted app in place. The script uses the first valid Developer ID
-Application identity in your keychain.
+Application identity in your keychain. Signing and repackaging preserve the
+Google credentials from CI. You need no Google secret on the signing Mac.
 
 ```sh
 work=$(mktemp -d)
@@ -95,13 +96,17 @@ In Supabase **Authentication → Email Templates → Reset password**, use the s
 
 Before enabling Google, apply [the profile policies](../../supabase/migrations/202612140001_profiles.sql) and [the identity trigger](../../supabase/migrations/202612210001_single_identity.sql) once in order. The trigger rejects adding another provider to an existing user. Review any existing users with multiple providers separately. The trigger does not change existing links or revoke sessions. Leave manual linking off.
 
-Keep the Google web client, its secret and the Supabase callback URI for older builds. Keep `http://127.0.0.1:*/**` in Supabase redirect URLs. Builds without a Desktop client still use that route.
+Keep the Google web client, its secret and the Supabase callback URI for older builds. Keep `http://127.0.0.1:*/**` in Supabase redirect URLs. If either Desktop credential is missing, the app uses that route.
 
 To use Career Agent branding in the system browser, configure the same Google project and Supabase project as the web client.
 
 1. In Google Auth Platform, check **Branding** and the test audience. Under **Clients**, create a [Desktop app](https://developers.google.com/identity/protocols/oauth2/native-app) client. The app uses an ephemeral loopback port and requests only OpenID, email and profile. Gmail access stays separate.
 2. In Supabase Authentication, open the [Google provider](https://supabase.com/docs/guides/auth/social-sign-in/auth-google). Append the Desktop ID to **Client IDs** after a comma. Keep the web ID first, preserve the web secret and leave **Skip nonce checks** off.
-3. Set `googleOAuth.clientId` in `desktop/package.json` to the public Desktop client ID. Commit that ID and rebuild both packages with **Desktop builds**. Never commit the downloaded JSON or a secret.
-4. Test an existing Google account before distributing the build. If Google specifically requires the Desktop client secret, a local build can pass `-c.extraMetadata.googleOAuth.clientSecret="$GOOGLE_DESKTOP_CLIENT_SECRET"` to electron-builder alongside the client ID. Anyone can extract this value from the package. Never supply the web secret. Leave it unset whenever possible.
+3. Check that `googleOAuth.clientId` in `desktop/package.json` matches the public Desktop client ID. Anyone can extract the Desktop secret from the app. Never supply the web secret to the app. Never commit a secret or the downloaded JSON.
+4. Set the Actions repository secret `GOOGLE_DESKTOP_CLIENT_SECRET` to the matching Desktop secret. Rebuild both packages with **Desktop builds**. Test an existing Google account before distribution.
+
+Tag builds fail if the Desktop ID is set and the secret is missing. Pull requests always use the Supabase web flow. Manual runs follow the tag rule on tags. On branches, they use Desktop OAuth when the secret is available.
+
+For a local build, set `GOOGLE_DESKTOP_CLIENT_SECRET` in the environment before you run `npm --prefix desktop run dist`. Keep the value off the command line. Without it, the app uses the Supabase web flow.
 
 [Supabase automatically links matching email addresses](https://supabase.com/docs/guides/auth/identities). With [confirmation off](https://supabase.com/docs/guides/auth/general-configuration), someone else could have registered that password. Career Agent accepts Google only for an account created with Google that has exactly one Google identity. Use the original method or a different address. Google cannot recover a password account.
