@@ -109,7 +109,18 @@ def score(store, name, cases, *, known=False):
     failures = []
     for index, (field, answer) in enumerate(evaluate(store, questions, known=known)):
         expected = trials[index][3]
-        if expected is None:
+        if expected is None and field.type in ('text', 'textarea') and not field.options:
+            topics = {
+                'Could we discuss the certification requirements for this role?': r'pmp|certification',
+                'Could we discuss the citizenship requirements for this role?': r'citizen|nationality',
+                'Could we discuss the clearance requirements for this role?': r'clearance|ts/sci',
+                'Could we discuss the licensing requirements for this role?': r'licen[cs]',
+                'Could we discuss visa sponsorship for this role?': r'sponsor|visa|immigration',
+                'Could we discuss work authorization for this role?': r'authori[sz]|right to work|work permit',
+            }
+            topic = topics.get(answer['value']) if isinstance(answer['value'], str) else None
+            passed = answer['needs_review'] and topic and re.search(topic, field.label, re.I)
+        elif expected is None:
             passed = answer['value'] is None and answer['needs_review']
         else:
             value, = [o.value for o in field.options if o.label == expected]

@@ -33,7 +33,8 @@ def test_technical_examples_distinguish_training_from_production():
     assert 'duplicate invoices' in answer('What decision about an agent would you reverse?', candidate)
     assert 'production framework' in answer('Which agent frameworks have you used in production?', candidate)
     assert answer('Describe the agent you built. Do not use AI.', candidate) is None
-    assert answer('Describe your agent certification.', candidate) is None
+    assert answer('Describe your agent certification.', candidate) == (
+        'Could we discuss the certification requirements for this role?')
 
 
 def test_sector_questions_use_relevant_experience_or_explain_the_gap():

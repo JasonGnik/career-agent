@@ -28,3 +28,12 @@ def test_agreement_does_not_establish_eligibility(tmp_path):
     ]
     cases = [(q, 'single_select', ('Yes', 'No'), None) for q in prompts]
     assert EVAL['score'](Store(tmp_path), 'combined', cases) == 0
+
+
+def test_grade_free_text_drafts_without_approvals(tmp_path):
+    store = Store(tmp_path)
+    questions = [('Do you have PMP certification?', 'textarea', ()),
+                 ('Will you need visa sponsorship?', 'text', ())]
+    assert EVAL['score'](store, 'written', [(*q, None) for q in questions]) == 0
+    _, answer = next(EVAL['evaluate'](store, [questions[1]], known=True))
+    assert answer['value'] == 'No'

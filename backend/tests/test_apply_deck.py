@@ -3167,3 +3167,32 @@ def test_letter_change_while_waiting_requires_review(store):
     save_choice(store, SCOPE, LetterChoice(mode='blank', optional=True))
     with pytest.raises(PolicyBlocked, match='cover letter changed'):
         require_dispatch(store, SCOPE, card)
+
+
+def test_apply_fills_reviewable_eligibility_text_without_an_extra_approval(store):
+    def schema(posting):
+        form = fixture_schema(posting)
+        form.fields.append(FormField(id='story', name='story', label='Do you hold a PMP certification?',
+                                     type='textarea', raw_type='textarea', required=True))
+        return form
+
+    enqueue_prep(store, SCOPE, 1)
+    execute_deck(store, store.claim(), reader=schema)
+    card, = deck(store, SCOPE)['cards']
+    draft = card['answers']['story']
+    assert draft['needs_review'] and draft['value'] == 'Could we discuss the certification requirements for this role?'
+    decide(store, SCOPE, 1, action='accept', version=card['version'], reviewed_snapshot=card['review_snapshot'],
+           reviewed_answers={key: card['answers'][key]['value'] for key in card['review_question_ids']})
+
+    def employer(form, *args, **kwargs):
+        assert not kwargs['authorized']
+        with local_form(narrative=True) as (url, activity):
+            fresh = kwargs['verify_schema']().model_copy(update={'apply_url': url})
+            result = fill_approved(fresh, *args, **{**kwargs, 'verify_schema': lambda: fresh})
+            assert not activity
+            return result
+
+    result = execute_deck(store, store.claim(), reader=schema, filler=employer)
+    assert result['status'] == 'dry_run_filled', result['reason']
+    row = next(item for item in result['readback'] if item['id'] == 'story')
+    assert row['status'] == 'filled' and row['value'] == draft['value']
