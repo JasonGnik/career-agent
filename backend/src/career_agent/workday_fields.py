@@ -16,6 +16,7 @@ from .ats_filler import _attr
 from .ats_schema import FormField, Option, coverage
 from .deck_answers import draft_answers, matching_rule, policy_answer, selected_letter_answer, standard, writable_letter
 from .deck_browser import dry_run_attachments
+from .deck_profile_answers import education_month, school_name
 from .deck_writing import letter_pdf
 from .employment_history import previous_employer_answer
 from .submitted_voice import narrative_category
@@ -170,9 +171,28 @@ def field_answer(f, answer, step, profile, cfg, facts, *, authorized=True):
             return standard(_choice(f, name) or name, 'State from profile location.', 'profile.location.state')
         if (key in COUNTY_IDS or normalize(f.label) == 'county') and cfg.county:
             return standard(_choice(f, cfg.county) or cfg.county, 'County from profile.', 'profile.county')
-    if normalize(step) == 'my experience' and not answer.value:
+    if normalize(step) == 'my experience' and (
+            not answer.value or key == 'location' and answer.source == 'profile.location'):
         value, evidence = experience_value(key, f, facts)
+        if key == 'location' and not value and f.type in ('text', 'textarea'):
+            if f.required and profile.get('country') and primary_experience(facts):
+                return Answer(value=profile['country'], source='profile.country', needs_review=True,
+                              reason='This role has no recorded location. Check the country inferred from your current address.')
+            return Answer(reason='This role has no recorded location.')
         if value and ((picked := _choice(f, value)) or f.raw_type == 'prompt'):
+            if key == 'roleDescription':
+                return Answer(value=value, source='profile fact', evidence=evidence,
+                              reason='Review this résumé excerpt for the selected role.', needs_review=True)
+            if key in ('school', 'schoolName') and f.options and not picked:
+                labels = [o.label for o in f.options]
+                campus = closest_option(value, labels)
+                if campus is None or not acceptable_prompt_prefill(value, labels[campus]):
+                    return Answer(reason='No unique matching school or main campus.')
+                return Answer(value=labels[campus], source='profile fact', evidence=evidence, needs_review=True,
+                              reason='Check the main campus inferred from the school name.')
+            if any(row['key'].endswith('.dates') for row in evidence):
+                return Answer(value=picked, source='profile fact', evidence=evidence, needs_review=True,
+                              reason='Check degree completion inferred from the graduation date.')
             return Answer(value=picked or value, source='profile fact', evidence=evidence,
                           reason='Matched the imported work or education record.', needs_review=False)
     if answer.value is not None or answer.source == 'standard answer':
@@ -219,9 +239,9 @@ def experience_value(key, f, facts):
     best = primary_experience(facts)
     if best:
         _, rec, start, end = best
-        work = {'jobTitle': rec['title'], 'companyName': rec['company']}
-        if key in work:
-            return work[key]['value'], [work[key]]
+        work = {'jobTitle': 'title', 'companyName': 'company', 'location': 'location', 'roleDescription': 'bullet'}
+        if key in work and (fact := rec.get(work[key])):
+            return fact['value'], [fact]
         if key == 'currentlyWorkHere':
             return 'No', [rec['end']]
         dates = {'dateSectionMonth-input': (start[0], rec['start']), 'dateSectionYear-input': (start[1], rec['start']),
@@ -233,12 +253,29 @@ def experience_value(key, f, facts):
     if schools:
         school = schools[0]
         degree = (school.get('degree') or {}).get('value', '')
-        if key == 'school' or label in ('school or university', 'school') and school.get('school'):
-            return re.sub(r',\s*[A-Z]{1,4}$', '', school['school']['value']), [school['school']]
+        if (key in ('school', 'schoolName') or label in ('school or university', 'school')) and school.get('school'):
+            return re.sub(r',\s*[A-Z]{1,4}$', '', school_name(school['school']['value'])), [school['school']]
         if key == 'degree' or label == 'degree':
             kind = re.match(r'\s*(bachelor|master|doctor|associate)', degree, re.I)
             name = {'bachelor': "Bachelor's", 'master': "Master's", 'doctor': 'PhD', 'associate': 'Associate'}
-            return (name[kind[1].lower()], [school['degree']]) if kind else (None, [])
+            if not kind:
+                return None, []
+            level = kind[1].lower()
+            if not f.options or _choice(f, name[level]):
+                return name[level], [school['degree']]
+            matches = [o.label for o in f.options if re.fullmatch(
+                rf"{level}(?:['’]?s)?(?: degree)?", normalize(o.label))]
+            if len(matches) == 1:
+                return matches[0], [school['degree']]
+            dates = school.get('dates')
+            graduation = education_month(dates['value']) if dates else None
+            if graduation:
+                status = 'completed' if graduation < date.today().replace(day=1) else 'in progress(?: or not completed)?'
+                matches = [o.label for o in f.options if re.fullmatch(
+                    rf"{level}(?:['’]?s)?(?: degree)?\s*[-–—]\s*{status}", normalize(o.label))]
+                if len(matches) == 1:
+                    return matches[0], [school['degree'], dates]
+            return None, []
         if key == 'fieldOfStudy' or label == 'field of study':
             major = re.search(r'\bin\s+([^,;(]+)', degree)
             return (major[1].strip(), [school['degree']]) if major else (None, [])
