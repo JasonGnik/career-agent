@@ -256,6 +256,10 @@ def story(question, job, work, rows):
             if row['key'].startswith('skills.') and terms(row['value']) and terms(row['value']) <= focus:
                 return draft(f'I’ve worked with {row["value"]}.', reason, [row])
         if adjacent & words:
+            if len(bridge) + 1 + len(text) > 255:
+                for sentence in sentence_texts(text):
+                    if adjacent & terms(sentence) and len(bridge) + 1 + len(sentence) <= 255:
+                        return draft(f'{bridge} {sentence}', reason, [fact])
             return example(f'{bridge} {text if "ticket" in words else first}')
         return None
     if first and re.search(r'\b(?:describe|tell|share|built|project|additional|anything else|sets you apart)\b', question):

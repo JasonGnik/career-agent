@@ -127,9 +127,8 @@ def example_answer(question, posting, text):
         return first
     if 'interest in ai' in q and ai:
         if re.search(r'\b(?:law|legal)\b', q):
-            return (first + " I’m interested in how people check a model’s decisions. "
-                    "In law, I’d like to build tools that let a lawyer see exactly which passage "
-                    "supports a suggestion and where the model may have missed an exception.")
+            return (first + " I’d like to help lawyers check AI suggestions by showing the exact passage "
+                    "behind each one and flagging possible exceptions.")
         return first
     if 'how would you' in q and 'security task' in q and ai:
         return ("I’d start with duplicate alerts. I’d group them by account, device and time, and have AI "
