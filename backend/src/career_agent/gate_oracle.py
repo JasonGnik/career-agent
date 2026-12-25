@@ -190,7 +190,7 @@ def run(flow):
             if not re.fullmatch(r'[\w-]+(?:/\d+)?', step, re.ASCII):
                 flow.stop('Oracle changed the employer or job after sign-in.')
             needs_code = page.locator(PINS).count() == 6 or page.locator(CODE).count()
-            at_email = step == 'email' and page.locator(EMAIL).count()
+            at_email = step == 'email'
             frame = page.main_frame
             final = not needs_code and not at_email and submit_button(frame)
         except Error as exc:
@@ -208,14 +208,18 @@ def run(flow):
                 checked = True
                 deadline = monotonic() + 20
         elif not at_email:
-            if final:
+            if step == 'section/1' and flow.posting.host == CAREERS:
+                # The pager mounts before the candidate fields. Wait for the
+                # address to hydrate before trusting either schema or values.
+                if final:
+                    flow.stop('Check the final action on the Oracle contact page.')
+            elif final:
                 flow.fill(frame, 'Oracle application')
                 return flow.finish(frame)
             button = page.locator(NEXT).filter(has_text=re.compile(r'^\s*Next\s*$', re.I))
             if step not in seen and button.count() == 1 and not re.search('submit|review|final', step, re.I):
                 seen.add(step)
-                if (flow.posting.host == CAREERS and step == 'section/1'
-                        and page.locator('input[id^=lastName-]:visible').count()):
+                if flow.posting.host == CAREERS and step == 'section/1':
                     from .oracle_contact import contact
                     contact(flow)
                 else:
