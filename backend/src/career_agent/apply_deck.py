@@ -34,7 +34,8 @@ from .ats_education import ashby_education_fields, ashby_education_part, prepare
 from .deck_greenhouse import normalize_hosted_form, read_deck_form
 from .ats_forms import PostingClosed
 from .form_retry import FormWait, MAX_RETRIES, legacy_failure, read_schema
-from .ats_schema import ApplicationForm, FormField, coverage, parse_deck_posting, required_groups, reviewed_form
+from .ats_schema import ApplicationForm, FormField, coverage, required_groups, reviewed_form, uses_dom
+from .generic_application import parse_deck_posting
 from .autonomy import ACTIVE_FILL, DailyLimit, PolicyBlocked, require_automatic, require_capacity, require_dispatch
 from .config import answer_provider, readiness, settings
 from .pick_order import review_ids
@@ -91,7 +92,7 @@ def app_id(job_id):
 def web_fill_supported(job, form=None, answers=None):
     posting = parse_deck_posting(job.get('employer_url') or job.get('url'))
     if not posting or form is None:
-        return posting is not None
+        return posting is not None and not uses_dom(posting.ats)
     if form.get('ats') != posting.ats or form.get('apply_url') != posting.apply_url:
         return False
     fields = form.get('fields', [])
@@ -826,6 +827,9 @@ def browser_events(store, scope, card, form):
             if current.get('apply_run_id') != card['apply_run_id'] or current['status'] not in (
                     'filling', 'awaiting_verification', 'captcha_pending'):
                 raise ValueError('The application is no longer active.')
+            if note == 'preview_open':
+                transition(db, scope, current, 'filling', reason=reason)
+                return
             if note == 'account_created':
                 transition(db, scope, current, current['status'],
                            reason=f"Workday account created ({parse_deck_posting(form.apply_url).host}).")
@@ -924,7 +928,7 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
     job.update({k: resolved[k] for k in ('employer_url', 'ats')})
     job['salary'] = posting_salary(job) or None
     posting = parse_deck_posting(job['employer_url'])
-    if not posting:
+    if not posting or (card.get('offline') and uses_dom(posting.ats)):
         return 'unsupported', dict(job=job, reason='This posting has no supported application form.')
     policy = get_policy(store, scope)
     if posting.ats == 'workday':
@@ -993,6 +997,7 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
         form = normalize_deck_form(raw)
     if form.apply_url != posting.apply_url or form.job_id != posting.job_id:
         raise ValueError('Employer form identity changed.')
+    job['ats'] = form.ats
     reconcile_employer(card, form.board)
     profile, files, cfg = load_profile(store, scope, ats=form.ats)
     facts = profile_summary(store, scope)['facts']

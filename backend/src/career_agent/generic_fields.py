@@ -48,10 +48,14 @@ _SCAN = r"""(nodes, markFinal) => {
     const candidates = [];
     for (const [owner, {fields, buttons}] of scopes) {
         if (!fields.length || fields.some(el => el.type === 'password')) continue;
+        if (fields.every(el => /receive an alert|alert frequency/i.test(label(el)))) continue;
         const finals = buttons.filter(final);
         const identity = owner && [owner.id, owner.getAttribute('name'), aria(owner)].join(' ');
         const application = /appl(?:y|ication)/i.test(identity) ||
-            finals.some(el => /application|apply/i.test(buttonText(el))) ||
+            finals.some(el => /application/i.test(buttonText(el))) ||
+            (fields.some(el => el.type === 'file') &&
+                (fields.some(el => el.type === 'email' || /e-?mail/i.test(label(el))) ||
+                 buttons.some(el => /upload resume|resume to upload/i.test(buttonText(el))))) ||
             fields.some(el => el.type === 'file' && /résumé|resume|\bcv\b/i.test(label(el) + ' ' + el.name)) ||
             fields.some(el => /cover letter|work authorization/i.test(label(el)));
         if (application) candidates.push({fields, finals});
@@ -79,7 +83,8 @@ _SCAN = r"""(nodes, markFinal) => {
         const heading = text(wrapper?.querySelector('label:not([for]),legend,[class*=label]')?.innerText);
         const grouped = el.type === 'radio' || group.length > 1;
         const fallback = text((el.name || el.id || '').replace(/([a-z])([A-Z])/g,'$1 $2').replace(/[_-]/g,' '));
-        const question = (grouped ? legend || heading : label(el) || heading) || el.placeholder || fallback;
+        const upload = raw === 'file' && label(el).match(/\bupload (resume|résumé|cv|cover letter)\b/i);
+        const question = upload ? upload[1] : (grouped ? legend || heading : label(el) || heading) || el.placeholder || fallback;
         const marked = item => item.required || item.matches('[aria-required=true]');
         const proxy = raw === 'combobox' && el.closest('label')?.parentElement?.querySelector('input[aria-hidden=true]');
         const required = group.some(marked) || (grouped && fieldset && marked(fieldset))
@@ -100,7 +105,7 @@ _SCAN = r"""(nodes, markFinal) => {
         }
         if (options.some(o => !o.value) || new Set(options.map(o => o.value)).size !== options.length)
             type = 'unsupported';
-        return {id, name:el.name || proxy?.name || id, label:question.replace(/^[*✱]\s*|\s*(?:[*✱]|\(required\))$/gi,''),
+        return {id, name:el.name || proxy?.name || id, label:question.replace(/^[*✱]\s*|\s*(?:[*✱](?:\s*required)?|\(required\)|\(optional\))$/gi,''),
             type, raw_type:raw, required, options, file_upload:type === 'file', accept:el.accept || '',
             placeholder:el.placeholder || '', description:text(refs(el,'aria-describedby')),
             section:grouped ? '' : legend || ''};

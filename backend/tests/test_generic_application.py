@@ -1,0 +1,109 @@
+import pytest
+
+from career_agent import deck_browser, generic_application
+from career_agent.ats_drafting import Draft
+from career_agent.ats_schema import coverage
+from career_agent.deck_greenhouse import read_deck_form
+from career_agent.generic_application import parse_deck_posting
+
+URL = 'https://careers.example.org/positions/39'
+HTML = """<title>Test role</title><form id=application>
+<label>Full name<input required oninput="fetch('/save', {method:'POST'})"></label>
+<label>Email<input type=email required></label>
+<label>Location<select required><option></option><option value=ny>New York</option></select></label>
+<label>Resume<input type=file required></label>
+<button onclick="document.body.textContent='sent'">Submit application</button></form>"""
+
+
+@pytest.fixture
+def employer(monkeypatch):
+    original = deck_browser.open_browser
+    state = {'html': HTML, 'requests': []}
+
+    def open_browser(pw, *, live):
+        assert not live
+        browser, _ = original(pw, live=False)
+        context = browser.new_context(service_workers='block')
+
+        def serve(route):
+            state['requests'].append((route.request.method, route.request.url))
+            documents = {URL: '<a href="/positions/39/apply">Apply now</a>', URL + '/apply': state['html']}
+            route.fulfill(content_type='text/html', body=documents[route.request.url])
+
+        context.route('**/*', serve)
+        return browser, context
+
+    monkeypatch.setattr(deck_browser, 'open_browser', open_browser)
+    monkeypatch.setattr(generic_application.socket, 'getaddrinfo',
+                        lambda *a, **kw: [(None, None, None, None, ('8.8.8.8', 443))])
+    return state
+
+
+@pytest.mark.parametrize('change, expected', [
+    ('', 'dry_run_filled'), ('disabled', 'needs_manual'), ('changed', 'needs_manual'),
+    ('erase', 'needs_manual'), ('conditional', 'needs_manual'),
+])
+def test_guarded_application(employer, tmp_path, change, expected):
+    if change == 'disabled':
+        employer['html'] = HTML.replace('<button', '<button disabled')
+    if change in ('erase', 'conditional'):
+        effect = "this.value=''" if change == 'erase' else "this.form.append(document.createElement('input'))"
+        employer['html'] = HTML.replace('type=email', f'type=email oninput="{effect}"')
+    form = read_deck_form(parse_deck_posting(URL))
+    if change == 'changed':
+        employer['html'] = HTML.replace('Full name', 'Former name')
+    answers = {field.id: dict(value=value, needs_review=True) for field, value in
+               zip(form.fields, ['Test Candidate', 'test@example.org', 'ny', 'resume'], strict=True)}
+    draft = Draft(answers=answers, **coverage(form.fields, answers.keys()))
+    result = deck_browser.fill_approved(form, draft, {}, {}, 'Test', tmp_path / 'page.png')
+    assert result['status'] == expected, result
+    assert not result['submit_clicked']
+    assert employer['requests'] == [('GET', URL), ('GET', URL + '/apply')] * 2
+    if not change:
+        assert [r['status'] for r in result['readback']] == ['filled'] * 4
+        assert result['readback'][-1]['sha256']
+
+
+@pytest.mark.parametrize('url', ['https://127.0.0.1/jobs', 'https://name@careers.example.org/x',
+    'http://jobs.company.org/a', 'https://jobs.lever.co/example', 'https://careers.example.org/%2e%2e/39',
+    'https://jobs.example.org/x?gh_jid=12', 'https://foo.local/jobs'])
+def test_no_generic_fallback_for_unsafe_or_ambiguous_postings(url):
+    assert parse_deck_posting(url) is None
+
+
+def test_review_apply_approves_the_displayed_card_once(employer, tmp_path):
+    from career_agent import apply_deck as deck
+    from career_agent.deck_offline import seed
+    from career_agent.finder.backlog import Backlog
+    from career_agent.store import Store
+
+    employer['html'] = """<form id=application>
+        <label>First name<input required></label>
+        <label>Email<input type=email required></label>
+        <fieldset><legend>Contact method</legend>
+            <label><input style="width:0" type=radio name=method value=email>Email me</label>
+            <label><input style="width:0" type=radio name=method value=phone>Phone me</label>
+        </fieldset>
+        <button>Send application</button>
+    </form>"""
+    store = Store(tmp_path / 'deck-offline')
+    scope = 'local-candidate'
+    Backlog(store, scope)
+    seed(store, scope)
+    with store.db() as db:
+        db.execute("UPDATE finder_jobs SET posting=json_set(posting,'$.url',?)", (URL,))
+    deck.enqueue_prep(store, scope, 1)
+    deck.execute_deck(store, store.claim())
+    review = deck.cache_prepared_review(store, scope, 1)
+    assert review['job']['web_fill_supported']
+    fields = review['form']['fields']
+    assert review['answers'][fields[1]['id']]['value'] == 'candidate@example.invalid'
+    reviewed = {key: review['answers'][key]['value'] for key in review['review_question_ids']}
+    card = deck.decide(store, scope, 1, action='accept', version=review['version'],
+                       reviewed_snapshot=review['review_snapshot'], reviewed_answers=reviewed,
+                       edits={fields[2]['id']: 'email'})
+    assert card['accepted_at'] and not card['authorized_submit']
+    result = deck.execute_deck(store, store.claim())
+    assert result['status'] == 'dry_run_filled', result.get('reason')
+    assert result['readback'][-1]['value'] == ['email']
+    assert not result['submit_clicked']
