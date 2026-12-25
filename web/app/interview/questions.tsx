@@ -29,6 +29,7 @@ const steps: Step[] = [
   { id: 'authorized', title: 'Are you authorized to work in the US today?' },
   { id: 'work_authorization.needs_sponsorship', title: 'Will you need visa sponsorship now or later?' },
   { id: 'clearance.held', title: 'Which security clearance do you hold?' },
+  { id: 'ever_held_clearance', title: 'Have you ever held a security clearance, including an expired one?', optional: true },
   { id: 'clearance.will_obtain', title: 'Would you obtain a new clearance?' },
   { id: 'has_restrictive_agreement', title: 'Do you have a noncompete or nonsolicitation agreement?', optional: true },
   { id: 'legal_name', title: 'How can employers reach you?', inputs: ['legal_name', 'email', 'phone', 'phone_country', 'phone_country_code'] },
