@@ -66,3 +66,25 @@ def test_sponsored_listing_is_only_exempt_in_a_source_menu():
     assert eligibility_question(field.model_copy(update={'description': 'Security clearance'}))
     field.options[0].label = 'Visa sponsorship'
     assert eligibility_question(field)
+
+
+def test_flat_board_is_only_proposed_for_a_known_source_list():
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        page = browser.new_page()
+        for extra, expected in [('ACCA (Association of Chartered Certified Accountants)', 'Built In'),
+                                ('Security clearance', None), ('Built In', None)]:
+            page.set_content(f"""
+                <button id="source" onclick="menu.hidden=false">Select One</button>
+                <div id="menu" hidden>
+                    <button role="option">{extra}</button>
+                    <button role="option" onclick="document.title='clicked'">Built In</button>
+                </div>
+            """)
+            field = FormField(id='source', name='formField-source', label='How did you hear about us?',
+                              type='single_select', raw_type='prompt', required=True)
+            answer = choose_prompt(page, page.locator('#source'), field, lambda _: Answer(), draft_board=True)
+            assert answer.value == expected and not page.title()
+            if expected:
+                assert answer.needs_review
+        browser.close()
