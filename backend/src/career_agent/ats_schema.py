@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, model_validator
 GREENHOUSE = {'boards.greenhouse.io', 'job-boards.greenhouse.io',
               'boards.eu.greenhouse.io', 'job-boards.eu.greenhouse.io'}
 GREENHOUSE_DATA_CONSENT = 'gdpr_consent_given'
+GREENHOUSE_DEMOGRAPHIC_CONSENT = 'gdpr_demographic_data_consent_given'
 LEVER = {'jobs.lever.co', 'jobs.eu.lever.co'}
 ASHBY = 'jobs.ashbyhq.com'
 BOARD = r'[A-Za-z0-9_-]+'
