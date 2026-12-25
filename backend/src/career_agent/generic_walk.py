@@ -23,16 +23,16 @@ def page_text(fields) -> str:
     return '\n'.join(lines)
 
 
-def draft_page(form, profile, files, job, rows, today=None, model=None):
+def draft_page(form, profile, files, job, rows, today=None, model=None, interview=None):
     today = today or date.today()
     draft = draft_form(form, profile, {role: Path(path).name for role, path in files.items()}, job=job)
     answers = dict(draft.answers)
-    evidence = {'interview': {}, 'rule_rows': rows, 'disclosures': profile.get('eeo', {})}
+    evidence = {'interview': interview or {}, 'rule_rows': rows, 'disclosures': profile.get('eeo', {})}
     for field in form.fields:
         answer = answers[field.id]
         if answer.value or field.file_upload or field.type in ('hidden', 'unsupported', 'file'):
             continue
-        proposal = rule_answer(field, profile, job, rows, today)
+        proposal = rule_answer(field, profile, job, rows, today, interview=interview)
         if not proposal and not field.survey:
             proposal = review_draft(field, profile, rows, today, category(field),
                                     company=job.get('company', ''))
@@ -162,7 +162,7 @@ def _same_page(expected, fields, index):
 
 
 def walk(page, posting, profile, files, job, rows=(), *, today=None, model=None,
-         approved=None, expected=None, collect=False):
+         approved=None, expected=None, collect=False, interview=None):
     """Fill each page and advance until review. Submission stays blocked."""
     from .ats_filler import fill_fields, readback
 
@@ -200,7 +200,7 @@ def walk(page, posting, profile, files, job, rows=(), *, today=None, model=None,
             return done('needs_manual', 'The employer changed the form. Prepare this card again.', text)
         form = _form(posting, frame, fields)
         if approved is None:
-            draft = draft_page(form, profile, files, job, rows, today, model)
+            draft = draft_page(form, profile, files, job, rows, today, model, interview)
             if missing := _missing(form, draft):
                 return dict(**done('needs_manual', 'No answer for ' + missing[0] + '.', text), draft=draft)
         else:
