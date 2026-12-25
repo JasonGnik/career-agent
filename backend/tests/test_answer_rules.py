@@ -183,6 +183,17 @@ def test_protected_status_is_not_veteran_history():
     assert not answer(control('Are you a veteran?', ['Yes', 'No']), eeo={'veteran': 'Not a protected veteran'})
 
 
+@pytest.mark.parametrize('label, name, section', [
+    ('Veteran Status', 'veteran_status', 'demographic_questions'),
+    ('Veteran Status', 'eeo[veteran]', 'Equal Employment Opportunity'),
+])
+def test_survey_veteran_questions_use_the_no_service_answer(label, name, section):
+    field = control(label, ['I am a veteran', 'I am not a veteran', "I don't wish to answer"],
+                    survey=True, section=section).model_copy(update={'name': name})
+    drafted = answer(field, eeo={'veteran': 'Not a protected veteran'})
+    assert drafted.value == 'opt1' and drafted.needs_review
+
+
 def test_professional_site_is_a_valid_linkedin_profile_only():
     url = 'https://www.linkedin.com/in/example'
     for label in ('LinkedIn', 'Please insert your LinkedIn URL:'):

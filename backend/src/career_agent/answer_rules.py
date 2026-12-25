@@ -582,7 +582,7 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None, co
             value = disclosure(field, key, profile.get('eeo', {}).get(key))
             if not value and key == 'veteran' and normalize(profile.get('eeo', {}).get(key) or '') in (
                     'not a protected veteran', 'i am not a protected veteran', 'no'):
-                value = None if field.survey else not_a_veteran(field, rows)
+                value = not_a_veteran(field, rows)
                 source = 'review draft'
                 reason = 'You said you are not a protected veteran and your résumé shows no service. Check this.'
                 if not value:
