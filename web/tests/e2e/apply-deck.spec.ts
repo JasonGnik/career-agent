@@ -333,8 +333,8 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
   await expect(page.getByRole('region',{name:'Application pipeline'})).toHaveCount(0);
   await expect(page.getByRole('button',{name:'Yes — Dry run',exact:true})).toBeDisabled();
   await expect(proposal.getByRole('heading',{name:'Travel availability'})).toBeVisible();
-  await proposal.getByText('Review notes', {exact:true}).last().click();
-  await expect(page.getByText(/Needs your answer: Check the trip frequency/)).toBeVisible();
+  await expect(proposal.getByText('Location is unknown.')).toBeVisible();
+  await expect(proposal.getByText(/Needs your answer: Check the trip frequency/)).toBeVisible();
   await expect(proposal.getByRole('textbox', {name:'Travel availability', exact:true})).toBeEmpty();
   await page.keyboard.press('e');
   await expect(proposal.getByRole('textbox', {name:'Cover letter', exact:true})).toBeFocused();
