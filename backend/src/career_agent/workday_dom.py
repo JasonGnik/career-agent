@@ -52,6 +52,9 @@ SCAN = r"""() => {
   const root = [...document.querySelectorAll('[data-automation-id^="applyFlow"][data-automation-id$="Page"]')].find(visible)
     || document.querySelector('main') || document;
   const chrome = 'header,nav,[role=banner],[role=navigation],[data-automation-id=headerContainer],[data-automation-id=hammyMenuIcon],[data-automation-id=utilityMenuButton],[data-automation-id=footerContainer],footer';
+  for (const previous of root.querySelectorAll('input[type=file][data-career-field],[data-automation-id=file-upload-item-name][data-career-field]')) {
+    previous.removeAttribute('data-career-field');
+  }
   for (const e of root.querySelectorAll(selector)) {
     if (e.closest(chrome)) continue;
     const box = e.closest('[data-automation-id^="formField-"]') || e.closest(container);
