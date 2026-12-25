@@ -464,6 +464,9 @@ def us_work_without_sponsorship(profile):
     return bool(authorization and authorization[1] == 'Yes' and sponsorship and sponsorship[1] == 'No')
 
 
+NEEDS_AUTHORIZATION = r'\b(?:need|require) (?:any )?(?:(?:form|type|kind) of )?(?:work )?authori[sz]ation\b'
+
+
 def us_work_status(field, q, profile, cfg, country, interview):
     if (field.survey or human_only(field) or outside_applicant_section(field)
             or field.type not in ('boolean', 'single_select', 'text', 'textarea')):
@@ -513,7 +516,8 @@ def us_work_status(field, q, profile, cfg, country, interview):
                         r'(?:, now and in the future, without requirement of employment sponsorship/visa \(e\.g\. h1b\)'
                         r'| for any employer on a full-time, indefinite basis without the need for current or future company sponsorship or government reporting)', q):
             return standard(_choice(field, 'Yes'), 'Matched your confirmed US work status.', source)
-        if re.fullmatch(rf'do you now, or will you in the future, require work authorization to work in (?:the )?{US}', q):
+        if re.fullmatch(rf'(?:do|will|would) you (?:now,? or (?:will you )?in the future,? )?{NEEDS_AUTHORIZATION}'
+                        rf'(?: to (?:legally )?work(?: legally)?)?(?: in (?:the )?{US})?', q):
             return Answer(value=_choice(field, 'No'), source='eligibility proposal',
                           reason='Your status already permits US work. Check what the employer means by authorization.')
         if re.fullmatch(rf'do you now, or will you in the future, require employer sponsorship to remain employed in (?:the )?{US} on an indefinite basis', q):
@@ -2201,7 +2205,8 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                 # Older cards treated absence from the profile list as a confirmed No.
                 stored = answers[field.id] = Answer(
                     reason='Your profile does not confirm your work history with this employer.').model_dump()
-            refresh_fact = (automatic_salary(stored) or source.startswith(('profile.interview.', 'profile.work_authorization.', 'profile.visa_sponsorship.')) or
+            refresh_fact = (source == 'review draft' and re.search(NEEDS_AUTHORIZATION, label) or
+                            automatic_salary(stored) or source.startswith(('profile.interview.', 'profile.work_authorization.', 'profile.visa_sponsorship.')) or
                             source in ('confirmed_equivalent', 'profile.screening', 'profile.has_restrictive_agreement',
                                        'profile.start_date', 'profile.work_authorization',
                                        'profile.us_work_without_sponsorship', 'profile.salary_expectation',
