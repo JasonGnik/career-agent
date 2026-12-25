@@ -448,6 +448,20 @@ def experience_value(key, f, facts):
                 rf"{level}(?:['’]?s)?(?: degree)?", normalize(o.label))]
             if len(matches) == 1:
                 return matches[0], [school['degree']]
+            # A degree level alone cannot distinguish a BA from a BS.
+            programs = {'bachelor of arts': ('ba',), 'bachelor of science': ('bs', 'bsc'),
+                        'bachelor of business administration': ('bba',), 'master of arts': ('ma',),
+                        'master of science': ('ms', 'msc'), 'master of business administration': ('mba',)}
+            program = normalize(degree).split(' in ', 1)[0]
+            if codes := programs.get(program):
+                matches = []
+                for option in f.options:
+                    text = normalize(option.label).replace('.', '')
+                    group = re.fullmatch(rf"{level}(?:['’]?s)? (?:degree )?\(([a-z]+(?:, [a-z]+)*)\)", text)
+                    if text in codes or group and set(group[1].split(', ')).intersection(codes):
+                        matches.append(option.label)
+                if len(matches) == 1:
+                    return matches[0], [school['degree']]
             dates = school.get('dates')
             graduation = education_month(dates['value']) if dates else None
             if graduation:
