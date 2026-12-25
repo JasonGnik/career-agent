@@ -67,15 +67,18 @@ class WorkdayAccount:
         with self._locked() as accounts:
             return accounts.get(self.host, {}).get('registration_pending_at')
 
-    def fill_password(self, controls, *, creating):
+    def fill_password(self, controls, *, creating, length=24):
         """Reserve before registration so a lost browser response cannot create a second identity."""
+        if not 16 <= length <= 24:
+            raise ValueError('Unsupported candidate password length.')
         with self._locked() as accounts:
-            if creating and accounts.get(self.host, {}).get('status') != 'reserved':
-                if self.host in accounts:
-                    raise ValueError('Workday tenant account already exists. Retry sign-in.')
+            saved = accounts.get(self.host)
+            if creating and saved and saved['status'] != 'reserved':
+                raise ValueError('Workday tenant account already exists. Retry sign-in.')
+            if creating and (not saved or len(saved['password']) != length):
                 alphabet = [string.ascii_lowercase, string.ascii_uppercase, string.digits, '!@#$%*-_']
                 password = [secrets.choice(group) for group in alphabet]
-                password.extend(secrets.choice(''.join(alphabet)) for _ in range(20))
+                password.extend(secrets.choice(''.join(alphabet)) for _ in range(length - len(alphabet)))
                 secrets.SystemRandom().shuffle(password)
                 stamp = now()
                 accounts[self.host] = dict(email=self.email, password=''.join(password), status='reserved',
