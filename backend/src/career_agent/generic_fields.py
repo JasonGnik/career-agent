@@ -145,7 +145,8 @@ def menu_options(frame, key):
             control.press('Escape')
             menu.wait_for(state="hidden", timeout=1000)
             control.blur()
-    if not all(labels) or len(set(labels)) != len(labels) or displayed() != before:
+    labels = [label for label in labels if label.strip('-–— ')]
+    if not labels or len(set(labels)) != len(labels) or displayed() != before:
         return []
     return [Option(value=label, label=label) for label in labels]
 

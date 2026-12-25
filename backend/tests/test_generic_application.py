@@ -216,7 +216,7 @@ def test_owned_listbox_reads_closed_label(employer, tmp_path):
             <span id=chosen>--</span>
             <div role=listbox id=shift hidden onclick="chosen.textContent=event.target.textContent;
                   shift.hidden=true;this.parentNode.ariaExpanded='false'">
-                <div role=option>Day</div><div role=option>Night</div>
+                <div role=option>--</div><div role=option>Day</div><div role=option>Night</div>
             </div>
         </div>
         <button>Submit application</button></form>"""
