@@ -92,7 +92,10 @@ def field_answer(f, answer, step, profile, cfg, facts, *, authorized=True):
         return answer
     if answer.source in ('answer memory', 'requirement proposal', 'saved_answer', 'profile.response') and answer.value:
         return answer
-    if eligibility_question(f):
+    # Some optional screening notices explicitly disclaim an effect on eligibility.
+    screening = re.sub('will not impact your eligibility', '', f.label, flags=re.I)
+    if eligibility_question(f) and not (
+            'hiredscore' in normalize(f.label) and not eligibility_question(f.model_copy(update={'label': screening}))):
         return answer
     if not answer.value and f.raw_type == 'prompt' and f.required:
         label = normalize(f.label).rstrip('?.: ')
@@ -100,7 +103,7 @@ def field_answer(f, answer, step, profile, cfg, facts, *, authorized=True):
         options = [normalize(o.label) for o in f.options]
         if (normalize(step) == 'my information' and label == 'phone device type' and profile.get('phone')
                 and preferences.get('draft_unverified') and options.count('mobile') == 1):
-            return Answer(value=f.options[options.index('mobile')].value, source='review draft', needs_review=True,
+            return Answer(value=f.options[options.index('mobile')].value, source='phone type proposal', needs_review=True,
                           reason='Assumed the contact number is a mobile phone. Check the device type.')
         if normalize(step).startswith('application question'):
             if (label == 'do you have prior work experience' and primary_experience(facts)
@@ -111,7 +114,7 @@ def field_answer(f, answer, step, profile, cfg, facts, *, authorized=True):
             if ('hiredscore' in label and 'optional' in label and 'opt out' in label
                     and preferences.get('agree_acknowledgements') and preferences.get('draft_unverified')
                     and sorted(options) == ['i would like to opt out', participate]):
-                return Answer(value=f.options[options.index(participate)].value, source='review draft',
+                return Answer(value=f.options[options.index(participate)].value, source='screening preference proposal',
                               needs_review=True, reason='Check this optional AI screening choice. '
                               'Participation is inferred from your consent preference.')
     if normalize(step).startswith('application question') and f.name.startswith('dateSection'):

@@ -1,3 +1,4 @@
+from career_agent.apply_deck import obsolete_proposal
 from career_agent.ats_drafting import Answer
 from career_agent.ats_schema import FormField
 from career_agent.deck_answers import ApplyProfile
@@ -9,7 +10,10 @@ PROFILE = dict(phone='555-0100', answer_preferences=dict(draft_unverified=True, 
 def propose(label, options, step='Application Questions', profile=PROFILE, facts=()):
     field = FormField(id='q', name='q', raw_type='prompt', type='single_select', required=True,
                       label=label, options=[dict(label=s, value=str(i)) for i, s in enumerate(options)])
-    return field_answer(field, Answer(), step, profile, ApplyProfile(), facts)
+    answer = field_answer(field, Answer(), step, profile, ApplyProfile(), facts)
+    if answer.value:
+        assert not obsolete_proposal(field, answer.source, 'Example')
+    return answer
 
 
 def test_reviewable_phone_assumption_requires_a_contact_and_unique_option():
@@ -21,7 +25,7 @@ def test_reviewable_phone_assumption_requires_a_contact_and_unique_option():
 
 
 def test_optional_screening_is_a_draft_only_with_matching_preferences():
-    question = 'HiredScore is optional. Would you like to opt out?'
+    question = 'HiredScore is optional and will not impact your eligibility. Would you like to opt out?'
     options = ['I would like to participate', 'I would like to opt out']
     answer = propose(question, options)
     assert answer.value == '0' and answer.needs_review
