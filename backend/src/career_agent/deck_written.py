@@ -95,6 +95,20 @@ def product_improvement(question, job, work):
 
 
 def story(question, job, work, rows):
+    if re.search(r'\b(?:idea to launch|from inception to launch|end.to.end product)\b', question):
+        for text, fact in work:
+            if not re.match(r'I (?:built|created|designed)\b', text):
+                continue
+            role = fact['key'].removesuffix('.bullet')
+            if not role.startswith('experience.') or role == fact['key']:
+                continue
+            related = [(other, source) for other, source in work if source['key'] == fact['key']]
+            if not any(r['key'] == role + '.title' and 'founder' in normalize(r['value']) for r in rows):
+                continue
+            for outcome, source in related:
+                if re.match(r'I (?:grew|launched)\b', outcome) and re.search(r'\d', outcome):
+                    return draft(f'{text} {next(sentence_texts(outcome))}',
+                                 'Check that the launch and outcome are for the same product.', [fact, source])
     if idea := product_improvement(question, job, work):
         return idea
     focus = terms(question.split('?')[0]) - {
@@ -111,7 +125,7 @@ def story(question, job, work, rows):
         focus.update({'agent', 'ai'})
     if 'atlassian' in focus:
         focus.update({'jira', 'confluence'})
-    if 'submittals' in question:
+    if 'submittals' in question or 'contractors' in question:
         focus.update({'vendor', 'contractor', 'contract'})
     if 'matter to you' in question or 'customer facing' in question:
         focus.update({'clinical', 'hospital', 'customer', 'client', 'staff'})
@@ -152,8 +166,19 @@ def story(question, job, work, rows):
     sector = re.search(r'\b(?:in|within) the ([a-z-]+) sector\b', question)
     if sector and first and sector[1] not in words:
         return example(f'The closest example I can share is from outside the {sector[1]} sector. {first}')
-    if 'drawings' in question and 'submittals' in question and words & {'vendor', 'contractor', 'contract'}:
-        return example(f'{first} For a contractor submittal, I’d check the drawing revision and scope, '
+    if re.search(r'\bpolic(?:y|ies)\b', question):
+        if 'customer' in focus and 'objected' in focus and 'policy' not in words:
+            return draft('I don’t have a matching policy exception to share. I’d ask what the policy prevents '
+                         'and what the customer needs to accomplish, then look for an option within the existing terms. '
+                         'Before agreeing to an exception, I’d ask who could approve it and whether we could offer '
+                         'the same terms to another customer in the same situation.',
+                         'This is a hypothetical answer. Add a real example if you have one.')
+    if 'contractors' in question and 'closeout' in question and 'vendor' in words:
+        return example(f'My closest experience is on the vendor side. {text}')
+    if ('drawings' in question and 'submittals' in question and words & {'vendor', 'contractor', 'contract'}
+            and not words & {'drawing', 'mep', 'architectural'}):
+        return example(f'I don’t have an architectural or MEP drawing review to cite. {first} '
+                       'For a contractor submittal, I’d check the drawing revision and scope, '
                        'flag conflicts for the design team, and track each open question through approval.')
     if 'matter to you' in question and first and words & {'hospital', 'clinical'}:
         return example(f'{first} When someone needs help, a missed handoff can mean telling their story '

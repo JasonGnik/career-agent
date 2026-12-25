@@ -178,6 +178,9 @@ def project_issue(text, quotes):
 
 
 def narrative_issue(question, text, quotes):
+    if (re.search(r'\b(?:nobody asked|unprompted|own initiative)\b', question, re.I)
+            and any(re.search(r'\b(?:brought in|assigned to|asked to)\b', quote, re.I) for quote in quotes)):
+        return 'Choose a self-directed project instead of work you were assigned.'
     if AI_USE.search(question) and not re.search(
             r'\b(?:automation or (?:generative )?ai|(?:would|could|will) you (?:use|build))\b', question, re.I):
         if not AI_EVIDENCE.search(text) or not any(AI_EVIDENCE.search(q) for q in quotes):

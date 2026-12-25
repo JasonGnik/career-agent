@@ -60,6 +60,11 @@ def example_answer(question, posting, text):
     q = question.casefold()
     ai = re.search(r'\b(?:ai|llm|machine learning|agentic|generative ai)\b', text, re.I)
     first = next(sentence_texts(text))
+    if 'enterprise systems' in q and re.search(r'\b(?:sharepoint|salesforce|servicenow|sap|workday|oracle)\b', text, re.I):
+        return text
+    if re.search(r'\b(?:health ?care|health .{1,4}life sciences)\b', q) and 'experience' in q:
+        if re.search(r'\b(?:hospitals?|clinical|patient care)\b', text, re.I):
+            return text
     if 'biggest challenge' in q and re.search(r'first|days|months', q):
         if ai and re.search(r'\b(?:voice|conversational)\b', posting, re.I):
             if re.search(r'\b(?:book|appointments?)\b', posting, re.I):
@@ -105,7 +110,7 @@ def example_answer(question, posting, text):
         return text
     if 'nobody asked' in q and re.search(r'\b(?:co-founded|founded|started my own|side project)\b', text, re.I):
         return text
-    if re.search(r'\b(?:exceptional (?:thing|performance)|hardest (?:thing|you)|proud(?:est)?|favou?rite project)\b', q):
+    if re.search(r'\b(?:exceptional (?:thing|performance|work)|hardest (?:thing|you)|proud(?:est)?|favou?rite project)\b', q):
         if not re.search(r'\d', text):
             return None
         if 'nobody asked' in q:
@@ -146,6 +151,16 @@ def motivation(company, posting, text):
             r'\b(?:purchas\w*|inventory|warehous\w*|suppl\w*)\b', text, re.I):
         return (f"{first} At {company}, I’d like to go a step further and help someone decide what to order "
                 "when demand changes, with enough context to see why the recommendation changed.")
+    if re.search(r'\b(?:therapy|mental health)\b', posting, re.I) and re.search(r'\b(?:hospital|clinical|patient)', text, re.I):
+        return (f'{first} What interests me about {company} is making it easier to get mental health care. '
+                'I’d like to look at where people get stuck between choosing a therapist and keeping their first appointment.')
+    if re.search(r'\b(?:inference|model serving)\b', posting, re.I) and re.search(r'\b(?:AI|LLM)\b', text):
+        return (f'{first} At {company}, I’d like to work on the point where a model goes from a working demo '
+                'to a service people depend on. I’d start by figuring out which slow or failed requests actually '
+                'interrupt a customer’s work.')
+    if re.search(r'\b(?:physical|climate|environmental) risk\b', posting, re.I) and 'dashboard' in text.lower():
+        return (f'{first} I’m interested in how {company} helps people make decisions about physical risk. '
+                'I’d like to show users which assumptions change a risk estimate enough to affect their decision.')
     if start := interest(posting, company, text):
         return f'{start} {first}'
 
@@ -205,6 +220,14 @@ def review_examples(job, questions, experience):
             return len(prompt & words), len(role & words), len(topics & words), len(list(sentence_texts(text)))
 
         ranked = sorted(candidates, key=score, reverse=True)
+        absent = re.search(r'experience (?:using|with) (.+?)\. if none, please (?:type|enter) ["“]?n/a',
+                           field.label, re.I)
+        if absent and candidates:
+            tools = set(re.findall(r'\b[A-Z][A-Za-z0-9+#]+', absent[1])) - {'Solutions', 'Tools'}
+            if tools and not any(tool.casefold() in text.casefold() for tool in tools for text, _ in candidates):
+                drafts[field.id] = Answer(value='N/A', source='review draft',
+                                          reason='No matching work example. Check for experience missing from your résumé.')
+                continue
         for text, fact in ranked:
             prose = motivation(company, posting, text) if why else example_answer(field.label, posting, text)
             if prose:
