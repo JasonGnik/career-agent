@@ -253,10 +253,19 @@ def eligibility_text(part):
     return bool(ELIGIBILITY.search(normalize(re.sub(r'[_‐‑–—-]', ' ', text))))
 
 
+SOURCE_LABELS = {'indeed sponsored', 'indeed sponsored job', 'american institute of certified public accountants'}
+
+
+def workday_source(field):
+    return field.name == 'formField-source' and normalize(field.label).rstrip('?') == 'how did you hear about us'
+
+
 def eligibility_question(field):
     """Guard all generic draft paths, including menus with a generic prompt."""
+    source = workday_source(field)
     parts = (field.label, field.description, field.section, field.name, field.id,
-             field.control_id, field.data_qa, *(option.label for option in field.options))
+             field.control_id, field.data_qa, *(option.label for option in field.options
+                                               if not source or normalize(option.label) not in SOURCE_LABELS))
     for part in filter(None, parts):
         if eligibility_text(part):
             return True
