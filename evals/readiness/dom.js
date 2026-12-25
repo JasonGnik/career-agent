@@ -12,7 +12,7 @@ async () => {
     required: e.required || e.getAttribute('aria-required') === 'true',
     disabled: e.matches(':disabled,[aria-disabled=true]') || !!e.closest('[inert]'),
     checked: e.getAttribute('aria-checked') ?? e.checked,
-    value: e.matches('[type=password],[autocomplete=one-time-code],button') ? null : e.value,
+    value: e.matches('[type=password],[autocomplete=one-time-code],[maxlength="1"],[id^="pin-code-"],[id*="otp" i],[name*="verification" i],button') ? null : e.value,
     selected: e.selectedOptions && [...e.selectedOptions].map(o => o.text),
     invalid: e.willValidate && !e.validity.valid || e.getAttribute('aria-invalid') === 'true',
     message: e.validationMessage,
