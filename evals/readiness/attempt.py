@@ -36,7 +36,11 @@ def log(entry):
 
 
 def event(note, **kwargs):
-    log({'event': note})
+    if note == 'verification_poll':
+        keys = ('attempt', 'elapsed_s', 'outcome', 'seen', 'future', 'stale', 'rejected', 'errors')
+        log({'event': note, **{k:kwargs[k] for k in keys if k in kwargs}})
+    else:
+        log({'event': note})
     if note in ('needs_captcha', 'needs_email_verification'):
         raise ValueError(note)
 
@@ -63,6 +67,13 @@ def instrument(context, origin=None, *, candidate=False):
                  'mitigated': r.headers.get('cf-mitigated')})
 
     context.on('response', response)
+    if candidate and ats == 'oracle':
+        from gate_oracle import describe
+
+        def describe_write(request):
+            if metadata := describe(request):
+                log(metadata)
+        context.on('request', describe_write)
     if candidate:
         context.on('requestfailed', lambda r: log({'failed_host': urlsplit(r.url).hostname, 'type': r.resource_type})
                    if r.resource_type in ('script', 'document', 'xhr', 'fetch') else None)
