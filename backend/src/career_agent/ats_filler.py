@@ -10,6 +10,7 @@ import re
 from playwright.sync_api import Error as PlaywrightError, Locator, Page, Route, TimeoutError as PlaywrightTimeout
 
 from . import greenhouse_guard
+from .application_judgment import eligibility_question, normalize
 from .ats_consent import pronouns_decline_text
 from .ats_drafting import Draft, required_hispanic_disclosure
 from .ats_education import ASHBY_EDUCATION, ashby_education_part, education_list, select_ashby_school, select_education
@@ -369,10 +370,12 @@ def _choices(options: list[dict], kind: str, field: FormField, values: list[str]
             tokens.add('true' if value == 'Yes' else 'false')
         if kind == 'checkbox' and field.type == 'boolean' and len(options) == 1:
             return [options[0]['key']] if value == 'Yes' else []
-        matches = [o['key'] for o in options if o['value'].casefold() in tokens or o['label'].casefold() in tokens]
+        matches = [o for o in options if o['value'].casefold() in tokens or o['label'].casefold() in tokens]
         if len(matches) != 1:
             raise ValueError('Answer does not match exactly one displayed option.')
-        selected.extend(matches)
+        if eligibility_question(field) and normalize(matches[0]['label']) != normalize(label):
+            raise ValueError('Employer eligibility options changed since review.')
+        selected.append(matches[0]['key'])
     return selected
 
 
@@ -445,6 +448,15 @@ def _receipt(page: Page, field: FormField) -> dict | None:
 
 def _set(page: Page, controls: Locator, kind: str, field: FormField, value: str | list[str]):
     values = value if isinstance(value, list) else [value]
+    if field.options and eligibility_question(field):
+        for v in values:
+            labels = [normalize(o.label) for o in field.options if o.value == v]
+            if len(labels) != 1:
+                raise ValueError('Eligibility answer does not identify exactly one option.')
+            if kind.startswith('select-'):
+                displayed = controls.evaluate('(e,v)=>[...e.options].filter(o=>o.value===v).map(o=>o.label)', v)
+                if [normalize(text) for text in displayed] != labels:
+                    raise ValueError('Employer eligibility options changed since review.')
     if kind == 'text' and ashby_education_part(field) == 'school' and isinstance(value, str):
         expected = select_ashby_school(page, controls, value)
     elif kind in ('radio', 'choice', 'checkbox') and field.type in ('boolean', 'single_select', 'multi_select'):

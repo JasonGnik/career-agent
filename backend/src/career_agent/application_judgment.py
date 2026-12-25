@@ -1,4 +1,5 @@
 """Evidence-grounded screening answers; model judgments never become user facts."""
+import html
 import json
 import re
 import unicodedata
@@ -143,7 +144,7 @@ def assess_questions(store,scope,rid,provider,doc,questions,*,job_context=None,c
     preferences=store.discovery_snapshot(scope).get('preferences',{}) if hasattr(store,'discovery_snapshot') else {}
     if preferences.get('salary_min'):
         policy.update(minimum_annual_salary=preferences['salary_min'],salary_currency=preferences.get('salary_currency') or 'USD',salary_instruction='Never propose compensation below the saved minimum. Express an annual range in the saved currency. Salary discretion does not override this floor.')
-    basis={'doc':doc,'facts':store.all(scope,'fact'),'answers':answers_for_job(store,scope,job_id),'prior_answers':store.all(scope,'job_answers'),'user_materials':store.all(scope,'writing_material'),'job_id':job_id,'system':SYSTEM,'date':str(date.today()),'validator':9,'model':getattr(provider,'model',type(provider).__name__),'job_context':job_context,'cover_letter':cover_letter,'judgment_policy':policy}
+    basis={'doc':doc,'facts':store.all(scope,'fact'),'answers':answers_for_job(store,scope,job_id),'prior_answers':store.all(scope,'job_answers'),'user_materials':store.all(scope,'writing_material'),'job_id':job_id,'system':SYSTEM,'date':str(date.today()),'validator':10,'model':getattr(provider,'model',type(provider).__name__),'job_context':job_context,'cover_letter':cover_letter,'judgment_policy':policy}
     examples = {}
     if job_context and job_context.get('company'):
         from .submitted_voice import screening_examples
@@ -212,6 +213,8 @@ def assess_questions(store,scope,rid,provider,doc,questions,*,job_context=None,c
         if category=='motivation' and (policy.get('motivation_drafting') or any(normalize(k)==normalize(q) and v==a.get('answer') for k,v in answers_for_job(store,scope,job_id).items())):
             sensitive=False
             valid=bool(candidate_citations) and all(kinds[e['source_id']] in ('resume','user_confirmation','employer','verified_public_source') for e in verified_citations)
+        if eligibility_text(q) or any(eligibility_text(o) for o in (question_options or {}).get(q, [])):
+            sensitive = True
         supported=a.get('status')=='supported' and bool(a.get('answer','').strip()) and valid and not sensitive
         result={**a,'question':q,'status':'supported' if supported else 'ask_user','answer':a.get('answer','') if supported else '',
             'plain_question':plain_question(q,a.get('plain_question','')),
@@ -221,6 +224,38 @@ def assess_questions(store,scope,rid,provider,doc,questions,*,job_context=None,c
         store.event(scope,rid,'answer_judgment',result)
     combined={**reused,**{r["question"]:r for r in results}}
     return [combined[q] for q in requested]
+
+
+ELIGIBILITY = re.compile(
+    r'\b(?:eligible|eligibility|ineligible|legal(?:ly)? (?:work|entitled|permitted|allowed)|'
+    r'authori[sz](?:ed|ation)|(?:right|permission|permitted|allowed|entitled) to work|'
+    r'work (?:permit|status|rights?|permission|legally|lawfully)|sponsor(?:ship|ed|ing)?|'
+    r'essential functions|accommodations?|aliases|other names?|previous names?|provide documentation|'
+    r'underage|working age|age of majority|(?:at least|over|under) (?:18|21|eighteen)|'
+    r'(?:18|21|eighteen) (?:years? (?:old|of age)|or older)|'
+    r'citizen(?:s|ship)?|nationality|immigration|visas?|green card|permanent residen\w*|'
+    r'passport|h ?1b|opt extension|asylee|refugee|u\.?s\.? person|'
+    r'clearances?|top secret|ts\s*/\s*sci|public trust|cjis|itar|export (?:control|licen[cs]e)|'
+    r'licen[cs]\w*|certifications?|certified|credentials?|cpa|pmp|cdl|'
+    r'convict\w*|criminal (?:history|record)|felon\w*|non ?compete|restrictive agreement|'
+    r'(?:meet|satisfy|fulfill) .{0,80}(?:requirements?|qualifications?))\b'
+)
+
+
+def eligibility_text(part):
+    text = re.sub(r'<[^>]+>', ' ', html.unescape(part))
+    text = re.sub(r'(?<=[a-z])(?=[A-Z])', ' ', text)
+    return bool(ELIGIBILITY.search(normalize(re.sub(r'[_‐‑–—-]', ' ', text))))
+
+
+def eligibility_question(field):
+    """Guard all generic draft paths, including menus with a generic prompt."""
+    parts = (field.label, field.description, field.section, field.name, field.id,
+             field.control_id, field.data_qa, *(option.label for option in field.options))
+    for part in filter(None, parts):
+        if eligibility_text(part):
+            return True
+    return False
 
 
 def question_category(question):
