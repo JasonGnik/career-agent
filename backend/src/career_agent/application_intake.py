@@ -17,6 +17,8 @@ CATALOG = {
         'gpa': ('application.answer_preferences.gpa', 'GPA', 'Enter a numeric GPA as it appears on your transcript.'),
         'address_type': ('application.answer_preferences.address_type', 'Address type', 'How should employers classify your address?'),
         'languages': ('application.answer_preferences.languages', 'Languages spoken', 'List languages and your proficiency in each.'),
+        'ever_held_clearance': ('application.answer_preferences.ever_held_clearance', 'Security clearance history',
+                                'Have you ever held a security clearance, including an expired one?'),
         'criminal_history': ('application.answer_preferences.criminal_history', 'Criminal convictions', 'Have you been convicted of a crime? Skip to answer individually.'),
     },
     'Standing answers': {
@@ -73,7 +75,7 @@ FIELDS = {
     key: dict(group=group, label=label, description=description, kind='text', options={})
     for group, items in CATALOG.items() for key, (_, label, description) in items.items()
 }
-for key in ('cover_letters', 'criminal_history', *RULES):
+for key in ('cover_letters', 'criminal_history', 'ever_held_clearance', *RULES):
     FIELDS[key].update(kind='boolean')
 APP_KEYS = {key: path for items in CATALOG.values() for key, (path, _, _) in items.items()}
 _HISTORY = {path: key for key, path in APP_KEYS.items() if '.interview.' in path}

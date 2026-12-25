@@ -356,7 +356,7 @@ def test_numeric_skills_partial_save_and_stale_schema(client):
     sql, python = bundle['parts']
     assert sql['format'] == python['format'] == 'years'
     assert save_entries(client, (sql, '4'), (python, '-1')).status_code == 409
-    assert all(c['answers']['story']['value'] == '0' and c['answers']['story']['needs_review'] for c in details(client))
+    assert all(c['answers']['story']['value'] is None and c['answers']['story']['needs_review'] for c in details(client))
     assert save_entries(client, (sql, '4')).json()['fields'] == 2
     assert [q['label'] for q in client.get(FACTS).json()['facts']] == [python['label']]
     add_card(store, 1, 'How many years of experience do you have with Java?', 'number', version=2)
@@ -431,8 +431,9 @@ def test_ambiguous_saved_answers_stay_in_card_review_not_the_interview(client):
     assert client.get(FACTS).json() == {'facts': []}
     for card in details(client):
         assert card['answers']['story']['needs_review']
-        assert card['answers']['story']['source'] == 'review draft'
-        assert not card['missing']
+        assert card['answers']['story']['source'] == 'answer memory'
+        assert card['answers']['story']['value'] is None
+        assert card['missing'] == [['story']]
 
 
 @pytest.mark.parametrize('prior', [None, 'Older answer'])
@@ -710,10 +711,10 @@ def test_review_verifies_options_and_caches_per_profile_revision(client, monkeyp
     assert len(calls) == 1
     end = next(r for r in profile_facts(store, LOCAL_SCOPE) if r['key'] == 'experience.example.end')
     client.delete('/profile/facts/' + end['id']).raise_for_status()
-    assert client.get('/apply-deck/2/detail').json()['answers']['story']['value'] == 'n'
+    assert client.get('/apply-deck/2/detail').json()['answers']['story']['value'] is None
     client.post('/apply-deck/2/draft-answers').raise_for_status()
     assert len(calls) == 2
-    assert client.get('/apply-deck/2/detail').json()['answers']['story']['value'] == 'n'
+    assert client.get('/apply-deck/2/detail').json()['answers']['story']['value'] is None
     assert not store.all(LOCAL_SCOPE, 'submission_attempt')
 
 
@@ -847,3 +848,14 @@ def test_partial_date_is_editable_until_the_candidate_supplies_a_day(client):
         assert card['answers']['story']['value'] == stored
         assert card['answers']['story']['needs_review'] is incomplete
         assert bool(card['missing']) is incomplete
+
+
+def test_unverified_clearance_never_queues_a_model_guess(client, monkeypatch):
+    store = client.app.state.store
+    setup_fill(store, monkeypatch)
+    add_card(store, 2, 'Select a level', 'single_select',
+             options=[dict(label='Top Secret', value='ts'), dict(label='Never held a clearance', value='none')])
+    card = client.get('/apply-deck/2/detail').json()
+    assert not card.get('draft_pending')
+    assert card['answers']['story']['value'] is None
+    assert card['answers']['story']['needs_review']

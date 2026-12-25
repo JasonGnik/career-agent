@@ -19,13 +19,14 @@ import httpx
 from pydantic import ValidationError
 
 from .answer_fill import factual, fill, revalidate_answers
+from .finder.preferences import CLEARANCE_REQUIRED, mandatory
 from .ats_consent import policy_read_confirmation
 from .deck_written import work_sample, written_drafts, writing_sample
-from .answer_rules import CATALOG, category, choice_fallback, rule_answer, reusable_edit
+from .answer_rules import CATALOG, category, disclosure_fallback, rule_answer, reusable_edit
 from .review_drafts import review_draft
 from .profile_projection import project_application, usable
 from .answer_sheet import fact_sheet, form_questions
-from .application_judgment import normalize
+from .application_judgment import eligibility_question, normalize
 from .intake_claims import normalize_edit, valid_value
 from .applications import _write
 from .ats_drafting import Answer, Draft, outside_applicant_section
@@ -39,14 +40,15 @@ from .config import answer_provider, readiness, settings
 from .pick_order import review_ids
 from .providers import ProviderLimit
 from .deck_answers import (PROJECT_OUTCOME_QUESTION, adjacent_follow_up, answer_memory, deck_evidence, draft_answers, eligibility_country,
-                           load_profile, model_question, motivation_question, posting_salary,
+                           load_profile, model_question, motivation_question, narrative_question, posting_salary,
                            project_outcome_parent, record_card_edit, refresh_profile_answers, remember_answer,
                            resolve_follow_ups, resolve_selected_sponsorship,
                            review_question_ids, screening_key, selected_sponsorship_country, selected_sponsorship_fields,
                            selected_letter_answer, standard, visa_details_follow_up, writable_letter)
 from .deck_browser import EMAIL_VERIFICATION_REASON, dry_run_placeholder_files, fill_approved, submit_enabled
 from .deck_profile_answers import reconcile_ashby_education
-from .deck_choices import automatic_salary, CHOICE_PROPOSAL, SENSITIVE_PROPOSALS, choice_proposal
+from .deck_choices import (automatic_salary, CHOICE_PROPOSAL, CHOICE_TYPES, SENSITIVE_PROPOSALS,
+                           choice_proposal, sensitive_question)
 from .deck_template import keeps_card_letter, render_letter, resolved_template
 from .letter_policy import get_policy
 from .deck_intake import private_apply_path, template_path
@@ -647,6 +649,7 @@ def apply_answer_rules(form, job, answers, candidate, applied):
     profile = dict(profile, eeo=evidence['disclosures'])
     preferences = profile['answer_preferences']
     rows = evidence['rule_rows']
+    country = eligibility_country(form, job)
     today = chicago_today()
     for field in form.fields:
         if field.type in ('hidden', 'unsupported', 'file') or field.file_upload or field.alternative_group:
@@ -684,7 +687,8 @@ def apply_answer_rules(form, job, answers, candidate, applied):
                 'salary proposal', 'acknowledgement proposal', 'workplace proposal', 'source proposal',
                 'profile.linkedin_url', 'profile.confirm_policy_reading', 'profile.willing_to_relocate'}):
             continue
-        proposal = rule_answer(field, profile, job, rows, today, applied, cfg=cfg)
+        proposal = rule_answer(field, profile, job, rows, today, applied, cfg=cfg,
+                               country=country, interview=evidence.get('interview'))
         if not proposal and kind in profile['eeo'] and (survey_default or source == 'survey decline'):
             answers[field.id] = Answer(reason='No offered choice matches your saved disclosure.',
                                        needs_review=field.required).model_dump()
@@ -717,9 +721,23 @@ def draft_attachment(field, card, candidate):
     card['answers'][field.id] = answer.model_dump()
 
 
+def clearance_warning(form, job):
+    for field in form.fields:
+        if (field.required and re.search(r'\b(?:active|current|valid)\b.{0,40}\b(?:clearance|ts/sci)', field.label, re.I)
+                and not re.search(r'\b(?:obtain|willing|eligible|optional|preferred|not required)\b', field.label, re.I)):
+            return 'Possible dealbreaker. This form asks about active clearance. Check whether you must already hold it.'
+    for clause in re.split(r'[.!?;\n]', job.get('description') or ''):
+        if (mandatory(CLEARANCE_REQUIRED, clause)
+                and not re.search(r'\b(?:obtain|eligible|eligibility|optional|preferred)\b', clause, re.I)):
+            return 'Possible dealbreaker. This job appears to require an active security clearance.'
+
+
 def complete_review(form, card, job, candidate, applied):
     answers = card['answers']
     apply_answer_rules(form, job, answers, candidate, applied)
+    if warning := clearance_warning(form, job):
+        if warning not in card.setdefault('flags', []):
+            card['flags'].append(warning)
     if job.get('posting_flag'):
         return
     preferences = candidate[0].get('answer_preferences', {}) if candidate else {}
@@ -742,6 +760,8 @@ def complete_review(form, card, job, candidate, applied):
             answer['needs_review'] = True
         if field.alternative_group in filled:
             continue
+        if not answer.get('value') and field.required and 'clearance' in normalize(field.label) and source != 'job_answer':
+            answer['reason'] = 'Confirm your clearance. If you never held one, tell us in the career interview.'
         if answer.get('value') or source in ('job_answer', 'letter preference') or outside_applicant_section(field):
             continue
         if field.file_upload:
@@ -755,7 +775,7 @@ def complete_review(form, card, job, candidate, applied):
             continue
         proposal = choice_proposal(field, answer, evidence)
         if not proposal and preferences.get('draft_unverified', True):
-            proposal = choice_fallback(field, evidence)
+            proposal = disclosure_fallback(field)
         if proposal and proposal.value:
             answers[field.id] = proposal.model_dump()
             if field.alternative_group:
@@ -1068,6 +1088,16 @@ def answer_fact_inputs(form, card, candidate):
     return pending, fingerprint, targets
 
 
+def obsolete_proposal(field, source, company):
+    if field.type in CHOICE_TYPES and source in ('review draft', CHOICE_PROPOSAL, 'model draft'):
+        return True
+    if source == 'model draft' and sensitive_question(field) and not narrative_question(field, company):
+        return True
+    return (source in SENSITIVE_PROPOSALS or source in (
+        'review draft', CHOICE_PROPOSAL, 'model draft', 'standing rule', 'requirement proposal',
+        'profile.ai', 'workplace proposal', 'source proposal')) and eligibility_question(field)
+
+
 def prepared_review_form(card, job, candidate, memories, *, drafting=None):
     form = normalize_prepared_card(card)
     profile = candidate()
@@ -1075,7 +1105,9 @@ def prepared_review_form(card, job, candidate, memories, *, drafting=None):
     ai = bool(evidence.get('sheet') and not card.get('offline') and not job.get('posting_flag'))
     for field in form.fields:
         answer = card['answers'][field.id]
-        if answer.get('source') == 'model draft' and answer.get('needs_review') and answer.get('value'):
+        if answer.get('value') and obsolete_proposal(field, answer['source'], job['company']):
+            card['answers'][field.id] = Answer().model_dump()
+        elif answer.get('source') == 'model draft' and answer.get('needs_review') and answer.get('value'):
             issue = narrative_issue(field.label, answer['value'], [r.get('quote', '') for r in answer.get('evidence', [])])
             if issue:
                 card['answers'][field.id] = Answer(reason=issue).model_dump()
@@ -1800,7 +1832,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
             reconcile_employer(card)
         applied = bool(company_tags(history, card['job']['company'], job_id))
         if card['status'] in ('ready', 'needs_you', 'awaiting_answer') or (card['status'] == 'needs_manual' and eligible):
-            fingerprint = digest('applicant-prompts-v18', shared_inputs(), card, applied, eligible, assessments.get(job_id))
+            fingerprint = digest('applicant-prompts-v19', shared_inputs(), card, applied, eligible, assessments.get(job_id))
             if job_id in cached and cached[job_id]['fingerprint'] == fingerprint:
                 cards[index] = json.loads(cached[job_id]['payload'])
                 continue

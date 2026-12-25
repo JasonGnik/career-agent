@@ -2,7 +2,7 @@
 import html
 import re
 
-from .application_judgment import normalize, question_category
+from .application_judgment import eligibility_question, normalize, question_category
 from .ats_consent import human_only
 from .ats_drafting import Answer
 
@@ -103,7 +103,7 @@ def automatic_salary(answer):
 
 
 def choice_proposal(field, answer, evidence):
-    if field.type not in CHOICE_TYPES or answer.get('source') == 'job_answer':
+    if field.type not in CHOICE_TYPES or answer.get('source') == 'job_answer' or eligibility_question(field):
         return None
     if answer.get('value'):
         return None

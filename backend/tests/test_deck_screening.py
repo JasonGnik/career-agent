@@ -184,3 +184,50 @@ def test_us_citizen_authorization_drafts(label, expected, options):
         assert review(field, profile, evidence, sites=['United States'], previous=stored)['value'] == value
     previous.source = 'job_answer'
     assert review(field, profile, evidence, sites=['United States'], previous=previous)['value'] == previous.value
+
+
+@pytest.mark.parametrize('prefix', ['(a)', '1)'])
+def test_citizenship_menus_require_citizenship_not_permission_to_work(prefix):
+    field = prompt('Citizenship Status', [
+        'Other', f'{prefix} U.S. citizen or national of the United States', 'U.S. lawful permanent resident'])
+    profile = {'work_authorization': {'United States': True}, 'visa_sponsorship': {'United States': False}}
+    assert review(field, profile)['value'] is None
+    for value, expected in [('us_citizen', '1'), ('us_permanent_resident', '2')]:
+        assert review(field, profile, {'interview': {'work_authorization.status': value}})['value'] == expected
+
+
+@pytest.mark.parametrize('kind', ['single_select', 'multi_select'])
+def test_active_clearance_and_history_are_distinct(kind):
+    level = prompt('Active Security Clearance(s)', ['Secret', 'Expired Clearance', 'Never held a clearance'], kind)
+    inactive = {'interview': {'clearance.held': 'none'}}
+    assert review(level, {}, inactive)['value'] is None
+    never = {'answer_preferences': {'ever_held_clearance': False}}
+    assert review(level, never, inactive)['value'] == ('2' if kind == 'single_select' else ['2'])
+    assert review(level, never, {'interview': {'clearance.held': 'secret'}})['value'] is None
+    assert review(level, {}, {'interview': {'clearance.held': 'secret'}})['value'] == (
+        '0' if kind == 'single_select' else ['0'])
+    specific = prompt('Do you currently hold an active Top Secret/SCI clearance?', ['Yes', 'No'])
+    assert review(specific, {}, inactive)['value'] == '1'
+    assert review(specific, {}, {'interview': {'clearance.held': 'secret'}})['value'] is None
+
+
+@pytest.mark.parametrize('description,expected', [
+    ('An active security clearance is required.', True),
+    ('Must hold active Top Secret clearance.', True),
+    ('Must be willing to obtain an active security clearance.', False),
+    ('No active security clearance required.', False),
+    ('Active security clearance preferred.', False),
+])
+def test_active_clearance_warning_distinguishes_required_and_optional(description, expected):
+    from career_agent.apply_deck import complete_review
+
+    form = ApplicationForm(ats='ashby', board='fake', job_id='1', title='Test', apply_url='', source_url='',
+                           fields=[prompt('Do you meet all requirements?')])
+    card = dict(answers={'q': Answer().model_dump()}, flags=[])
+    job = dict(company='Example', description=description)
+    complete_review(form, card, job, None, False)
+    complete_review(form, card, job, None, False)
+    assert card['answers']['q']['value'] is None
+    assert len(card['flags']) == int(expected)
+    if expected:
+        assert 'dealbreaker' in card['flags'][0] and 'active security clearance' in card['flags'][0]

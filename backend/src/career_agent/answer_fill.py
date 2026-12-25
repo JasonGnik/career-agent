@@ -5,7 +5,7 @@ import httpx
 
 from .answer_provider import Answer as Proposal, InvalidAnswers, cost_usd, request_answers
 from .answer_validation import validate_answers
-from .application_judgment import question_category
+from .application_judgment import eligibility_question, question_category
 from .ats_consent import human_only
 from .ats_drafting import Answer, compatible_answer, outside_applicant_section
 from .config import answer_provider, settings
@@ -19,7 +19,7 @@ CALCULATED = 'Calculated from cited dates.'
 def factual(field, job):
     if (field.survey or field.file_upload or field.alternative_group or human_only(field)
             or field.type in ('unsupported', 'file', 'hidden')
-            or outside_applicant_section(field) or cover_field(field)):
+            or eligibility_question(field) or outside_applicant_section(field) or cover_field(field)):
         return False
     if question_category(field.label) in ('demographic', 'consent', 'salary') and not age_requirement(field):
         return False

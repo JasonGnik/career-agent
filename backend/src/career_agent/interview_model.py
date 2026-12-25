@@ -302,7 +302,7 @@ In experience_summary name at least one listed skill and a concrete outcome, pre
              'degree.equivalent_experience_ok', 'levels.family_limits', 'families.unlisted_action',
              'families.wanted', 'families.nearby'}
     fields = {k: f for k, f in fields.items() if k not in fixed and k not in application_intake.RULES
-              and (k in asked or k not in ('date_of_birth', 'criminal_history', 'gpa', 'preferred_name', 'languages'))
+              and (k in asked or k not in ('date_of_birth', 'criminal_history', 'ever_held_clearance', 'gpa', 'preferred_name', 'languages'))
               and not (disclosures and k.startswith('eeo_'))
               and (k in asked or not k.startswith(('eeo_', 'form_')))}
     draft = {k: v for k, v in values.items() if k in fields and v != DEFAULTS.get(k)}

@@ -1,7 +1,7 @@
 """Editable fallbacks for questions the verified answer paths could not resolve."""
 import re
 
-from .application_judgment import normalize
+from .application_judgment import eligibility_question, normalize
 from .ats_drafting import Answer, _choice, _profile_choice
 from .ats_consent import human_only
 from .deck_profile_answers import education_month, education_records, evidence_rows
@@ -95,7 +95,7 @@ def review_draft(field, profile, rows, today, category, *, company='') -> Answer
             or field.survey or clean_posting(field.label + ' ' + field.description)[1]):
         return None
     question = normalize(field.label).rstrip('?.: ')
-    if human_only(field):
+    if human_only(field) or eligibility_question(field):
         return None
     recent = re.fullmatch(r"if you(?: are|['’]re) less than (\d{1,2}) years out of school,? what is your undergraduate gpa", question)
     if recent and preferences.get('gpa') and field.type in ('number', 'text'):
@@ -132,17 +132,6 @@ def review_draft(field, profile, rows, today, category, *, company='') -> Answer
         if len(dates) == 1 and (year := re.search(r'\b(?:19|20)\d{2}\b', dates[0]['value'])):
             if not any(year[0] in o.label for o in field.options) and (value := _choice(field, 'Other')):
                 return draft(value, 'Your education date falls outside the listed options.', dates)
-    if field.required and field.options and preferences.get('draft_unverified') and any(
-            r['key'].startswith('experience.') for r in rows):
-        options = [(o.label, normalize(o.label)) for o in field.options]
-        if re.search(r'\b(?:familiarity|experience|worked with|licenses and certifications|'
-                     r'professional organizations|prior affiliation|past affiliation)\b', question):
-            unsupported = [text for text, label in options if re.match(
-                r'^(?:no experience with|limited or no exposure|no, i do not have any prior affiliation|none(?: of the above)?$)', label)]
-            if len(unsupported) == 1 and not any(
-                    terms(question) & terms(row['value']) for row in rows
-                    if isinstance(row['value'], str) and row['key'].startswith(('skills.', 'experience.'))):
-                return draft(_choice(field, unsupported[0]), 'No matching item in your profile. Check for omissions.')
     if category not in DRAFT_CATEGORIES and not re.search(r'\b(?:tools|agentic|ai tools|experience with)\b', question):
         return None
     rows = [r for r in rows if r['key'].startswith(('experience.', 'skills.'))

@@ -14,7 +14,7 @@ from pydantic import Field, PrivateAttr, ValidationError, field_validator
 from .answer_facts import FACT_PREFIX, company_context, fact_key, fact_value, local_fact_key, semantic_question
 from .interview_resume import experience_years, history
 from .interview_schema import FIELDS as INTERVIEW_FIELDS
-from .application_judgment import normalize, question_category
+from .application_judgment import eligibility_question, normalize, question_category
 from .applications import ApplicationProfile, _original, _write
 from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement,
                          hispanic_or_latino_question, human_only, policy_read_confirmation, pronouns_decline_text)
@@ -59,8 +59,6 @@ EXPORT_QUESTION = re.compile(
     r'a deemed export licen[cs]e(?: (?:in order )?to access ear\s*-?\s*controlled technology)?')
 SHORT_OTHER_FOLLOW_UP = re.compile(r'if other,? please specify(?: below)?[.:]?')
 EXPORT_CONTROL_LABEL = re.compile(r'^(us export control laws \d{4}): (.+)')
-EXPORT_RESTRICTED_STATUS = re.compile(
-    r'are you a citizen, national or permanent resident of iran, cuba,? (?:north korea or syria|syria or north korea)\??')
 EXPORT_ADDITIONAL_STATUS = 'do you hold an additional citizenship, nationality, or permanent residency'
 UNRESTRICTED_US = re.compile(
     rf'are you (?:currently |legally )*authori[sz]ed to work (?:without restriction |for any employer )?in (?:the )?{US}'
@@ -447,17 +445,6 @@ def confirmed_us_citizen(cfg):
     return False
 
 
-def export_status_proposal(field, cfg, profile):
-    if (field.type != 'single_select' or field.survey or human_only(field)
-            or not (label := EXPORT_CONTROL_LABEL.fullmatch(normalize(field.label)))):
-        return None
-    if EXPORT_RESTRICTED_STATUS.fullmatch(label[2]) and (value := _choice(field, 'No')) is not None:
-        if confirmed_us_citizen(cfg) or us_work_without_sponsorship(profile):
-            return Answer(value=value, source='export status proposal',
-                          reason='Proposed No. Confirm whether you hold citizenship, nationality, or residency in any listed country.')
-    return None
-
-
 def us_work_without_sponsorship(profile):
     authorization = _country_answer(profile, 'work_authorization', 'United States')
     sponsorship = _country_answer(profile, 'visa_sponsorship', 'United States')
@@ -508,10 +495,6 @@ def us_work_status(field, q, profile, cfg, country, interview):
                       reason='Your confirmed work status covers the US. Add any other countries where you have unrestricted rights.')
     if country == 'United States':
         q = q.removeprefix('read carefully: ').rstrip('*? ')
-        if re.search(r'\b(?:optional practical training|opt extension)\b', q):
-            if value := _choice(field, 'NA') or _choice(field, 'N/A'):
-                return Answer(value=value, source='eligibility proposal',
-                              reason='Check whether this student visa question applies given your work status.')
         if re.fullmatch(rf'(?:our positions do not offer visa sponsorship\. )?are you (?:legally )?authorized to work in (?:the )?{US}'
                         r'(?:, now and in the future, without requirement of employment sponsorship/visa \(e\.g\. h1b\)'
                         r'| for any employer on a full-time, indefinite basis without the need for current or future company sponsorship or government reporting)', q):
@@ -523,15 +506,20 @@ def us_work_status(field, q, profile, cfg, country, interview):
         if re.fullmatch(rf'do you now, or will you in the future, require employer sponsorship to remain employed in (?:the )?{US} on an indefinite basis', q):
             if value := _choice(field, 'No, I am legally authorized to work in the U.S. on an open market basis, without any time limitations.'):
                 return standard(value, 'Matched your confirmed US work status.', source)
-        if 'u.s. person' in q and 'legal permanent resident' in q and 'citizen' in q and 'best describes' in q:
+        if re.fullmatch(r'a [“"]?u\.s\. person[”"]? is a citizen, legal permanent resident, or legal temporary '
+                        r'resident \(i\.e\., a refugee or asylee\) of the united states\. which of the following '
+                        r'best describes your [“"]?u\.s\. person[”"]? status', q):
             if value := _choice(field, 'I am a U.S. person'):
                 return Answer(value=value, source='eligibility proposal', reason='Check this definition against your US work status.')
     options = []
     if q == 'citizenship status' or (country == 'United States' and re.fullmatch(
-            rf'what is your current (?:right to work status|{US} work authorization status)', q)):
+            rf'(?:what is your current (?:right to work status|{US} work authorization status)|'
+            rf'{US} work authorization status)', q)):
         pattern = (rf'{US} citizen(?: or national of the united states)?' if citizen else
                    rf'{US} (?:lawful |legal )?permanent resident(?: \(green card holder\))?')
-        options = [o.label for o in field.options if re.fullmatch(rf'(?:\([a-z]\) )?{pattern}', normalize(o.label))]
+        options = [o.label for o in field.options if re.fullmatch(rf'(?:(?:\([a-z]\)|\d+\)) )?{pattern}', normalize(o.label))]
+        if not options and q != 'citizenship status':
+            options = ['Can work for any employer']
     elif re.fullmatch(rf'are you a {US} citizen or national, {US} lawful permanent resident, refugee '
                       r'\(as defined under 8 u\.s\.c\. § 1157\), or asylee \(as defined under 8 u\.s\.c\. § 1158\)', q):
         options = ['Yes']
@@ -589,7 +577,7 @@ def configured_answer(field, question, rules, *, ats='', source_url=''):
             labels = [(normalize(o.label), o.value) for o in field.options if o.value]
             answer = normalize(value)
             choices = [v for label, v in labels if label == answer]
-            if not choices and not limit_yes:
+            if not choices and not limit_yes and not eligibility_question(field):
                 choices = [v for label, v in labels if label.startswith(answer)]
             if not choices and answer == 'job board' and source_question.startswith('how did you hear about '):
                 for pattern in (
@@ -601,7 +589,8 @@ def configured_answer(field, question, rules, *, ats='', source_url=''):
                         break
                 if not choices:
                     return job_board_proposal(labels, field.type, source_url)
-            value = (choices if field.type == 'multi_select' else choices[0]) if len(choices) == 1 else None
+            unique = len(choices) == 1 and sum(o.value == choices[0] for o in field.options) == 1
+            value = (choices if field.type == 'multi_select' else choices[0]) if unique else None
         else:
             value = _choice(field, value)
         if value is None:
@@ -851,7 +840,7 @@ def remembered_choice(field, text):
     selections = []
     for label in text.splitlines():
         choices = [o.value for o in field.options if o.value and normalize(o.label) == normalize(label)]
-        if len(choices) != 1:
+        if len(choices) != 1 or sum(o.value == choices[0] for o in field.options) != 1:
             return None
         selections.extend(choices)
     if field.type == 'multi_select':
@@ -929,7 +918,8 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None, country='',
         return None
     explicit_rules = cfg.standard_answers[:cfg._private_rule_count] if cfg else ()
     explicit = configured_answer(field, q, explicit_rules, ats=ats, source_url=job.get('url'))
-    workplace = workplace_answer(field, q, job, profile or {}, cfg) if cfg and ats != 'workday' else None
+    workplace = (workplace_answer(field, q, job, profile or {}, cfg)
+                 if cfg and ats != 'workday' and not eligibility_question(field) else None)
     if explicit and not workplace and (explicit.value or explicit.reason != 'Needs your answer: no unique matching option.'):
         return explicit
     country = screening_country(field, country)
@@ -1026,18 +1016,7 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None, country='',
     if configured and configured.value and requires_review and configured.value == remembered_choice(field, 'Yes'):
         return Answer(value=configured.value, reason='Your preference is to propose Yes for requirement questions.',
                       source='requirement proposal', needs_review=True)
-    if configured is not None:
-        return configured
-    requirement = requires_review or re.fullmatch(
-        r'(?:(?:do|can|could|will|would) you (?:be able to )?(?:meet|satisfy|fulfill) '
-        r'(?:all )?(?:the )?(?:[a-z-]+ ){0,4}requirements?(?: for (?:this|the) (?:role|job|position))?'
-        r'|(?:do you understand|(?:please )?confirm (?:your understanding|that you understand)) '
-        r'(?:that )?(?:this|the) (?:role|job|position) requires [^?.:]{1,150})', q)
-    if (requirement and not field.survey and field.type in ('boolean', 'single_select', 'text', 'textarea')
-            and (value := remembered_choice(field, 'Yes'))):
-        return Answer(value=value, reason='Your preference is to propose Yes for requirement questions.',
-                      source='requirement proposal', needs_review=True)
-    return None
+    return configured
 
 
 def combined_eligibility_answer(field, q, job, profile, cfg, memories, ats, country):
@@ -1384,7 +1363,7 @@ def model_question(field, job, answer, *, from_notes=False):
 
 def narrative_question(field, company, *, from_notes=False):
     if (field.type not in ('text', 'textarea') or field.survey or field.file_upload or field.alternative_group
-            or human_only(field) or cover_field(field) or clean_posting(field.label + ' ' + field.description)[1]):
+            or eligibility_question(field) or human_only(field) or cover_field(field) or clean_posting(field.label + ' ' + field.description)[1]):
         return False
     q = normalize(field.label).rstrip('?.: ')
     if (profile_label(q) or outside_applicant_section(field) or re.search(
@@ -1435,7 +1414,7 @@ def narrative_question(field, company, *, from_notes=False):
 
 
 def field_proposal(field, job, evidence):
-    if field.survey or field.alternative_group or human_only(field) or cover_field(field):
+    if field.survey or field.alternative_group or human_only(field) or cover_field(field) or eligibility_question(field):
         return None
     if job.get('posting_flag') or clean_posting(field.label)[1]:
         return None
@@ -1629,7 +1608,65 @@ def interview_draft(field, job, evidence, memories):
         return response_draft(field, row)
 
 
-def confirmed_interview_answer(field, question, values):
+def clearance_answer(field, interview, preferences):
+    current = interview.get('clearance.held')
+    ever = preferences.get('ever_held_clearance')
+    if (ever is False and current not in (None, 'none') or field.file_upload or field.survey
+            or outside_applicant_section(field) or human_only(field)
+            or question_context(field).rstrip(' .…') not in ('', 'select', 'choose one')
+            or field.type not in ('boolean', 'single_select', 'multi_select', 'text', 'textarea')):
+        return None
+    q = normalize(field.label).rstrip('?.: *')
+    clearance = rf'(?:(?:{US}|government|federal|dod) )?(?:security )?clearance'
+    active = rf'(?:(?:active|current|valid) )?{clearance}'
+    history = re.fullmatch(rf'have you ever (?:had|held) (?:an? )?{clearance}', q)
+    current_question = re.fullmatch(rf'do you (?:currently )?(?:hold|have|possess) (?:an? )?{active}', q)
+    if (ever is False or current == 'none') and re.fullmatch(
+            r'do you (?:currently )?(?:hold|have|possess) (?:an? )?(?:active |current |valid )?'
+            r'(?:top secret(?:/sci)?|ts/sci|secret|confidential) clearance', q):
+        current_question = True
+    level = re.fullmatch(rf'(?:(?:what|which) (?:level of )?)?{active}(?:\(s\)|s| level| status)?'
+                         r'(?: do you (?:currently )?(?:hold|have|possess))?', q)
+    past_level = re.fullmatch(rf'if you have held a {clearance} in the past, what clearance level have you held', q)
+    if not (current_question or history or level or past_level):
+        return None
+    if ever is False:
+        if level or past_level:
+            never = rf'(?:n/a ?[-–] ?)?(?:i )?(?:have )?never (?:held|had) (?:an? )?{clearance}'
+            matches = [o for o in field.options if o.value and re.fullmatch(never, normalize(o.label).rstrip('.'))]
+            if matches:
+                if len(matches) != 1 or sum(o.value == matches[0].value for o in field.options) != 1:
+                    return None
+                value = [matches[0].value] if field.type == 'multi_select' else matches[0].value
+                return standard(value, 'You said you have never held a security clearance.', 'profile.interview.ever_held_clearance')
+        current = 'none'
+    if past_level:
+        return None
+    if history:
+        if type(ever) is not bool:
+            return None
+        labels = ['Yes' if ever else 'No']
+    elif current == 'none':
+        labels = ['No'] if current_question else ['None', 'No', 'No clearance', 'No security clearance', 'No active clearance']
+    elif current_question and current in INTERVIEW_FIELDS['clearance.held']['options'] and current != 'public_trust':
+        labels = ['Yes']
+    elif level and current in INTERVIEW_FIELDS['clearance.held']['options']:
+        labels = [INTERVIEW_FIELDS['clearance.held']['options'][current]]
+    else:
+        return None
+    if field.options:
+        allowed = set(map(normalize, labels))
+        labels = [o.label for o in field.options if o.value and normalize(o.label) in allowed]
+        if len(labels) != 1:
+            return None
+    if answer := remembered_choice(field, labels[0]):
+        return standard(answer, 'Matched your security clearance answer in the interview.',
+                        'profile.interview.ever_held_clearance' if history else 'profile.interview.clearance.held')
+
+
+def confirmed_interview_answer(field, question, values, preferences=None):
+    if 'clearance' in question and (answer := clearance_answer(field, values or {}, preferences or {})):
+        return answer
     if (not values or question_context(field).rstrip('. …') not in ('', 'select', 'choose one')
             or field.survey or human_only(field) or field.file_upload or outside_applicant_section(field)):
         return None
@@ -1643,9 +1680,6 @@ def confirmed_interview_answer(field, question, values):
         return None
     if re.fullmatch(rf'are you (?:currently )?a (?:citizen of (?:the )?{US}|{US} citizen)', question):
         question = 'are you a us citizen'
-    if re.fullmatch(r'do you (?:currently )?(?:hold|have|possess) (?:an? )?(?:active |current )?'
-                    r'(?:government |federal )?security clearance', question):
-        question = 'do you currently hold a security clearance'
     if re.fullmatch(r"(?:do you (?:have|hold|possess)|have you (?:earned|completed|obtained)) "
                     r"(?:at least )?a bachelor(?:['’]?s)? degree(?: or higher)?", question):
         if values.get('degree.held') == 'bachelor' and (answer := _choice(field, 'Yes')) is not None:
@@ -1655,8 +1689,6 @@ def confirmed_interview_answer(field, question, values):
         'degree': 'degree.held',
         'what is your highest degree': 'degree.held',
         'highest level of education': 'degree.held',
-        'what security clearance do you currently hold': 'clearance.held',
-        'do you currently hold a security clearance': 'clearance.held',
         'are you willing to obtain a security clearance': 'clearance.will_obtain',
         'this role involves travel to customer sites - what level of travel are you comfortable with': 'travel.cut_above',
         'what percentage of travel are you available for': 'travel.cut_above',
@@ -1678,10 +1710,6 @@ def confirmed_interview_answer(field, question, values):
             value = maximum >= int(travel[1])
         else:
             value = str(maximum) if field.type == 'number' else f'{maximum}%'
-    elif key == 'clearance.held' and question == 'do you currently hold a security clearance':
-        if value == 'public_trust':
-            return None
-        value = value != 'none'
     elif key == 'work_authorization.status':
         if value not in ('us_citizen', 'us_permanent_resident'):
             return None
@@ -1701,7 +1729,8 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
     q = normalize(field.label).rstrip('?.: ')
     if saved := interview_draft(field, job, evidence, memories):
         return saved
-    if ai and not job.get('posting_flag') and (answer := confirmed_interview_answer(field, q, evidence.get('interview'))):
+    if ai and not job.get('posting_flag') and (answer := confirmed_interview_answer(
+            field, q, evidence.get('interview'), profile.get('answer_preferences'))):
         return answer
     if target := _salary(q, field, profile):
         source, value = target
@@ -1720,7 +1749,7 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
             and question_context(field).rstrip('. …') in ('', 'select', 'choose one')):
         return start_date_answer(field, q, profile)
     interview = evidence.get('interview') if not job.get('posting_flag') else None
-    if status := us_work_status(field, q, profile, cfg, country, interview) or export_status_proposal(field, cfg, profile):
+    if status := us_work_status(field, q, profile, cfg, country, interview):
         return status
     if ai:
         if (not field.survey and not outside_applicant_section(field) and not human_only(field)
@@ -1734,7 +1763,8 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
     q = normalize(field.label).rstrip('?.: ')
     if not job.get('posting_flag') and (answer := candidate_answer(field, profile, evidence)):
         return answer
-    if not job.get('posting_flag') and (answer := confirmed_interview_answer(field, q, evidence.get('interview'))):
+    if not job.get('posting_flag') and (answer := confirmed_interview_answer(
+            field, q, evidence.get('interview'), profile.get('answer_preferences'))):
         return answer
     if (not job.get('posting_flag') and not field.survey and not human_only(field)
             and (answer := screening_answer(field, q, question_context(field), profile, evidence, job))):
@@ -1754,10 +1784,7 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
         if certified is None and any(re.fullmatch(r'(?:pmp|project management professional(?: \(pmp\))?)',
                                                  normalize(row['value'])) for row in evidence.get('certifications', [])):
             certified = True
-        if (value := _choice(field, 'Yes' if certified else 'No')) is not None:
-            if certified is None:
-                return Answer(value=value, source=CHOICE_PROPOSAL,
-                              reason='No matching certification in your profile. Confirm whether you hold an equivalent.')
+        if certified is not None and (value := _choice(field, 'Yes' if certified else 'No')) is not None:
             return standard(value, 'Matched your project management certification status.', 'profile.project_management_certified')
     general_minimum = re.fullmatch(
         r'do you have (?:at least |a minimum of )?(\d+)\+? years? (?:of )?(?:total |professional |work )?experience', q)

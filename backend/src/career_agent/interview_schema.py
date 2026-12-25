@@ -132,6 +132,8 @@ FIELDS['period']['options'] = {'day': 'Day', 'week': 'Week'}
 
 def conflicts(values):
     issues = {}
+    if values.get('ever_held_clearance') is False and values.get('clearance.held') not in (None, 'none'):
+        issues['ever_held_clearance'] = 'Check your clearance history. You listed an active clearance.'
     for keys in [('families.wanted', 'families.nearby', 'families.excluded'), ('locations.tiers',)]:
         seen = set()
         for key in keys:

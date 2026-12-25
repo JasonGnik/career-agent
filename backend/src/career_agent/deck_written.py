@@ -1,7 +1,7 @@
 """Local written answers for questions left open by the profile and writer."""
 import re
 
-from .application_judgment import normalize
+from .application_judgment import eligibility_question, normalize
 from .ats_drafting import outside_applicant_section
 from .ats_education import ashby_education_part
 from .claim_checker import sentence_texts
@@ -140,7 +140,7 @@ def story(question, job, work, rows):
                 return draft(f'I’ve worked with {row["value"]}.', reason, [row])
         if adjacent & words:
             return example(f'{bridge} {text if "ticket" in words else first}')
-        return example('No, I don’t have direct experience with that yet.')
+        return None
     if first and re.search(r'\b(?:describe|tell|share|built|project|additional|anything else|sets you apart)\b', question):
         return example(text)
     if first and re.search(r'\b(?:interest|interested|join|why)\b', question):
@@ -165,7 +165,7 @@ def written_drafts(form, job, answers, candidate):
         answer = answers[field.id]
         if (answer.get('value') or answer.get('source') in ('job_answer', 'letter preference') or field.options or field.file_upload
                 or field.type not in ('text', 'textarea', 'number') or field.alternative_group in filled
-                or outside_applicant_section(field) or ashby_education_part(field) or field.survey
+                or eligibility_question(field) or outside_applicant_section(field) or ashby_education_part(field) or field.survey
                 or clean_posting(field.label + ' ' + field.description)[1]):
             continue
         q = normalize(field.label)
@@ -178,16 +178,13 @@ def written_drafts(form, job, answers, candidate):
         if not proposed:
             if q.startswith('if ') and not field.required:
                 continue
-            if re.search(r'\b(?:aliases|other names?|previous names?)\b', q):
-                proposed = draft('N/A', 'Check for any other names you have used.')
-            elif 'accommodation' in q:
-                proposed = draft('No, thank you.', 'Check whether you need an accommodation.')
-            elif 'seniority' in q:
+            if 'seniority' in q:
                 title = profile.get('current_title') or ''
                 level = re.search(r'\b(?:junior|mid[ -]level|senior|staff|principal|lead)\b', title, re.I)
-                proposed = draft(level[0] if level else 'Junior', 'Check the level against the responsibilities of this role.')
-            elif field.type == 'number' or re.search(r'\bhow many years\b', q):
-                proposed = draft('0', 'No matching amount could be verified. Check this estimate.')
+                if level:
+                    proposed = draft(level[0], 'Check the level against the responsibilities of this role.')
+            elif field.type == 'number':
+                continue
             elif prohibits_writing(job.get('description') or '', [field.label, field.description]):
                 continue
             else:
@@ -198,9 +195,6 @@ def written_drafts(form, job, answers, candidate):
                     used = {row['id'] for a in result.values() for row in a['evidence'] if 'id' in row}
                     available = [item for item in work if item[1]['id'] not in used]
                 proposed = story(q, job, available, evidence.get('rule_rows', []))
-        if not proposed and field.required:
-            proposed = draft('No' if q.startswith(('have you', 'do you', 'are you')) else 'N/A',
-                             'No direct profile match. Check whether this applies to you.')
         if proposed and valid_value(field, proposed.value):
             result[field.id] = proposed.model_dump()
             if field.alternative_group:
