@@ -2,6 +2,7 @@
 import html
 import re
 
+from .application_judgment import eligibility_question
 from .ats_schema import FormField
 
 
@@ -164,7 +165,7 @@ def accept_authorized_acknowledgement(field: FormField) -> str | None:
     Returns 'certification', 'data_processing', or 'privacy'. Excludes marketing
     opt-ins, arbitration, background checks, and signatures.
     """
-    if not field.required or field.type not in ('boolean', 'single_select', 'multi_select'):
+    if not field.required or eligibility_question(field) or field.type not in ('boolean', 'single_select', 'multi_select'):
         return None
     if field.type == 'multi_select' and len(field.options) != 1:
         return None
@@ -206,7 +207,7 @@ def acknowledgement_yes(field: FormField) -> str | list[str] | None:
 
 def policy_read_confirmation(field: FormField) -> str | list[str] | None:
     """Find the affirmative choice for a read-only policy acknowledgement."""
-    if field.survey or field.type not in ('boolean', 'single_select', 'multi_select'):
+    if field.survey or eligibility_question(field) or field.type not in ('boolean', 'single_select', 'multi_select'):
         return None
     text = _field_text(field)
     if not re.search(r'\b(?:polic(?:y|ies)|guidelines?|privacy (?:notice|acknowledgement|disclosure|statement))\b', text):

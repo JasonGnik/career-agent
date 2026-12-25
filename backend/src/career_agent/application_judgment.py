@@ -228,10 +228,15 @@ def assess_questions(store,scope,rid,provider,doc,questions,*,job_context=None,c
 
 ELIGIBILITY = re.compile(
     r'\b(?:eligible|eligibility|ineligible|legal(?:ly)? (?:work|entitled|permitted|allowed)|'
+    r'legally (?:able|accept)|qualified to work|without restrictions?|work for any employer|'
+    r'(?:driving|driver s|drivers) permit|(?:rn|nursing|professional) registration|'
+    r'(?:certify|confirm|agree|attest|declare|affirm|acknowledge) (?:that )?(?:i|you) '
+    r'(?:am|are|can|hold|possess|meet|have(?! (?:read|reviewed|understood)))|'
+    r'(?:and|or) (?:are you |you are )?(?:able to work in|fluent in|proficient in|pass a (?:drug|background))|'
     r'authori[sz](?:ed|ation)|(?:right|permission|permitted|allowed|entitled) to work|'
     r'work (?:permit|status|rights?|permission|legally|lawfully)|sponsor(?:ship|ed|ing)?|'
     r'essential functions|accommodations?|aliases|other names?|previous names?|provide documentation|'
-    r'underage|working age|age of majority|(?:at least|over|under) (?:18|21|eighteen)|'
+    r'underage|working age|age of majority|(?:at least|over|under) (?:1[3-9]|2[0-9]|eighteen)(?! (?:hours?|months?|years? (?:of )?experience))|'
     r'(?:18|21|eighteen) (?:years? (?:old|of age)|or older)|'
     r'citizen(?:s|ship)?|nationality|immigration|visas?|green card|permanent residen\w*|'
     r'passport|h ?1b|opt extension|asylee|refugee|u\.?s\.? person|'

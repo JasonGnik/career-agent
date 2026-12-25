@@ -299,7 +299,7 @@ def test_existing_greenhouse_card_only_lists_questions_that_need_a_candidate(sto
     with TestClient(create_app(root)) as client:
         card = client.get('/apply-deck/1/detail').json()
         assert set(card['review_question_ids']) >= {f.id for f in (unknown[0], *unknown[2:])}
-        assert card['missing_labels'] == [[unknown[3].label]]
+        assert card['missing_labels'] == [[unknown[2].label], [unknown[3].label]]
         assert [card['answers'][f.id]['value'] for f in known] == ['Chicago', 'Chicago', '1', '0', 'Yes']
         assert card['answers'][unknown[1].id]['value'] == '1'
         assert card['answers'][unknown[3].id]['value'] is None
