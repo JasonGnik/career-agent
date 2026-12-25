@@ -205,10 +205,10 @@ def local_wizard(mode='normal', *, html=HTML):
                 self.send_response(204 if verified else 403)
                 self.end_headers()
                 return
-            if mode == 'gmail_verification' and self.path == '/en-US/Careers/verifyEmail?ticket=fixture':
+            if mode in ('gmail_verification', 'email_redirect') and self.path == '/en-US/Careers/verifyEmail?ticket=fixture':
                 verified = True
                 self.send_response(303)
-                self.send_header('Location', JOB_PATH)
+                self.send_header('Location', '/Careers/login/ok' if mode == 'email_redirect' else JOB_PATH)
                 self.end_headers()
                 return
             self.send_response(200)
@@ -231,16 +231,18 @@ def local_wizard(mode='normal', *, html=HTML):
                     updated['legalNameSection_firstName'] = 'Example'
                 saved.update(updated)
             requests.append(('POST', self.path))
-            if mode in ('gmail_verification', 'account_exists'):
+            if mode in ('gmail_verification', 'email_redirect', 'account_exists'):
                 if self.path.endswith('/register'):
                     credential = hashlib.sha256(body).digest()
-                    self.send_response(409 if mode == 'account_exists' else 200)
+                    self.send_response({'account_exists': 409, 'email_redirect': 303, 'gmail_verification': 200}[mode])
+                    if mode == 'email_redirect':
+                        self.send_header('Location', '/en-US/Careers/login/pending')
                     if mode == 'gmail_verification':
                         self.send_header('X-Fixture-Verify', '1')
                     self.end_headers()
                     return
                 if self.path.endswith('/login') and (credential is not None and hashlib.sha256(body).digest() != credential
-                        or mode == 'gmail_verification' and not verified):
+                        or mode in ('gmail_verification', 'email_redirect') and not verified):
                     self.send_response(403)
                     self.end_headers()
                     return

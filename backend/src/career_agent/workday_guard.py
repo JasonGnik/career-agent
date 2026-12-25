@@ -80,6 +80,7 @@ class WorkdayGuard:
         self.auth_action = None
         self.auth_sent = False
         self.registration_conflict = False
+        self.registration_login_redirect = False
         self.reserve_registration = None
         self.verification_url = None
         self.verifying_link = False
@@ -121,9 +122,18 @@ class WorkdayGuard:
             auth_path = rf'/(?:[a-z]{{2}}-[A-Z]{{2}}/)?{self.site}'
             auth_redirect = method == 'POST' and status in (302, 303) and re.fullmatch(
                 auth_path + r'/(?:login|register)', target.path)
+            # Keep unrecognized login redirects blocked. The account may be awaiting activation.
+            if (auth_redirect and status == 303 and not document and self.auth_action == 'register'
+                    and self.auth_sent and target.path.endswith('/register') and not self.locked
+                    and len(destinations) == 1 and self.same_origin(dest)
+                    and re.fullmatch(auth_path + r'/login/[a-zA-Z]+/?', dest.path)):
+                self.registration_login_redirect = True
             if len(destinations) != 1 or self.locked or not self.same_origin(dest) or not (
                     (method == 'GET' or auth_redirect) and self.navigation(dest.path)
                     or auth_redirect and not document and re.fullmatch(auth_path + r'/userHome/?', dest.path)
+                    or self.verifying_link and document and method == 'GET' and status == 303
+                    and approved_workday_link(request['url'], self.origin)
+                    and re.fullmatch(auth_path + r'/login/ok/?', dest.path)
                     or target.path.startswith('/cdn-cgi/challenge-platform/')
                     and dest.path.startswith('/cdn-cgi/challenge-platform/')):
                 self.session.send('Fetch.failRequest', {**params, 'errorReason': 'BlockedByClient'})
