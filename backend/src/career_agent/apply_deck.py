@@ -1233,6 +1233,16 @@ def prepared_review_form(card, job, candidate, memories, *, drafting=None):
         refresh_profile_answers(form, job, card['answers'], candidate, memories=memories(), ai=ai)
         writing = readiness(model_key='CAREER_COVER_MODEL')['ready'] if ai or drafting is None else drafting
         if profile and profile[0]['answer_preferences'].get('draft_unverified', True):
+            if form.ats == 'greenhouse':
+                # Single-line controls silently discard everything after 255 characters.
+                long_drafts = [f for f in form.fields if f.raw_type == 'input_text' and f.type == 'text'
+                               and (a := card['answers'][f.id]).get('source') == 'model draft'
+                               and a.get('needs_review') and len(a.get('value') or '') > 255
+                               and model_question(f, job, {})]
+                if long_drafts:
+                    for key, short in review_examples(job, long_drafts, evidence['experience']).items():
+                        if short.evidence and short.value and len(short.value) <= 255:
+                            card['answers'][key] = short.model_dump()
             questions = [f for f in form.fields
                          if (answer := card['answers'][f.id]) and not answer.get('value')
                          and (answer['source'] == 'draft unavailable'
