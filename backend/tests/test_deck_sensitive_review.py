@@ -206,6 +206,27 @@ def test_workday_resume_accepts_reviewed_experience_range(store):
     assert resumed['status'] == 'filling'
 
 
+@pytest.mark.parametrize('url, prompt, kind', [
+    (URL, 'What are your salary requirements?', 'text'),
+    (ASHBY, 'Expected compensation', 'number'),
+])
+def test_recalled_pay_is_reviewed_without_losing_the_saved_amount(store, url, prompt, kind):
+    from career_agent.deck_answers import remember_answer
+    from career_agent.store import now
+
+    salary = field(prompt, kind)
+    with store.db() as db:
+        remember_answer(db, SCOPE, salary, dict(company='Example Studio', employer_url=url),
+                        '95000', finder_id=1, stamp=now())
+    card = prepare(store, url, salary)
+    assert card['answers'][salary.id]['value'] == '95000'
+    assert salary.id in card['review_question_ids']
+    assert not card['missing']
+    accepted = decide(store, SCOPE, 1, action='accept', **review(card))
+    assert accepted['status'] == 'filling'
+    assert accepted['answers'][salary.id]['value'] == '95000'
+
+
 def test_advertised_range_is_not_a_confirmed_salary_expectation(store):
     salary = field('What annual compensation range are you hoping for in this role?')
     prepare(store, URL, salary)

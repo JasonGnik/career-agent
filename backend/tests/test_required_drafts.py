@@ -68,3 +68,21 @@ def test_no_honest_choice_stays_blank(field):
 def test_nothing_is_assumed_before_the_interview(label):
     value, _, blanks = review(question(label, 'Yes', 'No', 'None', 'Did not take'), interview={})
     assert value is None and blanks
+
+
+@pytest.mark.parametrize('rows, expected', [
+    ((), 'I am not a veteran'),
+    ([dict(key='experience.one.title', value='Sergeant, US Army')], "I don't wish to answer"),
+])
+def test_veteran_answer_follows_the_interview_and_resume(rows, expected):
+    field = question('Are you a veteran or active member of the United States Armed Forces?',
+                     'I am a veteran', 'I am not a veteran', "I don't wish to answer", survey=True)
+    value, answer, _ = review(field, eeo={'veteran': 'Not a protected veteran'}, rows=rows)
+    assert value == expected and answer['needs_review']
+
+
+def test_hispanic_interview_answer_matches_latinx():
+    field = question('I identify my ethnicity as (mark all that apply):', 'East Asian', 'Latinx',
+                     'I prefer not to say', kind='multi_select', survey=True)
+    value, _, _ = review(field, eeo={'ethnicity': 'Hispanic or Latino'})
+    assert value == ['Latinx']
