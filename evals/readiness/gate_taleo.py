@@ -12,14 +12,36 @@ LOGIN = r"""(
 
 CONTROL = r"""(
     location.hostname.endsWith('.taleo.net') &&
-    ((location.host === 'tas-starbucks.taleo.net' && location.pathname === '/careersection/1000222ef/jobapply.ftl'
-        && document.title === 'Privacy Statement'
-        && button.matches('form#dialogTemplate-dialogForm')
+    ((((location.host === 'tas-starbucks.taleo.net' && location.pathname === '/careersection/1000222ef/jobapply.ftl'
+          && document.title === 'Privacy Statement')
+        || (location.host === 'massanf.taleo.net' && location.pathname === '/careersection/ex/jobapply.ftl'
+          && document.title === 'Privacy Agreement')) && button.matches('form#dialogTemplate-dialogForm')
         && button.querySelector('input[name=jsfCmdId]')?.value === 'dialogTemplate-dialogForm-StatementBeforeAuthentificationContent-ContinueButton')
+    || (location.host === 'massanf.taleo.net' && location.pathname === '/careersection/iam/accessmanagement/changePassword.jsf'
+        && document.title === 'Change Password' && button.matches('form#dialogTemplate-dialogForm')
+        && button.querySelector('input[name=jsfCmdId]')?.value === 'dialogTemplate-dialogForm-defaultCmd'
+        && button.querySelectorAll('input[type=password]').length === 3)
+    || (location.host === 'massanf.taleo.net'
+        && ['/careersection/careersection/accessmanagement/changeQuestionsAnswers.jsf',
+            '/careersection/iam/accessmanagement/changeQuestionsAnswers.jsf'].includes(location.pathname)
+        && document.title === 'Security Question' && button.matches('form#dialogTemplate-dialogForm')
+        && button.querySelector('input[name=jsfCmdId]')?.value === 'dialogTemplate-dialogForm-defaultCmd'
+        && button.querySelectorAll('input[type=password]').length === 4)
     || (location.pathname === '/careersection/200/jobapply.ftl' &&
         button.matches('form#et-ef') && document.title === 'Privacy Agreement')
+    || (location.host === 'massanf.taleo.net'
+        && ['/careersection/ex/jobapply.ftl','/careersection/careersection/candidateacquisition/flow.jsf'].includes(location.pathname)
+        && button.matches('form#editTemplateMultipart-editForm') && document.title === 'Resume Upload'
+        && document.querySelector('span.flowstatus')?.innerText === 'Step 1 out of 11')
     || (['/careersection/200/jobapply.ftl','/careersection/careersection/candidateacquisition/flow.jsf'].includes(location.pathname) &&
         button.matches('form#editTemplateMultipart-editForm') && document.title === 'Resume Parsing')
+    || (location.host === 'massanf.taleo.net'
+        && ['/careersection/ex/jobapply.ftl','/careersection/careersection/candidateacquisition/flow.jsf'].includes(location.pathname)
+        && button.matches('form#et-ef') && ['Personal Information','General Questions','Job Specific Questions',
+            'Education','Employment History','Licenses and Certifications'].includes(document.title)
+        && /^Step (?:[2-7] out of 11|[1-6] out of 10)$/.test(document.querySelector('span.flowstatus')?.innerText || '')
+        && button.querySelector('input[name=jsfCmdId]')?.value === 'et-ef-content-ftf-saveContinueCmd'
+        && button.querySelector('#et-ef-content-ftf-saveContinueCmd')?.value === 'Save and Continue')
     || (location.host === 'cookcountyil.taleo.net' &&
         ['/careersection/200/jobapply.ftl','/careersection/careersection/candidateacquisition/flow.jsf'].includes(location.pathname) &&
         button.matches('form#et-ef') && ['Candidate Personal Information', 'Additional Information',
@@ -42,6 +64,9 @@ def write(request, origin):
     flow = '/careersection/careersection/candidateacquisition/flow.jsf'
     mime = request.headers.get('content-type', '')
     if mime.startswith('multipart/form-data;'):
+        if source.netloc == target.netloc == 'massanf.taleo.net':
+            return (source.scheme == 'https' and source.path in ('/careersection/ex/jobapply.ftl', flow)
+                    and target.path == flow and not target.query and resume_step(request))
         return (source.scheme == 'https' and source.netloc == target.netloc == 'cookcountyil.taleo.net'
                 and source.path in ('/careersection/200/jobapply.ftl', flow)
                 and target.path == flow and not target.query and resume_step(request))
@@ -49,10 +74,19 @@ def write(request, origin):
         return False
     if target.path == '/careersection/careersection/privacyagreement/statementBeforeAuthentification.jsf':
         return (source.scheme == 'https' and source.netloc == target.netloc and not target.query
-                and (source.netloc, source.path) in {('tas-starbucks.taleo.net', '/careersection/1000222ef/jobapply.ftl')}
+                and (source.netloc, source.path) in {('tas-starbucks.taleo.net', '/careersection/1000222ef/jobapply.ftl'),
+                                                   ('massanf.taleo.net', '/careersection/ex/jobapply.ftl')}
                 and parse_qs(request.post_data or '', keep_blank_values=True).get('jsfCmdId') ==
                     ['dialogTemplate-dialogForm-StatementBeforeAuthentificationContent-ContinueButton'])
     if target.path == flow:
+        if (source.scheme == 'https' and source.netloc == target.netloc == 'massanf.taleo.net'
+                and source.path in ('/careersection/ex/jobapply.ftl', flow) and not target.query):
+            values = parse_qs(request.post_data or '', keep_blank_values=True)
+            if all(any(k.endswith('_education_' + field) for k in values)
+                   for field in ('Institution', 'Program', 'StudyLevel')):
+                return continuation(values)
+            return (wizard_step(values)
+                    and (any(k.endswith('_CWMA_STATE') for k in values) or any('-preq-' in k or '-koq-' in k for k in values)))
         if (source.scheme == 'https' and source.netloc == target.netloc == 'cookcountyil.taleo.net'
                 and source.path in ('/careersection/200/jobapply.ftl', flow) and not target.query
                 and wizard_step(parse_qs(request.post_data or '', keep_blank_values=True))):
@@ -63,9 +97,35 @@ def write(request, origin):
                     'et-ef-content-flowTemplate-LegalDisclaimerPage-legalDisclaimerContinueButton'])
     base = '/careersection/iam/accessmanagement/'
     recovery = '/careersection/careersection/accessmanagement/'
+    if (source.netloc == target.netloc == 'massanf.taleo.net' and source.scheme == 'https'
+            and source.path in (recovery + 'changeQuestionsAnswers.jsf', base + 'changeQuestionsAnswers.jsf')
+            and not target.query and target.path in (recovery + 'iamSecuredChangeQuestionAnswer.jss',
+                                                   base + 'changeQuestionsAnswers.jsf')):
+        body = parse_qs(request.post_data or '', keep_blank_values=True)
+        return (body.get('jsfCmdId') == ['dialogTemplate-dialogForm-defaultCmd']
+                and all(body.get(k) == [''] for k in ('vmAction', 'jsfCmdParams'))
+                and not body.get('action')
+                and not any('submit' in key.lower() for key in body)
+                and all(sum(k.endswith(f'-{i}-{part}') for k in body) == 1 for i in (0, 1)
+                        for part in ('question', 'hiddenAnswer', 'answerConfirm')))
+    if (source.netloc == target.netloc == 'massanf.taleo.net' and source.scheme == 'https'
+            and source.path == base + 'changePassword.jsf' and not target.query
+            and target.path in (base + 'iamSecuredChangePassword.jss', base + 'changePassword.jsf')):
+        body = parse_qs(request.post_data or '', keep_blank_values=True)
+        return (body.get('jsfCmdId') == ['dialogTemplate-dialogForm-defaultCmd']
+                and all(body.get(k) == [''] for k in ('vmAction', 'jsfCmdParams'))
+                and not body.get('action')
+                and not any('submit' in key.lower() for key in body)
+                and all('dialogTemplate-dialogForm-' + key in body
+                        for key in ('oldPassword', 'newPassword1', 'confirmPassword1')))
     if source.netloc != target.netloc or source.scheme != 'https' or source.path not in (base + 'login.jsf', base + 'register.jsf'):
         return False
     body = parse_qs(request.post_data or '', keep_blank_values=True)
+    if target.path == base + 'registerAccessCodeConfirm.jsf':
+        return (target.netloc == 'massanf.taleo.net' and not target.query
+                and source.path == base + 'register.jsf'
+                and body.get('jsfCmdId') == ['dialogTemplate-dialogForm-defaultCmd']
+                and not body.get('action') and all(body.get(k) == [''] for k in ('vmAction', 'jsfCmdParams')))
     controls = {
         'login.jsf': 'login-defaultCmd',
         'iamSecuredRegister.jss': 'defaultCmd',
@@ -78,15 +138,19 @@ def write(request, origin):
                for path, cmd in controls.items())
 
 
-def wizard_step(body):
+def continuation(body):
     return (body.get('jsfCmdId') == ['et-ef-content-ftf-saveContinueCmd']
             and all(body.get(k) == [''] for k in ('vmAction', 'action', 'jsfCmdParams', 'akAlertCmd'))
             and not any('submit' in key.lower() or 'sendmejobs' in key.lower() or 'finaliz' in key.lower()
-                        for key in body)
+                        for key in body))
+
+
+def wizard_step(body):
+    return (continuation(body)
             and ((any(key.endswith('_personal_info_FirstName') for key in body)
                   and any(key.endswith('_personal_info_EmailAddress') for key in body))
                  or any(key.endswith('_basicprofile_UDFBasicProfile_PreviousCookCountyEmployee') for key in body)
-                 or any('-preq-' in key and key.endswith(':questionNo') and key[:-11] + '-qr' in body
+                 or any(('-preq-' in key or '-koq-' in key) and key.endswith(':questionNo') and key[:-11] + '-qr' in body
                         for key in body)))
 
 
