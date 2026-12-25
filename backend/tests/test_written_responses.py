@@ -66,3 +66,32 @@ def test_source_details_respect_conditional_instructions():
     parent = SimpleNamespace(label='How did you hear about us?', options=[])
     assert follow_up(prompt, parent, 'LinkedIn', True, {}).value == 'N/A'
     assert follow_up('Please specify', parent, 'LinkedIn', True, {}).value == 'LinkedIn job posting'
+
+
+def test_unrequested_work_excludes_assigned_examples():
+    from career_agent.deck_writing import narrative_issue
+    question = 'What is a project you did that nobody asked for?'
+    assert narrative_issue(question, 'I fixed a report.', ['Brought in to fix a report.'])
+    assert not narrative_issue(question, 'I started a project.', ['Started a project.'])
+
+
+def test_match_a_product_to_results_from_the_same_founder_role():
+    candidate = profile('Built an app that tracks reading time.', 'Founder')
+    rows = candidate[2]['experience']
+    rows.append(dict(rows[0], id='2', key='experience.a.bullet.2', quote='Grew it to 200 users.', value='Grew it to 200 users.'))
+    candidate[2]['rule_rows'] = [*rows, dict(key='experience.a.title', value='Founder')]
+    prompt = 'Describe a product you took from idea to launch.'
+    assert '200 users' in answer(prompt, candidate)
+    rows[-1]['key'] = 'experience.b.bullet.2'
+    assert '200 users' not in (answer(prompt, candidate) or '')
+
+
+def test_explicit_no_experience_instruction_precedes_related_work():
+    from career_agent.review_examples import review_examples
+    question = field('q', 'Describe your experience using Salesforce. If none, please type "N/A".')
+    job = dict(company='Studio', description='Build a CRM.')
+    candidate = profile('Built a dashboard for customer records.', 'Analyst')
+    draft = review_examples(job, [question], candidate[2]['experience'])['q']
+    assert draft.value == 'N/A' and draft.needs_review
+    candidate = profile('Built a dashboard in Salesforce for customer records.', 'Analyst')
+    assert 'Salesforce' in review_examples(job, [question], candidate[2]['experience'])['q'].value
