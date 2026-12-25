@@ -71,6 +71,24 @@ def _self_identify_step(step):
     return normalize(step).startswith(('self identify', 'self-identif', 'self identif'))
 
 
+DISCLOSURE_KEYS = {'formField-gender': 'gender', 'formField-ethnicity': 'ethnicity',
+                   'formField-veteranStatus': 'veteran', 'formField-hispanicOrLatino': 'hispanic_or_latino'}
+
+
+def interview_disclosure(field, rows):
+    key = DISCLOSURE_KEYS.get(field.name)
+    if not key or not field.required or not field.survey or not field.options:
+        return None
+    records = [r for r in rows if r['key'] == 'application.eeo.' + key and usable(r)]
+    if len(records) != 1 or records[0]['source_kind'] != 'interview' or not isinstance(records[0]['value'], str):
+        return None
+    options = [o.model_copy(update={'label': re.sub(r'\s*\(United States of America\)$', '', o.label, flags=re.I)})
+               for o in field.options]
+    if value := disclosure(field.model_copy(update={'options': options}), key, records[0]['value']):
+        return standard(value, 'Matched your interview answer.', 'profile.interview.eeo.' + key)
+    return None
+
+
 def disability_answer(field, rows):
     choices = [r for r in rows if r['key'] == 'application.eeo.disability' and usable(r)]
     if len(choices) == 1 and choices[0]['source_kind'] == 'interview' and isinstance(choices[0]['value'], str):
@@ -371,6 +389,8 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
     current = observed(control.first, field)
     strict = (normalize(field.section).startswith('application question') or eligibility_question(field)
               or eligibility_text(current or ''))
+    if field.survey and field.required and field.name in DISCLOSURE_KEYS:
+        strict = True
     if not strict and (acceptable_prompt_prefill(hint, current) or current and any(
             normalize(current) == normalize(fallback) for fallback in fallbacks)):
         return Answer(value=current, source='prefilled', reason='Workday prefilled this choice.', needs_review=False)
@@ -723,11 +743,12 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
             hashes['cover_letter'] = hashlib.sha256(letter_path.read_bytes()).hexdigest()
         def resolve_field(field):
             answer = draft.answers[field.id]
+            if (_self_identify_step(step) and field.name == 'formField-disabilityStatus'
+                    and field.raw_type == 'radio' and (
+                        answer.source != 'job_answer' or answer.reason == 'Required survey decline option.')):
+                return disability_answer(field, profile_facts(store, scope))
             if answer.source in ('job_answer', 'letter preference'):
                 return answer
-            if (_self_identify_step(step) and field.name == 'formField-disabilityStatus'
-                    and field.raw_type == 'radio'):
-                return disability_answer(field, profile_facts(store, scope))
             return field_answer(field, answer, step, profile, cfg, facts, authorized=True)
         resolved = {f.id: resolve_field(f) for f in batch}
         date_text, date_parts = complete_date_text(batch, resolved) if _self_identify_step(step) else (None, [])
@@ -768,8 +789,12 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
                 continue
             if f.raw_type == 'prompt' and control.count() and not control.first.is_disabled():
                 def resolve(field):
-                    if draft.answers[field.id].source == 'job_answer':
-                        return draft.answers[field.id]
+                    prior = draft.answers[field.id]
+                    if prior.source == 'job_answer' and prior.reason != 'Required survey decline option.':
+                        return prior
+                    if field.survey and field.name in DISCLOSURE_KEYS and field.options:
+                        if matched := interview_disclosure(field, profile_facts(store, scope)):
+                            return matched
                     current = dynamic.model_copy(update={'fields':[field]})
                     supplied, _ = draft_answers(store, scope, current, job, profile, documents, cfg, facts, authorized=True)
                     return field_answer(field, supplied[field.id], step, profile, cfg, facts, authorized=True)

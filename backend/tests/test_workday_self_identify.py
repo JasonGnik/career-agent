@@ -1,11 +1,21 @@
 from playwright.sync_api import sync_playwright
 
-from career_agent.ats_schema import FormField
+from career_agent.ats_schema import ApplicationForm, FormField
+from career_agent.deck_answers import ApplyProfile
+from career_agent.store import Store, now
 from career_agent.workday_dom import SCAN
-from career_agent.workday_fields import disability_answer, observed, self_identify_metadata, write_control
+from career_agent.workday_fields import disability_answer, fill_step, observed, write_control
+from career_agent.workday_offline import URL
 
 
-def test_self_identify_matches_one_interview_choice_and_reads_signature():
+def test_self_identify_matches_one_interview_choice_and_reads_signature(tmp_path):
+    store = Store(tmp_path)
+    with store.db() as db:
+        db.execute("""INSERT INTO profile_facts VALUES ('example', 'candidate', 'application',
+            'application.eeo.disability', '"Yes"', 'interview', 'fixture', 'Yes', 1, 'active', ?, ?)""",
+                   (now(), now()))
+    form = ApplicationForm(ats='workday', board='Careers', job_id='J42', title='Engineer',
+                           apply_url=URL, source_url=URL, fields=[])
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         page = browser.new_page()
@@ -28,9 +38,16 @@ def test_self_identify_matches_one_interview_choice_and_reads_signature():
         assert other.type == 'boolean'
         assert question.type == 'single_select' and question.required
         assert question.label == 'Disability status'
-        signature = self_identify_metadata(name, {'first_name': 'Example', 'last_name': 'Candidate'})
+        # The default survey decline is not a candidate-supplied answer.
+        rows, gaps, _, _ = fill_step(page, form, 'Self Identify', store, 'candidate',
+                                     {'job': {'company': 'Example', 'title': 'Engineer', 'url': URL}},
+                                     {'first_name': 'Example', 'last_name': 'Candidate'}, ApplyProfile(), [],
+                                     tmp_path, False, originals=True, written={})
+        assert not gaps
+        status = next(row for row in rows if row['id'] == question.id)
+        assert status['source'] == 'profile.interview.eeo.disability'
+        assert status['value'] == question.options[0].label
         control = page.locator('[data-career-field="formField-name"]')
-        write_control(control, name, signature, {}, {}, originals=False)
         assert observed(control, name) == 'Example Candidate'
 
         choices = page.locator('[data-career-field="formField-disabilityStatus"]')
@@ -49,3 +66,21 @@ def test_self_identify_matches_one_interview_choice_and_reads_signature():
             unresolved = disability_answer(question, rows)
             assert unresolved.value is None and unresolved.needs_review
         browser.close()
+
+
+def test_interview_disclosure_requires_one_observed_choice():
+    from career_agent.ats_schema import Option
+    from career_agent.workday_fields import interview_disclosure
+
+    field = FormField(id='q', name='formField-ethnicity', raw_type='prompt', type='single_select',
+                      label='Please select your race', survey=True, required=True,
+                      options=[Option(value='a', label='Asian (United States of America)'),
+                               Option(value='b', label='I do not wish to answer.')])
+    row = dict(key='application.eeo.ethnicity', value='Asian', source_kind='interview',
+               confidence=1, status='active')
+    assert interview_disclosure(field, [row]).value == 'a'
+    assert not interview_disclosure(field, [row, row])
+    assert not interview_disclosure(field, [dict(row, source_kind='resume')])
+    assert not interview_disclosure(field, [dict(row, value='Other')])
+    field.options.append(Option(value='c', label='Asian'))
+    assert not interview_disclosure(field, [row])
