@@ -81,6 +81,7 @@ from .finder.searches import DEFAULT_SEARCH, setting_key
 from .store import Store, ident, now
 
 KIND = 'apply_card'
+PARTIAL_FILL_ATS = {'greenhouse', 'ashby', 'lever'}
 REVIEW = ('ready', 'needs_you', 'unsupported')
 PENDING_REVIEW = (*REVIEW, 'needs_manual', 'needs_input', 'preparing')
 
@@ -1439,8 +1440,6 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                     or card.get('captcha') == 'image_challenge' or card.get('security_code') == 'requested'):
                 raise ValueError('This application needs review.')
             require_automatic(store, db, scope, card)
-        if action == 'accept' and (live or automatic):
-            require_capacity(store, db, scope)
         candidate = review_profile(store, scope)
         memories = answer_memory(store, scope) if card['form']['ats'] != 'workday' else {}
         form = prepared_review_form(card, card['job'], lambda: candidate, lambda: memories)
@@ -1469,6 +1468,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             raise ValueError('This application has open questions.')
         if reviewed_answers is not None and reviewed_answers != {key: answers[key]['value'] for key in review_ids}:
             raise ValueError('The proposed answers changed. Review the latest answers before approving.')
+        open_groups = missing(form, answers)
         if letter is not None and letter != card['letter']:
             if card.get('letter_mode'):
                 raise ValueError('Change the cover letter in Settings.')
@@ -1530,6 +1530,14 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             resolve_selected_sponsorship(form, card['job'], answers, profile, memories, edits=edits)
             reconcile_ashby_education(form, answers, evidence.get('education', []), edits=edits, previous_school=school_before)
             resolve_follow_ups(form, answers, job=card['job'], cfg=cfg)
+        if action == 'accept':
+            if (form.ats in PARTIAL_FILL_ATS and not automatic and reviewed_snapshot and reviewed_answers is not None
+                    and (remaining := missing(form, answers))
+                    and all(group in open_groups or edits.keys() & set(group) for group in remaining)
+                    and any(answers[f.id]['value'] for f in form.fields if f.type not in ('hidden', 'unsupported'))):
+                live, anyway = False, True
+            if live or automatic:
+                require_capacity(store, db, scope)
         for field_id, value in edits.items():
             field = fields[field_id]
             if fact := reusable_edit(field, value, card['job']):
@@ -1632,12 +1640,15 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
             if not posting or form.apply_url != posting.apply_url or form.ats != posting.ats:
                 raise ValueError('Employer identity changed since review.')
             shot = private_apply_path(store, 'submission-receipts', card['apply_run_id'] + '.png')
+            blanks = {key for group in card.get('missing') or [] for key in group} if form.ats in PARTIAL_FILL_ATS else set()
             if form.ats == 'workday':
                 if not card.get('workday_on_approval'):
                     raise ValueError('This approval belongs to an earlier Workday workflow.')
                 updates = run_workday(store, scope, card, form, shot)
             else:
                 draft = Draft(answers=card['answers'], **coverage(form.fields, {k for k,a in card['answers'].items() if a['value']}))
+                for key in blanks:
+                    draft.answers[key].value = None
                 changes = {}
 
                 def verify_schema():
@@ -1671,6 +1682,18 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
                 elif updates['status'] == 'needs_manual' and updates.get('submit_clicked') is False:
                     updates = dict(**changes, authorized_submit=False, accepted_at=None, apply_run_id=None, automatic=False)
             status = updates.pop('status')
+            if (blanks and not card['authorized_submit']
+                    and not updates.get('submit_clicked') and status in ('needs_manual', 'dry_run_filled')):
+                rows = updates.get('readback', [])
+                filled = {r['id'] for r in rows if r['status'] == 'filled'}
+                if (filled and not filled & blanks
+                        and all(group <= blanks or group & filled for group in required_groups(form.fields))
+                        and all(r['status'] in ('filled', 'blank', 'intentionally blank') for r in rows)):
+                    status = 'needs_you'
+                    updates['reason'] = 'Fill stopped before submission. Answer the remaining questions on this card.'
+                elif status == 'dry_run_filled':
+                    status = 'needs_manual'
+                    updates['reason'] = 'Some answers could not be verified on the employer form.'
             if form.ats != 'workday' and shot.is_file():
                 updates['screenshot'] = f"/apply-deck/{card['finder_id']}/screenshot"
     except FormWait as wait:
@@ -1910,7 +1933,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
     def shared_inputs():
         profile = candidate()
         supplied = profile[1].model_dump(exclude_unset=True) if profile else None
-        return digest('review-ai-facts-v6', ANSWER_DRAFT_VERSION, date.today(), profile, supplied, memories(),
+        return digest('review-ai-facts-v7', ANSWER_DRAFT_VERSION, date.today(), profile, supplied, memories(),
                       template(), policy.revision, criteria.locations, drafting, submit_enabled())
 
     with store.db() as db:
@@ -1959,6 +1982,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
             card['job']['web_fill_supported'] = False
         if form_to_review and (card['job']['web_fill_supported'] or card['status'] == 'awaiting_answer'):
             form = prepared_review_form(card, job, candidate, memories, drafting=drafting)
+            card['partial_fill_supported'] = form.ats in PARTIAL_FILL_ATS
             if card['status'] != 'awaiting_answer':
                 profile = candidate()[0] if candidate() else {}
                 refresh_review_letter(card, job, form, profile, template(bool(card.get('letter_mode'))), policy)

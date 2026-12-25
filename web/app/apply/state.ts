@@ -17,6 +17,7 @@ export type Card = {has_form?: boolean; finder_id: number; version: number; defe
   eligibility_handoffs?: string[];
   note_draft_ids?: string[];
   review_snapshot?: string;
+  partial_fill_supported?: boolean;
   draft_pending?: boolean;
   letter_needs_review?: boolean; screenshot?: string;
   captcha?: 'image_challenge' | 'image_challenge_cleared' | 'none_visible' | null;
