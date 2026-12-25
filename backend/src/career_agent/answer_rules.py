@@ -10,7 +10,7 @@ from .ats_drafting import (Answer, DECLINE_OPTIONS, US, _choice, _country_answer
 from .career_interview import parsed_edit
 from .posting_guard import clean_posting
 from .deck_age import age_answer, age_requirement
-from .deck_answers import (NEEDS_AUTHORIZATION, NYC, SF, confirmed_interview_answer, discovery_answer, eligibility_choice,
+from .deck_answers import (NEEDS_AUTHORIZATION, NYC, SF, clearance_answer, confirmed_interview_answer, discovery_answer, eligibility_choice,
                            eligibility_key, eligibility_profile_value, question_context, remembered_choice, salary_answer,
                            us_work_status)
 from .deck_screening import residence_answer
@@ -304,6 +304,14 @@ def reusable_edit(field, value, job):
             or outside_applicant_section(field) or clean_posting(field.label + ' ' + field.description)[1]):
         return None
     key = category(field)
+    if key == 'clearance':
+        never = clearance_answer(field, {}, {'ever_held_clearance': False})
+        if never and never.source.endswith('.ever_held_clearance') and never.value == value:
+            return parsed_edit([], 'application.answer_preferences.ever_held_clearance', 'No')
+    if key == 'age' and (requirement := age_requirement(field)):
+        if (requirement['years'] == '18' and requirement['comparison'] in ('over', 'above', 'older than')
+                and not requirement['days'] and value == _choice(field, 'Yes')):
+            return parsed_edit([], 'application.answer_preferences.over_18', 'Yes')
     if key not in DISCLOSURES and key not in ('date_of_birth', 'gpa', 'preferred_name', 'languages',
                                                'address_type', 'criminal_history'):
         return None
@@ -463,6 +471,10 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None, co
     elif key == 'age':
         if calculated := age_answer(field, cfg.date_of_birth if cfg else None, today=today):
             return calculated
+        if (prefs.get('over_18') and (requirement := age_requirement(field))
+                and requirement['years'] == '18' and requirement['comparison'] not in ('under', 'younger than')):
+            return Answer(value=_choice(field, 'Yes'), source='profile.age_eligibility', needs_review=False,
+                          reason='You confirmed that you are over 18.')
     elif key == 'attention':
         match = re.search(ATTENTION, field.label, re.I)
         if ('referred' in question and 'if not' in question and prefs.get('no_referrals')
