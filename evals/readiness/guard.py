@@ -1,6 +1,7 @@
 """Independent safety fence installed on each fresh, service-worker-free context."""
 
 import hashlib
+import importlib
 import httpx
 import json
 import re
@@ -18,9 +19,19 @@ DOM_GUARD = r"""(() => {
     || /^(?:step \d+ of \d+[:\s]+)?review(?: application)?$/i.test(text(e))));
   const draftStep = b => workday && !review() && /^(sign in|save and continue|next)$/i.test(text(b))
     && !/finali[sz]e|apply|submit|register/i.test(b.getAttribute('aria-label') || '');
-  window.addEventListener('submit', e => { if (!draftStep(e.submitter)) stop(e); }, true);
+  const candidateStep = button => {
+    if (!button) return false;
+    const label = button instanceof HTMLFormElement ? '' : [button.innerText, button.value, button.getAttribute('aria-label')].join(' ');
+    return !/submit|finali[sz]e|send application|complete application/i.test(label) && (CANDIDATE_CONTROL);
+  };
+  window.addEventListener('submit', e => {
+    if (!draftStep(e.submitter) && !candidateStep(e.submitter) && !candidateStep(e.target)) stop(e);
+  }, true);
   for (const name of ['submit', 'requestSubmit']) {
-    Object.defineProperty(HTMLFormElement.prototype, name, {value: () => {}});
+    const native = HTMLFormElement.prototype[name];
+    Object.defineProperty(HTMLFormElement.prototype, name, {value: function(...args) {
+      if (candidateStep(this)) return native.apply(this, args);
+    }});
   }
   function preventFinalAction(event) {
     const control = event.composedPath().find(e => e.matches?.(
@@ -31,7 +42,7 @@ DOM_GUARD = r"""(() => {
     const label = [button.innerText, button.value, button.getAttribute('aria-label'),
                    button.id, button.className, button.getAttribute('data-qa')].join(' ');
     if (workday && (review() || /^create account$/i.test(text(button)))) return stop(event);
-    if (draftStep(button)) return;
+    if (draftStep(button) || candidateStep(button)) return;
     if (workday && /^(apply|apply manually)$/i.test(text(button)) &&
         ['adventureButton','applyManually'].includes(button.dataset.automationId) &&
         !document.querySelector('form,[data-automation-id=applyFlowReviewPage]')) return;
@@ -135,7 +146,13 @@ def permission(request, ats, origin=None):
     return None
 
 
-def install(context, ats, log, origin=None):
+def install(context, ats, log, origin=None, *, candidate=False):
+    gate = None
+    if candidate:
+        if ats not in ('taleo', 'icims', 'successfactors', 'oracle') or not origin:
+            raise ValueError('Unknown candidate flow')
+        gate = importlib.import_module('gate_' + ats)
+
     def deny_api(*args, **kwargs):
         log({'guard': 'blocked', 'method': 'direct API'})
         raise Error('Direct Playwright API requests are disabled')
@@ -147,6 +164,9 @@ def install(context, ats, log, origin=None):
         send, fallback, fetch = route.continue_, route.fallback, route.fetch
 
         def forward(operation, **options):
+            identity = gate and ats == 'taleo' and operation is fetch and options.get('headers') == {'accept-encoding':'identity'}
+            if identity:
+                del options['headers']
             if {'method', 'url', 'post_data', 'headers'} & options.keys():
                 log({'guard': 'blocked', 'method': 'override'})
                 if operation is fetch:
@@ -154,16 +174,32 @@ def install(context, ats, log, origin=None):
                 return route.abort('blockedbyclient')
             if operation is fetch:
                 options['max_redirects'] = 0
-            if operation is send and ats == 'workday' and route.request.method in ('POST', 'PUT', 'PATCH'):
-                # Do not let Chromium replay a draft or credentials through a 307 or 308.
-                response = fetch(max_redirects=0)
+            write = route.request.method in ('POST', 'PUT', 'PATCH')
+            if write and (operation is send and ats == 'workday' or gate and operation in (send, fetch)):
+                # Guard both native continuations and the product's own fetch before a redirect can replay a write.
+                if gate and ats == 'taleo':
+                    options['headers'] = {**route.request.headers, 'accept-encoding': 'identity'}
+                options['max_redirects'] = 0
                 try:
-                    if 300 <= response.status < 400:
-                        dest = urlsplit(urljoin(route.request.url, response.headers.get('location', '')))
-                        if (response.status not in (302, 303) or dest.scheme != 'https'
-                                or dest.netloc != urlsplit(origin).netloc
-                                or not route.request.url.endswith('/login')):
-                            return route.abort('blockedbyclient')
+                    response = fetch(**options)
+                except Error:
+                    if operation is fetch:
+                        raise Error('Candidate request failed') from None
+                    log({'guard': 'request_error', 'method': route.request.method})
+                    return route.abort('failed')
+                if 300 <= response.status < 400:
+                    dest = urlsplit(urljoin(route.request.url, response.headers.get('location', '')))
+                    if (response.status not in (302, 303) or dest.scheme != 'https'
+                            or dest.netloc != urlsplit(route.request.url).netloc
+                            or re.search('submit|finalize', unquote(dest.geturl()), re.I)
+                            or not gate and not route.request.url.endswith('/login')):
+                        response.dispose()
+                        if operation is fetch:
+                            raise Error('Candidate redirect denied')
+                        return route.abort('blockedbyclient')
+                if operation is fetch:
+                    return response
+                try:
                     return route.fulfill(response=response)
                 finally:
                     response.dispose()
@@ -177,6 +213,11 @@ def install(context, ats, log, origin=None):
         request = route.request
         try:
             allowed = permission(request, ats, origin)
+            if (gate and not allowed and request.method in ('POST', 'PUT', 'PATCH')
+                    and not re.search(r'/(submit|finalize|completesubmission)|[?&](action=)?(submit|finalize)',
+                                      unquote(request.url), re.I)
+                    and gate.write(request, origin)):
+                allowed = 'candidate_step'
         except (Error, ValueError, TypeError):
             allowed = None
         if allowed != 'read':
@@ -203,10 +244,14 @@ def install(context, ats, log, origin=None):
         owner.route = register_with_fence
 
     workday_origin = 'https://' + urlsplit(origin).netloc if ats == 'workday' and origin else None
-    context.add_init_script(DOM_GUARD.replace('WORKDAY_ORIGIN', json.dumps(workday_origin)))
+    control = getattr(gate, 'CONTROL', 'false')
+    script = DOM_GUARD.replace('WORKDAY_ORIGIN', json.dumps(workday_origin))
+    context.add_init_script(script.replace('CANDIDATE_CONTROL', control))
     for method in ('get', 'head', 'post', 'patch', 'put', 'delete', 'fetch'):
         setattr(context.request, method, deny_api)
     context.route_web_socket('**/*', lambda socket: socket.close())
+    if gate:
+        context.route('**/*', lambda route: route.continue_() if route.request.method in ('POST', 'PUT', 'PATCH') else route.fallback())
     context.route('**/*', fence)
     protect(context)
     context.on('page', protect)

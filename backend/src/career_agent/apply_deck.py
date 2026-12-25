@@ -36,6 +36,7 @@ from .ats_forms import PostingClosed
 from .form_retry import FormWait, MAX_RETRIES, legacy_failure, read_schema
 from .ats_schema import ApplicationForm, FormField, coverage, required_groups, reviewed_form, uses_dom
 from .generic_application import parse_deck_posting
+from . import account_gate
 from .autonomy import ACTIVE_FILL, DailyLimit, PolicyBlocked, require_automatic, require_capacity, require_dispatch
 from .config import answer_provider, readiness, settings
 from .pick_order import review_ids
@@ -1446,6 +1447,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         form = prepared_review_form(card, card['job'], lambda: candidate, lambda: memories)
         fields = {f.id: f for f in form.fields}
         answers = card['answers']
+        if automatic and account_gate.is_gate(form):
+            raise ValueError('Open this card to start the employer candidate account.')
         if form.ats == 'workday' and automatic:
             account = WorkdayAccount(store.app_path.parent, parse_deck_posting(form.apply_url).host,
                                      candidate[0].get('email') if candidate else None)
@@ -1636,6 +1639,8 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
                 if not card.get('workday_on_approval'):
                     raise ValueError('This approval belongs to an earlier Workday workflow.')
                 updates = run_workday(store, scope, card, form, shot)
+            elif account_gate.is_gate(form):
+                updates = account_gate.run(store, scope, card, form, shot, browser_events(store, scope, card, form))
             else:
                 draft = Draft(answers=card['answers'], **coverage(form.fields, {k for k,a in card['answers'].items() if a['value']}))
                 changes = {}

@@ -558,10 +558,17 @@ def wait_for_greenhouse_controls(page: Page):
 
 def fill_fields(page: Page, form: ApplicationForm, draft: Draft, files: dict[str, Path],
                 *, file_hashes: dict[str, str] | None = None, alternate_text: set[str] | None = None,
-                allow_private_eeo: bool = False) -> dict:
+                allow_private_eeo: bool = False, wizard_next=None) -> dict:
     if page.url.split('#')[0] != form.browser_url:
         raise ValueError('Active tab differs from the application URL.')
-    page.evaluate('() => {' + SUBMIT_GUARD + '}')
+    if form.ats == 'oracle' and wizard_next is not None:
+        wizard_next.evaluate("""button => document.addEventListener('submit', event => {
+            event.preventDefault();
+            if (event.submitter !== button || !/^next$/i.test(button.innerText.trim())
+                || button.getAttribute('aria-label') !== 'Next') event.stopImmediatePropagation();
+        }, {capture:true, once:true})""")
+    else:
+        page.evaluate('() => {' + SUBMIT_GUARD + '}')
     if form.ats == 'greenhouse':
         wait_for_greenhouse_controls(page)
     filled: set[str] = set()

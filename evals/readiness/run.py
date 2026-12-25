@@ -53,6 +53,8 @@ if __name__ == '__main__':
     parser.add_argument('data', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--accounts', type=Path)
+    parser.add_argument('--candidate-accounts', action='store_true',
+                        help='Allow guarded account sign-in, registration and draft navigation for named jobs')
     parser.add_argument('--budget', type=Path, required=True)
     parser.add_argument('--only', nargs='+')
     parser.add_argument('--jobs', type=int, default=4)
@@ -85,6 +87,11 @@ if __name__ == '__main__':
                DISPLAY=os.environ['DISPLAY'], XAUTHORITY=os.environ['XAUTHORITY'],
                READINESS_PROVIDER=str(data / 'provider.json'), READINESS_BUDGET=str(budget),
                PYTHONPATH=str(target / 'backend/src'))
+    if args.candidate_accounts:
+        if (not args.only or not args.accounts or not (args.accounts / 'ledger.jsonl').is_file()
+                or any(args.accounts.resolve().is_relative_to(repo) for repo in (target, here.parents[1]))):
+            parser.error('Choose --only and a private --accounts vault with a ledger')
+        env.update(CAREER_CANDIDATE_DRAFT_ONLY='1', READINESS_MAIL=str(data))
     if args.accounts:
         env['READINESS_ACCOUNTS'] = str(args.accounts.resolve())
     rows = list(csv.DictReader((here / 'postings.csv').open()))
@@ -100,6 +107,11 @@ if __name__ == '__main__':
     patch = subprocess.check_output(['git', '-C', target, 'diff', 'HEAD', '--', 'backend/src'])
     harness = {name: hashlib.sha256((here / name).read_bytes()).hexdigest()
                for name in ('attempt.py', 'guard.py', 'dom.js', 'run.py', 'pipeline.py', 'budget.py')}
+    if args.candidate_accounts:
+        if any(row['ats'] not in ('taleo', 'oracle', 'icims', 'successfactors') for row in rows):
+            parser.error('Use --candidate-accounts only for supported candidate portals')
+        for source in [here / 'candidate.py', *here.glob('gate_*.py')]:
+            harness[source.name] = hashlib.sha256(source.read_bytes()).hexdigest()
     metadata = json.dumps(dict(revision=revision, database=digest, accounts=bool(args.accounts), rows=rows, timeout=args.timeout,
                                backend_diff=hashlib.sha256(patch).hexdigest(), harness=harness), indent=2)
     manifest = root / 'manifest.json'
@@ -122,5 +134,7 @@ Path('profile.json').write_text(json.dumps(profile, default=str))
 Path('facts.json').write_text(json.dumps(profile_facts(store, scope), default=str))
 Path('resume.pdf').write_bytes(Path(files['resume']).read_bytes())
 """, tmp], env={**env,'CAREER_DATA_DIR':tmp}, cwd=root, check=True, timeout=45)
+    if args.candidate_accounts:
+        env['READINESS_EMAIL'] = json.loads((root / 'profile.json').read_text())['email']
     with ThreadPoolExecutor(args.jobs) as pool:
         list(pool.map(run, rows))

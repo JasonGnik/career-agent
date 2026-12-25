@@ -99,7 +99,8 @@ def supplement(form, markup):
 def read_deck_form(posting, *, transport=None):
     if uses_dom(posting.ats):
         from .generic_application import read_application
-        return read_application(posting)
+        from .account_gate import prepare
+        return prepare(posting) or read_application(posting)
     form = read_form(posting, transport=transport)
     if posting.ats == 'greenhouse':
         with httpx.Client(transport=transport, timeout=15, follow_redirects=False) as client:

@@ -45,14 +45,14 @@ def capture(page):
     try:
         save('dom', page.evaluate(dom))
         page.screenshot(path='validated.png', full_page=True, timeout=6000,
-                        mask=[page.locator('input[type=password],input[autocomplete=one-time-code]')])
+                        mask=[page.locator('input[type=password],input[autocomplete=one-time-code],input[maxlength="1"],[id^="pin-code-"],input[id*="otp" i],input[name*="verification" i]')])
     except Exception as exc:
         log({'capture_error': type(exc).__name__})
 
 
-def instrument(context, origin=None):
+def instrument(context, origin=None, *, candidate=False):
     if origin:
-        install(context, ats, log, origin=origin)
+        install(context, ats, log, origin=origin, candidate=candidate)
     else:
         install(context, ats, log)
 
@@ -63,6 +63,9 @@ def instrument(context, origin=None):
                  'mitigated': r.headers.get('cf-mitigated')})
 
     context.on('response', response)
+    if candidate:
+        context.on('requestfailed', lambda r: log({'failed_host': urlsplit(r.url).hostname, 'type': r.resource_type})
+                   if r.resource_type in ('script', 'document', 'xhr', 'fetch') else None)
 
 
 def visit(url=None):
@@ -188,6 +191,9 @@ def run():
     save('inputs', dict(form=form.model_dump(), answers=answers, hashes=hashes))
     if ats == 'workday':
         return wizard(card, form)
+    if os.getenv('READINESS_MAIL'):
+        from candidate import candidate_wizard
+        return candidate_wizard(data, card, form, event, instrument, capture, save, dom)
     try:
         bound = deck.reconcile_form(form, deck.read_deck_form(posting, transport=SchemaTransport()), answers)
     except Exception as exc:
