@@ -80,6 +80,8 @@ def product_improvement(question, job, work):
     if flagged:
         return
     name = re.search(r'\b(?:build|develop|offer)(?: and support)? ((?:[A-Z][\w-]* ){0,3}[A-Z][\w-]+)[,.]', posting)
+    if not name:
+        name = re.search(r'\b(?:own|build|improve) our ((?:[A-Z][\w-]* ){0,3}[A-Z][\w-]+)\b', posting)
     platform = re.search(r'\b([A-Za-z-]{3,24} (?:platform|application|dashboard))\b', posting)
     if not name and not platform:
         return
@@ -155,6 +157,13 @@ def story(question, job, work, rows):
     def example(value):
         return draft(value, reason, [fact] if first and first in value else [])
 
+    if 'compelling' in question and 'concept of' in question and first:
+        topic = re.search(r'\bconcept of ((?:[a-z]+ ){0,3}imagination)(?=[ (.,?!]|$)', question)
+        if topic:
+            return example(f'What draws me to {topic[1]} is the chance to picture a better way through '
+                           'a problem someone has learned to live with, then build something they can try. '
+                           f'{text}')
+
     dataset = re.match(r'which ([a-z-]+) data have you (?:personally )?analy[sz]ed\b', question)
     if dataset and first:
         topic = dataset[1]
@@ -221,7 +230,8 @@ def story(question, job, work, rows):
     if 'eval' in focus and first:
         if words & {'eval', 'evaluation', 'dataset'}:
             return example(text)
-        return example(f'{first} '
+        return example(f'{first} I don’t have a case to share '
+                       'where I owned the evaluation dataset and changed production based on the results. '
                        'To test that work, I’d set aside a mix of routine and ambiguous cases, '
                        'have someone label them by hand, and track which mistakes would change a decision. '
                        'I’d send those cases for review before letting the model act on its own.')
@@ -229,7 +239,9 @@ def story(question, job, work, rows):
         boundary = ('I’d let it propose a group for each record, but I’d want someone to check the list '
                     'before sending any emails.' if 'record' in words else
                     'I’d let it propose an action and ask for approval before making a change.')
-        return example(f'{first} {boundary} The feedback I’d want most is which mistakes users keep '
+        return example(f'{first} I don’t have a first-hand example of the agent acting on its own '
+                       f'or feedback from users about those decisions. {boundary} '
+                       'The feedback I’d want most is which mistakes users keep '
                        'correcting, so I could turn those cases into tests.')
     if re.search(r'\b(?:proficiency|experience level)\b', question):
         matched = [r for r in rows if r['key'].startswith('skills.') and terms(r['value'])
