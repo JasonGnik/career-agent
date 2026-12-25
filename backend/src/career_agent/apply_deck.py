@@ -237,6 +237,8 @@ def submission_identity(url):
     if posting.ats == 'workday':
         req = posting.job_id.rsplit('/', 1)[-1].rsplit('_', 1)[-1]
         return posting.ats, posting.host.split('.')[0], req
+    if posting.ats in ('jobvite', 'workable'):
+        return f'https://{posting.host}/{posting.job_id}'
     return posting.apply_url
 
 

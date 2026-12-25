@@ -24,6 +24,12 @@ DOM_HOSTS = {
 }
 
 
+def role_path(ats, path):
+    segment = {'jobvite': 'job', 'workable': 'j'}.get(ats)
+    if segment and (match := re.fullmatch(rf'/([^/]+/{segment}/[a-zA-Z0-9]+)(?:/apply)?/?', path)):
+        return match[1]
+
+
 def parse_deck_posting(url):
     """Only the review deck can inspect an unknown site. Finder still requires a known adapter."""
     posting = known_posting(url)
@@ -52,7 +58,8 @@ def parse_deck_posting(url):
         return None
     if ats == 'custom' and re.fullmatch(r'job/[^/]+/\d{8,}', path):
         ats = 'successfactors'
-    return Posting(ats, host, path + ('?' + link.query if link.query else ''), host, original_url=url)
+    job_id = role_path(ats, link.path) or path + ('?' + link.query if link.query else '')
+    return Posting(ats, host, job_id, host, original_url=url)
 
 
 def application_link(page, posting):
@@ -69,10 +76,10 @@ def application_link(page, posting):
 def locate(page, posting):
     url = posting.apply_url
     link = urlsplit(url)
-    if posting.ats == 'workable' and re.fullmatch(r'/[^/]+/j/[a-zA-Z0-9]+/?', link.path):
-        url = link._replace(path=link.path.rstrip('/') + '/apply/').geturl()
-    if posting.ats == 'jobvite' and re.fullmatch(r'/[^/]+/job/[a-zA-Z0-9]+/?', link.path):
-        url = link._replace(path=link.path.rstrip('/') + '/apply').geturl()
+    role = role_path(posting.ats, link.path)
+    if role and link.path.strip('/') == role:
+        suffix = '/apply/' if posting.ats == 'workable' else '/apply'
+        url = link._replace(path='/' + role + suffix).geturl()
     for hop in range(2):
         response = page.goto(url, wait_until='domcontentloaded', timeout=20000)
         if response and response.status in (403, 429):
@@ -93,9 +100,12 @@ def locate(page, posting):
                 frame, fields = matches[0]
                 page.wait_for_timeout(350)
                 if fields == extract_fields(frame) and frame.url.startswith('https://' + posting.host + '/'):
+                    if (page.url.split('#')[0] != url.split('#')[0] or
+                            (role and role_path(posting.ats, urlsplit(frame.url).path) != role)):
+                        raise ValueError('The form does not match this posting. Open the posting to check the role.')
                     return frame, ApplicationForm(ats=posting.ats, board=posting.board, job_id=posting.job_id,
                         apply_url=posting.apply_url, source_url=frame.url, title=page.title(), fields=fields)
-            if not matches and not hop and (target := application_link(page, posting)):
+            if not matches and not hop and not role and (target := application_link(page, posting)):
                 url = target
                 break
             if monotonic() > until:
