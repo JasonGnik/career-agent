@@ -201,6 +201,22 @@ def enter_code(page, code):
         raise ValueError('Security code did not stick; not submitted.')
 
 
+def carries_code(request, code):
+    body = request.post_data_buffer or b''
+    mime = request.headers.get('content-type', '').split(';', 1)[0].lower()
+    if mime == 'application/x-www-form-urlencoded':
+        try:
+            groups = parse_qs(body.decode(), keep_blank_values=True)
+        except ValueError:
+            return False
+        return any(values == [code] or values == list(code) for values in groups.values())
+    if mime == 'multipart/form-data':
+        return b'\r\n\r\n' + code.encode() + b'\r\n--' in body
+    if mime == 'application/json':
+        return bool(re.search(rb':\s*"' + code.encode() + rb'"', body))
+    return False
+
+
 def submit_hosts(form):
     """Hosts that may receive the armed submission and serve its receipt."""
     netloc = urlsplit(form.apply_url).netloc
@@ -315,6 +331,11 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                 req = route.request
                 if armed and not sent and submit_enabled() and submit_destination(req, form):
                     sent = True
+                    if dispatched_at is not None and (not code or not carries_code(req, code)):
+                        result.update(status='verification_pending', security_code='blocked',
+                                      reason='The verification request omitted the expected code. No further request was sent.')
+                        route.abort()
+                        return
                     if dispatched_at is None:
                         dispatched_at = datetime.now(timezone.utc)
                         result['dispatched_at'] = dispatched_at.isoformat()
@@ -465,6 +486,8 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                     clicked = monotonic()
                     deadline = clicked + RECEIPT_WAIT_S
                     while monotonic() < deadline:
+                        if result.get('security_code') == 'blocked':
+                            break
                         if wait_for_captcha(page, result, event):
                             deadline = monotonic() + RECEIPT_WAIT_S
                         text = page.locator('body').inner_text(timeout=3000)

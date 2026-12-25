@@ -47,7 +47,8 @@ def greenhouse_wizard(fake, single):
             fake.add(SENDER, SUBJECT + ' Other Employer', TEXT)
             fake.add(SENDER, SUBJECT, TEXT, received=datetime.now(timezone.utc) - timedelta(minutes=1))
             self.reply('<form method="post"><p>Enter the security code sent to your email.</p><div><label>Security code</label>'
-                       + ('<input name="digit" autocomplete="one-time-code">' if single else
+                       + ('<input autocomplete="one-time-code">' if single == 'unbound' else
+                          '<input name="digit" autocomplete="one-time-code">' if single else
                           '<input name="digit" maxlength="1">' * 8) + '</div><button>Submit</button></form>')
 
     with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
@@ -60,7 +61,7 @@ def greenhouse_wizard(fake, single):
             thread.join()
 
 
-@pytest.mark.parametrize('match,single', [(True, False), (True, True), (False, False)])
+@pytest.mark.parametrize('match,single', [(True, False), (True, True), (False, False), (True, 'unbound')])
 @pytest.mark.timeout(30)
 def test_greenhouse_uses_only_matching_fresh_code(tmp_path, monkeypatch, fake_gmail, match, single):
     store = Store(tmp_path)
@@ -91,6 +92,10 @@ def test_greenhouse_uses_only_matching_fresh_code(tmp_path, monkeypatch, fake_gm
         assert events[-1]['payload']['outcome'] == ('matched' if match else 'stopped')
         assert CODE not in repr(events) and SENDER not in repr(events)
         assert len(attempts) == 1
+        if single == 'unbound':
+            assert not entered and result['status'] == 'verification_pending'
+            assert result['security_code'] == 'blocked' and CODE not in repr(result)
+            return
         if match:
             assert result['dispatched_at'] < result['verification_dispatched_at']
         assert entered == ([True] if match else []), result['reason']
@@ -256,3 +261,16 @@ def test_mail_wait_allows_preparation_but_serializes_live_browser_profiles(tmp_p
     assert prepared.is_set() and not second.is_set()
     release.set()
     assert second.wait(2)
+
+
+@pytest.mark.parametrize('mime,body', [
+    ('application/json', b'{"application":{"securityCode": "ABCD1234"}}'),
+    ('multipart/form-data; boundary=x', b'--x\r\nContent-Disposition: form-data; name="code"\r\n\r\nABCD1234\r\n--x--'),
+    ('application/x-www-form-urlencoded', b'code=ABCD1234'),
+])
+def test_challenge_request_must_include_the_code(mime, body):
+    from types import SimpleNamespace
+
+    request = SimpleNamespace(headers={'content-type': mime}, post_data_buffer=body)
+    assert deck_browser.carries_code(request, CODE)
+    assert not deck_browser.carries_code(request, 'XXXXXXXX')
