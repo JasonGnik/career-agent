@@ -497,6 +497,7 @@ RESIDENCE_COMPONENTS = {
 
 _RESIDENCE = {
     'city': 'city', 'state': 'state', 'country': 'country',
+    'state, province, or region': 'state',
     'city and state': 'city_state', 'city, state': 'city_state',
     'city and country': 'city_country', 'city, country': 'city_country',
     'state and country': 'state_country', 'state, country': 'state_country',
@@ -606,7 +607,8 @@ def _parse(q: str) -> Fact | None:
 
 _CONTACT = {
     'email': ('contact email', 'contact email address', 'email', 'email address', 'e mail', 'e mail address'),
-    'phone': ('contact phone number', 'phone', 'phone number', 'telephone number', 'contact number'),
+    'phone': ('contact phone number', 'phone', 'phone number', 'telephone number', 'contact number',
+              'phone / whatsapp', 'phone/whatsapp'),
     'mobile': ('mobile number', 'cell phone number', 'mobile phone number', 'cell number'),
     'first_name': ('first name', 'given name'),
     'last_name': ('last name', 'family name', 'surname'),
@@ -622,7 +624,7 @@ _CONTACT = {
     'website': ('personal site', 'personal website link', 'personal website', 'personal website url', 'link to your personal website'),
     'street_address': ('address line 1', 'street address', 'street address line 1'),
     'state': ('current state of residence', 'state of residence', 'what state do you currently reside in'),
-    'postal_code': ('zip', 'zip code', 'postal code', 'zip/postal code'),
+    'postal_code': ('zip', 'zip code', 'postal code', 'zip/postal code', 'zipcode', 'zip code of your primary residence'),
     'start_date': ('earliest date you can start', 'earliest date you could start', 'earliest start date', 'earliest possible start date', 'earliest available start date',
               'when can you start', 'when would you be available to start', 'when are you available to start'),
 }
