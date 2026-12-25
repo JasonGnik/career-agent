@@ -240,6 +240,12 @@ def submission_identity(url):
 
 
 def retryable_card(card, tracked):
+    if card['status'] == 'unsupported':
+        posting = parse_deck_posting(card['job'].get('employer_url'))
+        return bool(posting and uses_dom(posting.ats) and not card.get('offline')
+                    and tracked.get('status') in (None, 'unsupported')
+                    and not any(row.get(key) for row in (card, tracked)
+                                for key in ('accepted_at', 'authorized_submit', 'submit_clicked', 'submitted_at')))
     return (card['status'] == 'needs_manual' and not card.get('submit_clicked') and not tracked.get('submitted_at')
             and tracked.get('status') in (None, 'needs_manual')
             and (not card.get('accepted_at') and not card.get('authorized_submit')
@@ -2105,6 +2111,8 @@ def deck(store, scope, search_id=DEFAULT_SEARCH):
                                                'can_prepare_workday', 'captcha', 'retry_at')}
         if card['id'] not in attempts and retryable_card(card, record):
             item['can_retry_preparation'] = True
+            if card['status'] == 'unsupported':
+                item['reason'] = 'Retry preparation to check this posting for application questions.'
         if search_id != DEFAULT_SEARCH:
             item['search_id'] = search_id
         item['job'] = {key: card['job'].get(key) for key in ('company', 'title', 'url', 'employer_url', 'ats', 'web_fill_supported')}

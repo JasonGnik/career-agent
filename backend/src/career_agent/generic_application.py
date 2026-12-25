@@ -15,6 +15,7 @@ from .ats_schema import (ASHBY, GREENHOUSE, LEVER, ApplicationForm, Posting,
 from .challenge import DESKTOP_WAIT_MS, desktop_browser, minimize, show_challenge
 from .generic_fields import extract_fields, submit_button
 
+AGGREGATORS = ('linkedin.com', 'freehire.me', 'indeed.com', 'glassdoor.com', 'ziprecruiter.com')
 DOM_HOSTS = {
     'icims.com': 'icims', 'smartrecruiters.com': 'smartrecruiters', 'taleo.net': 'taleo',
     'successfactors.com': 'successfactors', 'jobvite.com': 'jobvite', 'bamboohr.com': 'bamboohr',
@@ -35,7 +36,7 @@ def parse_deck_posting(url):
                 not re.fullmatch(r'(?:[a-z0-9-]+\.)+[a-z]{2,}', host) or
                 host in {*GREENHOUSE, *LEVER, ASHBY} or 'myworkdayjobs.com' in host or
                 host.endswith(('.internal', '.local', '.localhost')) or
-                any(host == h or host.endswith('.' + h) for h in ('linkedin.com', 'freehire.me', 'indeed.com')) or
+                any(host == h or host.endswith('.' + h) for h in AGGREGATORS) or
                 'gh_jid=' in link.query or re.search(r'[\\\s\x00-\x1f]', url) or
                 any(unquote(part) in ('.', '..') for part in link.path.split('/'))):
             return None

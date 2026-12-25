@@ -178,3 +178,32 @@ def test_next_is_distinct_from_a_submit_action(employer, tmp_path, next_type, ex
     result = deck_browser.fill_approved(form, draft, {}, {}, 'Test', tmp_path / 'page.png')
     assert result['status'] == expected, result
     assert not result['submit_clicked']
+
+
+def test_unsupported_card_can_be_prepared_again_without_a_prior_attempt(employer, tmp_path):
+    from career_agent import apply_deck as deck
+    from career_agent.deck_offline import seed
+    from career_agent.finder.backlog import Backlog
+    from career_agent.store import Store
+
+    store = Store(tmp_path / 'deck-offline')
+    scope = 'local-candidate'
+    Backlog(store, scope)
+    seed(store, scope)
+    with store.db() as db:
+        db.execute("UPDATE finder_jobs SET posting=json_set(posting,'$.url',?)", (URL,))
+    deck.enqueue_prep(store, scope, 1)
+    ready = deck.execute_deck(store, store.claim())
+    old = dict(ready, status='unsupported', reason='Manual')
+    for key in ('answers', 'form'):
+        old.pop(key)
+    assert deck.retryable_card(old, {})
+    assert not deck.retryable_card(old, {'submitted_at': 'yesterday'})
+    assert not deck.retryable_card(dict(old, accepted_at='yesterday'), {})
+    store.put(scope, deck.KIND, deck.app_id(1), old)
+    store.remove(scope, 'application', deck.app_id(1))
+    deck.enqueue_prep(store, scope, 1, from_review=True, retry=True)
+    with pytest.raises(ValueError):
+        deck.enqueue_prep(store, scope, 1, from_review=True, retry=True)
+    card = deck.execute_deck(store, store.claim())
+    assert card['form']['ats'] == 'custom' and not card.get('accepted_at')
