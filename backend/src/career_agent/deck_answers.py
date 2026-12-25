@@ -60,6 +60,7 @@ EXPORT_QUESTION = re.compile(
 SHORT_OTHER_FOLLOW_UP = re.compile(r'if other,? please specify(?: below)?[.:]?')
 EXPORT_CONTROL_LABEL = re.compile(r'^(us export control laws \d{4}): (.+)')
 EXPORT_ADDITIONAL_STATUS = 'do you hold an additional citizenship, nationality, or permanent residency'
+US_ANY_EMPLOYER = 'I am authorized to work in the United States for any employer'
 UNRESTRICTED_US = re.compile(
     rf'are you (?:currently |legally )*authori[sz]ed to work (?:without restriction |for any employer )?in (?:the )?{US}'
     r'(?:(?:,? for any employer,?)? without (?:any )?restrictions?| on a full[- ]time basis(?: without restriction)?'
@@ -568,7 +569,7 @@ def us_work_status(field, q, profile, cfg, country, interview):
             r'without sponsorship or transfer(?: including h-1b or opt)?', q):
         options = ['Yes']
         if field.type == 'single_select':
-            options.append('I am authorized to work in the United States for any employer')
+            options.append(US_ANY_EMPLOYER)
     elif citizen and (q in ('this position requires us citizenship. do you meet this requirement',
                             'this position requires us citizenship. do you meet this requirements')
                       or country == 'United States' and q == 'are you currently authorized to reside and work in the country where this role is based'):
@@ -1010,6 +1011,10 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None, country='',
                     'reason': 'Your saved answer differs from your current profile. Confirm which answer applies.',
                 })
             return answer
+        if (legal_key == 'work_authorization:United States' and yes_no == 'Yes'
+                and eligibility_profile_value(profile, legal_key) == yes_no
+                and field.type == 'single_select' and _choice(field, US_ANY_EMPLOYER)):
+            return Answer(reason='The employer asks which type of US work authorization applies.')
         return Answer(source='answer memory', reason='Saved answer does not uniquely match an offered option.')
     if scoped_only:
         if legal_key and (text := eligibility_profile_value(profile, legal_key)):
