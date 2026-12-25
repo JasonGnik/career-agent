@@ -545,8 +545,10 @@ def open_prompt(page, target):
     target.focus()
 
 
-BOARD_NAMES = ('linkedin', 'indeed', 'glassdoor', 'career builder', 'careerbuilder', 'monster', 'simply hired', 'other job board')
-BOARD_GROUPS = ('job board', 'job boards', 'job sites', 'internet')
+BOARD_NAMES = ('linkedin', 'indeed', 'glassdoor', 'career builder', 'careerbuilder', 'monster', 'simply hired',
+               'built in', 'careerbuilder.com', 'dice.com', 'other job board')
+BOARD_GROUPS = ('job board', 'job boards', 'job sites', 'internet', 'website', 'websites',
+                'online advertisement/ job posting')
 
 
 def choose_prompt(page, control, field, answer_for, fallbacks=(), *, draft_board=False):
@@ -652,6 +654,13 @@ def choose_prompt(page, control, field, answer_for, fallbacks=(), *, draft_board
         boards = [i for i in groups if normalize(labels[i]) in ('job board', 'job boards')]
         groups = boards or groups
         wanted = normalize(answer.value or '')
+        if not wanted or wanted in BOARD_GROUPS:
+            names = [normalize(label) for label in labels]
+            for board in BOARD_NAMES:
+                if names.count(board) == 1:
+                    close_popups(page)
+                    return Answer(value=labels[names.index(board)], source='source proposal', needs_review=True,
+                                  reason='Suggested a listed job board. Check how you found this posting.')
         if len(groups) == 1 and (not wanted or wanted in BOARD_GROUPS or
                                  (wanted in BOARD_NAMES and wanted not in map(normalize, labels))):
             parent = groups[0]

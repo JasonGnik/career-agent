@@ -256,7 +256,8 @@ def eligibility_text(part):
     return bool(ELIGIBILITY.search(normalize(re.sub(r'[_‐‑–—-]', ' ', text))))
 
 
-SOURCE_LABELS = {'indeed sponsored', 'indeed sponsored job', 'american institute of certified public accountants'}
+SOURCE_LABELS = {'indeed sponsored', 'indeed sponsored job', 'american institute of certified public accountants',
+                 'acca (association of chartered certified accountants)'}
 
 
 def workday_source(field):
