@@ -7,7 +7,7 @@ daemon is idle or paused. Approved Workday tabs remain available between queue t
 from .file_io import lock_exclusive
 import os
 import time
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 from pathlib import Path
 from .store import Store
 from .form_retry import recover_preparations
@@ -75,6 +75,9 @@ def tick(store, *, recover=False, keep_tabs=False):
         return True, True
 
 
+_browser_profile = Lock()
+
+
 def execute_application(store, run, keep_tabs):
     if run['payload']['agent'] == 'draft_answers':
         try:
@@ -87,6 +90,12 @@ def execute_application(store, run, keep_tabs):
     card = store.get(run['scope'], 'apply_card', f"finder-{payload['finder_id']}") if keep_tabs and payload['stage'] == 'fill' else None
     if card and card.get('workday_on_approval'):
         Thread(target=execute_deck, args=(store, run), name='workday-' + run['id'], daemon=True).start()
+    elif card and card.get('authorized_submit'):
+        def run_approved():
+            with _browser_profile:
+                execute_deck(store, run)
+
+        Thread(target=run_approved, name='approved-' + run['id'], daemon=True).start()
     else:
         execute_deck(store, run)
 

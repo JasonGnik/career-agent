@@ -19,7 +19,7 @@ TEXT = f'Security code field on your application: {CODE}'
 
 
 @contextmanager
-def greenhouse_wizard(fake):
+def greenhouse_wizard(fake, single):
     entered = []
     attempts = []
 
@@ -47,7 +47,9 @@ def greenhouse_wizard(fake):
             fake.add(SENDER, SUBJECT + ' Other Employer', TEXT)
             fake.add(SENDER, SUBJECT, TEXT, received=datetime.now(timezone.utc) - timedelta(minutes=1))
             self.reply('<form method="post"><p>Enter the security code sent to your email.</p><div><label>Security code</label>'
-                       + '<input name="digit" maxlength="1">' * 8 + '</div><button>Submit</button></form>')
+                       + ('<input autocomplete="one-time-code">' if single == 'unbound' else
+                          '<input name="digit" autocomplete="one-time-code">' if single else
+                          '<input name="digit" maxlength="1">' * 8) + '</div><button>Submit</button></form>')
 
     with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         thread = Thread(target=server.serve_forever, daemon=True)
@@ -59,16 +61,16 @@ def greenhouse_wizard(fake):
             thread.join()
 
 
-@pytest.mark.parametrize('match', [True, False])
+@pytest.mark.parametrize('match,single', [(True, False), (True, True), (False, False), (True, 'unbound')])
 @pytest.mark.timeout(30)
-def test_greenhouse_uses_only_matching_fresh_code(tmp_path, monkeypatch, fake_gmail, match):
+def test_greenhouse_uses_only_matching_fresh_code(tmp_path, monkeypatch, fake_gmail, match, single):
     store = Store(tmp_path)
     monkeypatch.setattr(verification_inbox, 'MAIL_TIMEOUT', 3 if match else 1)
     monkeypatch.setattr(verification_inbox, 'POLL_INTERVAL', 0.1)
     monkeypatch.delenv('CAREER_SECURITY_CODE_FILE', raising=False)
     monkeypatch.setenv('CAREER_BROWSER_PROFILE', '0')
-    monkeypatch.setattr(deck_browser, 'submit_enabled', lambda: True)
-    with greenhouse_wizard(fake_gmail) as (url, entered, attempts):
+    monkeypatch.setattr(deck_browser, 'submit_enabled', lambda: match or len(fake_gmail.queries) < 2)
+    with greenhouse_wizard(fake_gmail, single) as (url, entered, attempts):
         field = FormField(id='first', name='first', label='First name', type='text', required=True, raw_type='text')
         form = ApplicationForm(ats='greenhouse', board='example', job_id='1', title='Fixture',
                                apply_url=url, source_url=url, fields=[field])
@@ -83,18 +85,23 @@ def test_greenhouse_uses_only_matching_fresh_code(tmp_path, monkeypatch, fake_gm
         result = deck_browser.fill_approved(form, draft, {}, {}, 'Example Studio',
                                             tmp_path / 'greenhouse.png', authorized=True, data_dir=tmp_path, event=poll)
         events = store.events('local', 'fixture')
-        assert len(fake_gmail.queries) == len(events) >= 2
+        polls = [e for e in events if e['payload']['outcome'] != 'stopped']
+        assert len(fake_gmail.queries) == len(polls) >= 2
         assert events[0]['payload']['stale'] == 1
         assert events[0]['payload']['rejected'] == 2
-        assert events[-1]['payload']['outcome'] == ('matched' if match else 'waiting')
+        assert events[-1]['payload']['outcome'] == ('matched' if match else 'stopped')
         assert CODE not in repr(events) and SENDER not in repr(events)
         assert len(attempts) == 1
+        if single == 'unbound':
+            assert not entered and result['status'] == 'verification_pending'
+            assert result['security_code'] == 'blocked' and CODE not in repr(result)
+            return
         if match:
             assert result['dispatched_at'] < result['verification_dispatched_at']
         assert entered == ([True] if match else []), result['reason']
         assert result['status'] == ('submitted' if match else 'verification_pending'), result['reason']
         if not match:
-            assert 'No matching verification email' in result['reason']
+            assert 'no longer active' in result['reason']
         assert CODE not in repr(result)
 
 
@@ -187,7 +194,7 @@ def test_recovers_after_transient_errors_and_delayed_indexing(tmp_path, monkeypa
         def search(self, query, limit, *, page_token=None):
             if clock < 8:
                 raise TimeoutError(CODE)
-            if clock < 128:
+            if clock < 320:
                 return {}
             if not page_token:
                 return dict(nextPageToken='next', messages=[dict(id='missing')])
@@ -201,9 +208,9 @@ def test_recovers_after_transient_errors_and_delayed_indexing(tmp_path, monkeypa
     caplog.set_level('INFO')
     stamp = datetime.now(timezone.utc)
     fake_gmail.add(SENDER, SUBJECT, TEXT)
-    inbox = VerificationInbox(tmp_path, tools=Provider(), event=lambda note, **data: events.append(data))
+    inbox = VerificationInbox(tmp_path, tools=Provider(), active=lambda: clock < 360, event=lambda note, **data: events.append(data))
     assert inbox.greenhouse('Example Studio', stamp) == (CODE, '')
-    assert len(events) == 33
+    assert clock > 300 and len(events) > 75
     assert [row['outcome'] for row in events[:3]] == ['lookup_failed', 'lookup_failed', 'waiting']
     assert events[-1]['outcome'] == 'matched' and events[-1]['errors'] == 1
     assert CODE not in caplog.text + repr(events)
@@ -224,3 +231,59 @@ def test_tenant_activation_after_retry(tmp_path, fake_gmail, monkeypatch, sender
     fake_gmail.add(sender, 'Activate your account', link, received=stamp + timedelta(seconds=1))
     result, _ = VerificationInbox(tmp_path).workday(origin, stamp)
     assert result == (link if valid else None)
+
+
+def test_mail_wait_allows_preparation_but_serializes_live_browser_profiles(tmp_path, monkeypatch):
+    from threading import Event
+
+    from career_agent import worker
+
+    store = Store(tmp_path)
+    waiting, release, second, prepared = Event(), Event(), Event(), Event()
+
+    def execute(store, run):
+        job_id = run['payload']['finder_id']
+        if job_id == 1:
+            waiting.set()
+            release.wait(5)
+        elif job_id == 2:
+            second.set()
+        else:
+            prepared.set()
+
+    monkeypatch.setattr(apply_deck, 'execute_deck', execute)
+    for job_id in (1, 2, 3):
+        store.put('local', 'apply_card', f'finder-{job_id}', dict(authorized_submit=job_id != 3))
+        with store.db() as db:
+            apply_deck.queue(db, 'local', job_id, 'prepare' if job_id == 3 else 'fill', False)
+        assert worker.tick(store, keep_tabs=True)[0]
+        assert waiting.wait(2)
+    assert prepared.is_set() and not second.is_set()
+    release.set()
+    assert second.wait(2)
+
+
+@pytest.mark.parametrize('mime,body', [
+    ('application/json', b'{"application":{"securityCode": "ABCD1234"}}'),
+    ('multipart/form-data; boundary=x', b'--x\r\nContent-Disposition: form-data; name="code"\r\n\r\nABCD1234\r\n--x--'),
+    ('application/x-www-form-urlencoded', b'code=ABCD1234'),
+])
+def test_challenge_request_must_include_the_code(mime, body):
+    from types import SimpleNamespace
+
+    request = SimpleNamespace(headers={'content-type': mime}, post_data_buffer=body)
+    assert deck_browser.carries_code(request, CODE)
+    assert not deck_browser.carries_code(request, 'XXXXXXXX')
+
+
+@pytest.mark.parametrize('body', [
+    '<p>Security code field on your application:</p><div>ABCD1234</div>After you enter it',
+    'Security code field on your application:&nbsp;<strong>ABCD1234</strong>',
+    'Security code field on your\napplication: <b>ABCD</b><b>1234</b>',
+    'Security code field on<br>your application:<br>ABCD1234<br>After you enter it',
+])
+def test_greenhouse_preserves_word_boundaries(tmp_path, monkeypatch, fake_gmail, body):
+    monkeypatch.setattr(verification_inbox, 'MAIL_TIMEOUT', .2)
+    since = datetime.now(timezone.utc)
+    fake_gmail.add(SENDER, SUBJECT.replace('to Example', 'to\r\n Example'), body, mime='text/html')
+    assert VerificationInbox(tmp_path).greenhouse('Example Studio', since) == (CODE, '')

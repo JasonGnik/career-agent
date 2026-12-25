@@ -183,6 +183,9 @@ def wait_for_captcha(page, result, event):
 
 def code_inputs(page):
     """The emailed security-code boxes: inputs grouped under the 'Security code' label."""
+    single = page.locator('input[autocomplete="one-time-code"]:visible:not([maxlength="1"])')
+    if single.count():
+        return single
     return page.locator('xpath=//*[normalize-space(text())="Security code"]'
                         '/ancestor::*[count(.//input)>=6][1]//input[not(@type="hidden")]').filter(visible=True)
 
@@ -196,6 +199,22 @@ def enter_code(page, code):
             boxes.nth(i).fill(ch, timeout=3000)
     if ''.join(boxes.evaluate_all('els=>els.map(e=>e.value)')) != code:
         raise ValueError('Security code did not stick; not submitted.')
+
+
+def carries_code(request, code):
+    body = request.post_data_buffer or b''
+    mime = request.headers.get('content-type', '').split(';', 1)[0].lower()
+    if mime == 'application/x-www-form-urlencoded':
+        try:
+            groups = parse_qs(body.decode(), keep_blank_values=True)
+        except ValueError:
+            return False
+        return any(values == [code] or values == list(code) for values in groups.values())
+    if mime == 'multipart/form-data':
+        return b'\r\n\r\n' + code.encode() + b'\r\n--' in body
+    if mime == 'application/json':
+        return bool(re.search(rb':\s*"' + code.encode() + rb'"', body))
+    return False
 
 
 def submit_hosts(form):
@@ -312,6 +331,11 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                 req = route.request
                 if armed and not sent and submit_enabled() and submit_destination(req, form):
                     sent = True
+                    if dispatched_at is not None and (not code or not carries_code(req, code)):
+                        result.update(status='verification_pending', security_code='blocked',
+                                      reason='The verification request omitted the expected code. No further request was sent.')
+                        route.abort()
+                        return
                     if dispatched_at is None:
                         dispatched_at = datetime.now(timezone.utc)
                         result['dispatched_at'] = dispatched_at.isoformat()
@@ -462,6 +486,8 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                     clicked = monotonic()
                     deadline = clicked + RECEIPT_WAIT_S
                     while monotonic() < deadline:
+                        if result.get('security_code') == 'blocked':
+                            break
                         if wait_for_captcha(page, result, event):
                             deadline = monotonic() + RECEIPT_WAIT_S
                         text = page.locator('body').inner_text(timeout=3000)
@@ -470,13 +496,20 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                             result.update(status='verification_pending', reason=EMAIL_VERIFICATION_REASON)
                             if automatic:
                                 break
-                            # Greenhouse emailed a one-time code. Wait for it once, enter it, resubmit once.
                             result['security_code'] = 'requested'
                             root = data_dir if data_dir is not None else screenshot.parent.parent
-                            code, reason = VerificationInbox(root, event=event).greenhouse(
+
+                            def pending():
+                                return submit_enabled() and not page.is_closed() and code_inputs(page).count() in (1, 8)
+
+                            inbox = VerificationInbox(root, event=event, active=pending)
+                            code, reason = inbox.greenhouse(
                                 company, dispatched_at, code_file=os.getenv('CAREER_SECURITY_CODE_FILE'))
                             if not code:
                                 result['reason'] = f'{EMAIL_VERIFICATION_REASON} {reason}'
+                                break
+                            if not pending():
+                                result['reason'] = 'Verification stopped before code entry.'
                                 break
                             try:
                                 enter_code(page, code)
