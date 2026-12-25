@@ -393,6 +393,33 @@ test('saving answers keeps the current card open with its updated questions', as
   await expect(article.getByRole('button',{name:'Yes — Apply',exact:true})).toBeDisabled();
 });
 
+test('all clearance choices are visible and only selected options are saved', async ({page}) => {
+  const labels = ['Top Secret SCI with Polygraph', 'Top Secret SCI', 'Top Secret', 'Secret',
+    'Confidential', 'Public Trust', 'Expired', 'Never held a clearance'];
+  const warning = 'Possible dealbreaker. This job requires an active clearance.';
+  const card: Card = {finder_id:1, version:1, status:'needs_you', reason:'', flags:[warning],
+    job:{company:'Example Studio', title:'Engineer', location:'Remote', url:'https://jobs.lever.co/studio/1'},
+    form:{fields:[{id:'level', type:'multi_select', label:'Security clearance', required:true,
+      options:labels.map((label, index) => ({label, value:String(index)}))}]},
+    review_question_ids:['level']};
+  await page.route('**/api/apply-deck', r => r.fulfill({json:{cards:[card], counts:{}, submit_enabled:false}}));
+  await page.route('**/api/apply-deck/1/decision', r => r.fulfill({json:{}}));
+  await page.goto('/apply');
+  await expect(page.getByText(warning)).toBeVisible();
+  await page.getByRole('button', {name:/Needs review · 1/}).click();
+  const choices = page.getByRole('group', {name:'Security clearance'});
+  await expect(choices.getByRole('checkbox')).toHaveCount(labels.length);
+  await expect(choices.getByRole('checkbox', {checked:true})).toHaveCount(0);
+  for (const label of labels) await expect(choices.getByLabel(label, {exact:true})).toBeInViewport();
+  await choices.getByLabel('Secret', {exact:true}).check();
+  await choices.getByLabel('Never held a clearance').check();
+  await expect(choices.getByRole('checkbox', {checked:true})).toHaveCount(2);
+  await choices.getByLabel('Secret', {exact:true}).uncheck();
+  const decision = page.waitForRequest('**/api/apply-deck/1/decision');
+  await page.getByRole('button', {name:'Save edits'}).click();
+  expect((await decision).postDataJSON()).toMatchObject({action:'save', edits:{level:['7']}});
+});
+
 test('review distinguishes editable draft choices from standing rules', async ({page}) => {
   const card: Card = {finder_id:1, version:1, status:'ready', reason:'',
     job:{company:'Example Studio', title:'Engineer', location:'Remote',
@@ -992,6 +1019,10 @@ test('flagged optional blanks stay editable without blocking approval or prompti
   await expect(page.getByRole('button', {name:'Yes — Dry run'})).toBeEnabled();
   await page.getByLabel('Education start month').fill('May');
   await expect(page.getByRole('button', {name:'Save edits'})).toBeVisible();
+  await page.route('**/api/apply-deck/1/decision', r => r.fulfill({json:{}}));
+  const decision = page.waitForRequest('**/api/apply-deck/1/decision');
+  await page.getByRole('button', {name:'Yes — Dry run'}).click();
+  expect((await decision).postDataJSON().reviewed_answers).toEqual({});
 });
 
 test('written answers grow across employer field types and keep keyboard focus', async ({page}) => {

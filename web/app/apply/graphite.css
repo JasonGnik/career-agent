@@ -74,7 +74,8 @@
 .graphite-question-item .graphite-answer { padding: 6px 10px; }
 .graphite-question-item .graphite-answer :is(input, textarea, select) { font-size: 14px; line-height: 1.45; }
 .graphite-answer textarea:not([rows="1"]) { min-height: 3lh; }
-.graphite-check { display: flex; gap: 8px; align-items: baseline; font-size: 14px; }
+.graphite-choices { display: grid; gap: 4px; }
+.graphite-check { display: flex; gap: 8px; align-items: baseline; font-size: 14px; padding-block: 2px; cursor: pointer; }
 .graphite-check input[type=checkbox] { flex: none; width: auto; }
 .graphite-source, .graphite-instructions { color: var(--color-muted); font-size: 12px; }
 .graphite-instructions { margin-bottom: 5px; }
