@@ -141,3 +141,21 @@ def test_eligibility_list_is_never_guessed_or_silently_blocked(employer, tmp_pat
     assert result['readback'][0]['status'] == 'filled'
     assert result['readback'][1]['status'] == 'unverified'
     assert not result['submit_clicked']
+
+
+def test_lazy_menu_proves_selected_label_without_guessing(employer, tmp_path):
+    employer['html'] = """<form id=application>
+        <input readonly role=combobox aria-label=Shift aria-controls=shift aria-expanded=false
+            onkeydown="if(event.key==='ArrowDown') shift.hidden=false; if(event.key==='Escape') shift.hidden=true">
+        <div role=listbox id=shift hidden>
+            <div role=option onclick="document.querySelector('input').value='Day';shift.hidden=true">Day</div>
+            <div role=option onclick="document.querySelector('input').value='Night';shift.hidden=true">Night</div>
+        </div>
+        <button>Submit application</button></form>"""
+    form = read_deck_form(parse_deck_posting(URL))
+    field, = form.fields
+    assert [o.label for o in field.options] == ['Day', 'Night']
+    draft = Draft(answers={field.id: dict(value='Night')}, **coverage(form.fields, {field.id}))
+    result = deck_browser.fill_approved(form, draft, {}, {}, 'Test', tmp_path / 'page.png')
+    assert result['status'] == 'dry_run_filled', result
+    assert result['readback'][0]['value'] == 'Night'

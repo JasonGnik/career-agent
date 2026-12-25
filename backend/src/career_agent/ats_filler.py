@@ -496,7 +496,11 @@ def _set(page: Page, controls: Locator, kind: str, field: FormField, value: str 
         labels = [next((o.label for o in field.options if o.value == v), v) for v in values]
         expected = labels if field.type == 'multi_select' else labels[0]
         for label in labels:
-            controls.click(timeout=5000)
+            if field.raw_type == 'combobox' and controls.get_attribute('data-career-field'):
+                if controls.get_attribute('aria-expanded') != 'true':
+                    controls.press('Alt+ArrowDown')
+            else:
+                controls.click(timeout=5000)
             if controls.is_editable():
                 controls.fill(label, timeout=5000)
             controlled = controls.get_attribute('aria-controls')

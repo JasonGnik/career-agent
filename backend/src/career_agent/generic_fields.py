@@ -1,7 +1,9 @@
 """Bind a single application in a rendered document to the deck's field schema."""
-from playwright.sync_api import Frame, Locator, Page
+import json
 
-from .ats_schema import FormField
+from playwright.sync_api import Frame, Locator, Page, TimeoutError as PlaywrightTimeout
+
+from .ats_schema import FormField, Option
 
 
 _CONTROLS = (
@@ -27,12 +29,14 @@ _SCAN = r"""(nodes, markFinal) => {
     const isButton = el => el.matches('button, input[type=submit], input[type=button], [role=button]');
     const buttonText = el => aria(el) || text(el.innerText || el.value);
     const final = el => /^(?:submit(?: (?:my |your |job )?application)?|apply(?: now| for this (?:job|position))?|send application)$/i.test(buttonText(el));
+    const menus = new Set(nodes.filter(el => el.matches('[role=combobox]')).map(el => el.getAttribute('aria-controls')));
     const scopes = new Map();
     for (const el of nodes) {
         if (markFinal) delete el.dataset.careerFinal;
         else delete el.dataset.careerField;
         if (el.closest('nav,[role=search],[inert]') || el.matches('input[type=hidden],input[type=reset],input[type=image]')) continue;
         if (el.matches('input[aria-hidden=true]:not([type=checkbox],[type=radio],[type=file])')) continue;
+        if (el.matches('[role=listbox]') && el.id && menus.has(el.id)) continue;
         const widget = el.matches('[role=combobox],[role=checkbox],[role=radio],[role=listbox]');
         if (widget && el.querySelector('input:not([type=hidden]), textarea, select')) continue;
         if (el.matches('[role=radio],[role=checkbox]') && !el.matches('input')
@@ -113,9 +117,38 @@ _SCAN = r"""(nodes, markFinal) => {
 }"""
 
 
+def menu_options(frame, key):
+    control = frame.locator(f'input[role=combobox][readonly][aria-controls][data-career-field="{key}"]')
+    if control.count() != 1 or not (target := control.get_attribute('aria-controls')):
+        return []
+    menu = frame.locator(f'[role=listbox][id={json.dumps(target)}]:not([aria-multiselectable=true])')
+    before = control.input_value()
+    opened = not menu.is_visible()
+    try:
+        if opened:
+            control.press('Alt+ArrowDown')
+        choices = menu.get_by_role('option', disabled=False)
+        choices.first.wait_for(state='visible', timeout=750)
+        labels = [' '.join(label.split()) for label in choices.all_inner_texts()]
+    except PlaywrightTimeout:
+        return []
+    finally:
+        if opened:
+            control.press('Escape')
+            control.blur()
+    if not all(labels) or len(set(labels)) != len(labels) or control.input_value() != before:
+        return []
+    return [Option(value=label, label=label) for label in labels]
+
+
 def extract_fields(frame: Page | Frame) -> list[FormField]:
     rows = frame.locator(_CONTROLS).evaluate_all(_SCAN, False)
-    return [FormField.model_validate(row) for row in rows]
+    fields = [FormField.model_validate(row) for row in rows]
+    for field in fields:
+        if field.raw_type == 'combobox' and (options := menu_options(frame, field.id)):
+            field.type = 'single_select'
+            field.options = options
+    return fields
 
 
 def submit_button(frame: Page | Frame) -> Locator | None:
