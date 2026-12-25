@@ -289,7 +289,7 @@ def test_auth_failure_pauses_all_jobs_until_reconnect_without_dropping_them(tmp_
     assert [row['status'] for row in list_lookups(store, SCOPE)] == ['paused', 'paused']
     worker.connection_state(None)
     with api_for(lambda req: envelope(request_payload(req)[0], status=404)) as client:
-        for _ in range(2):
+        for _ in range(4):
             assert worker.tick(MonidPeople(client))
     assert [row['status'] for row in list_lookups(store, SCOPE)] == ['no_match', 'no_match']
 
@@ -445,8 +445,8 @@ def test_manual_lookup_is_scoped_deduplicated_and_independent_of_decisions(tmp_p
     assert not store.all(SCOPE, 'submission_attempt')
     worker = RecruiterWorker(store, SCOPE)
     with api_for(lambda req: envelope(request_payload(req)[0], status=404)) as provider:
-        assert worker.tick(MonidPeople(provider))
-        assert worker.tick(MonidPeople(provider))
+        for _ in range(4):
+            assert worker.tick(MonidPeople(provider))
         assert not worker.tick(MonidPeople(provider))
     assert [row['status'] for row in client.get('/recruiters').json()] == ['no_match', 'no_match']
     monkeypatch.delenv('MONID_API_KEY')
@@ -482,9 +482,9 @@ def test_namesake_and_past_employer_cannot_earn_a_draft(tmp_path, domain):
     worker = RecruiterWorker(store, SCOPE)
     person = dict(name='Old Fixture', title='Recruiter', company=JOB['company'], linkedinUrl=URL)
     def transport(request):
-        endpoint, _ = request_payload(request)
+        endpoint, body = request_payload(request)
         if endpoint == SEARCH:
-            return envelope(SEARCH, [person])
+            return envelope(SEARCH, [person] if body['title'] == 'Recruiter' else [])
         if endpoint == PROFILE:
             return envelope(PROFILE, {**person, 'experience': [
                 dict(company=JOB['company'], companyDomain='example.test', endDate='2024')]})
@@ -492,6 +492,8 @@ def test_namesake_and_past_employer_cannot_earn_a_draft(tmp_path, domain):
     with api_for(transport) as client:
         assert worker.tick(MonidPeople(client))
         assert worker.tick(MonidPeople(client))
+        if domain:
+            assert worker.tick(MonidPeople(client))
     result = lookup_view(store, SCOPE, 1)
     if not domain:
         contact, = result['contacts']
@@ -607,3 +609,79 @@ def test_switch_off_during_profile_call_prevents_followup_and_stale_save(tmp_pat
     result = lookup_view(store, SCOPE, 1)
     assert result['calls'] == 2
     assert not result['enabled'] and not result['contacts'][0]['confirmed']
+
+
+def test_empty_search_tries_talent_acquisition_without_extra_settings(tmp_path):
+    store = connected(tmp_path)
+    titles = []
+    def transport(request):
+        endpoint, body = request_payload(request)
+        if endpoint == SEARCH:
+            titles.append(body['title'])
+            if body['title'] == 'Recruiter':
+                return envelope(SEARCH, [])
+            return envelope(SEARCH, [dict(name='Example', title='Talent Partner', company=JOB['company'], linkedinUrl=URL)])
+        assert endpoint == PROFILE
+        return envelope(PROFILE, dict(name='Example', title='Talent Partner', company=JOB['company'],
+                                      companyDomain='example.test'))
+    with api_for(transport) as client:
+        for key in (1, 2):
+            enqueue(store, SCOPE, key, JOB)
+            worker = RecruiterWorker(store, SCOPE)
+            while worker.tick(MonidPeople(client)):
+                assert len(titles) <= 2
+            assert lookup_view(store, SCOPE, key)['contacts'][0]['confirmed']
+    assert titles == ['Recruiter', 'Talent Acquisition']
+
+
+def test_retry_keeps_proof_and_partial_results_without_repeating_checks(tmp_path):
+    store = connected(tmp_path)
+    job = dict(company=JOB['company'], title='Engineer', url='https://jobs.lever.co/example/42')
+    people = [dict(name=f'Fixture {i}', company=JOB['company'], title='Recruiter',
+                   linkedinUrl=f'https://www.linkedin.com/in/fixture-{i}') for i in range(4)]
+    calls = []
+    def transport(request):
+        endpoint, body = request_payload(request)
+        if endpoint == SEARCH:
+            return envelope(SEARCH, people)
+        assert endpoint == PROFILE
+        i = int(body['url'][-1])
+        calls.append(i)
+        if calls == [0, 1]:
+            return httpx.Response(500)
+        details = dict(people[i], companyDomain='example.test')
+        if i == 2:
+            del details['company']
+        if i == 3:
+            del details['title']
+        return envelope(PROFILE, details)
+
+    with api_for(transport) as client:
+        worker = RecruiterWorker(store, SCOPE)
+        api = MonidPeople(client)
+        enqueue(store, SCOPE, 1, job, company_url='example.test')
+        while worker.tick(api):
+            assert len(calls) <= 2
+        result = lookup_view(store, SCOPE, 1)
+        assert result['status'] == 'error' and len(result['contacts']) == 4
+        assert result['contacts'][0]['confirmed']
+        enqueue(store, SCOPE, 1, job)
+        while worker.tick(api):
+            assert len(calls) <= 5
+        result = lookup_view(store, SCOPE, 1)
+        assert result['status'] == 'found' and not result['needs_proof']
+        assert [row['confirmed'] for row in result['contacts']] == [True, True, False, False]
+        assert calls == [0, 1, 1, 2, 3]
+
+
+def test_each_free_endpoint_refuses_call_31_across_restarts(tmp_path):
+    store = connected(tmp_path)
+    stamp = datetime(2026, 12, 17, 1, tzinfo=UTC).timestamp()
+    for _ in range(30):
+        worker = RecruiterWorker(store, SCOPE, clock=lambda: stamp)
+        for endpoint in (SEARCH, PROFILE, EMAIL):
+            worker.reserve(endpoint)
+        stamp += 180
+    for endpoint in (SEARCH, PROFILE, EMAIL):
+        with pytest.raises(WaitForBudget, match='30 free .*midnight UTC'):
+            RecruiterWorker(store, SCOPE, clock=lambda: stamp).reserve(endpoint)

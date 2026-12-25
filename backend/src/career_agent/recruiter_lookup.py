@@ -75,12 +75,16 @@ def enqueue(store, scope, job_id, job, *, enabled=True, company_url=''):
             return
         employer = posting_identity(job)
         if not employer or 'tenant' in employer:
-            employer = identity(company_url) or employer
-        if (previous.get('revision') and previous.get('status') not in ('needs_company', 'error', 'no_match')
-                and (not company_url or previous['employer'] == employer)):
-            if previous['enabled']:
-                return
+            employer = identity(company_url) or previous.get('employer') or employer
+        if (previous.get('revision') and previous['employer'] == employer
+                and previous['status'] not in ('needs_company', 'no_match')):
             record = previous
+            if record['status'] == 'error':
+                record.update(status='queued', stage=record.pop('retry_stage', 'search'), ready_at=0)
+                record.pop('message', None)
+                record.pop('tries', None)
+            elif record['enabled']:
+                return
         else:
             record = dict(job_id=job_id, company=company, job_title=title, status='queued', employer=employer,
                           job={'company': company, 'title': title, 'location': clean(job.get('location')),
@@ -262,18 +266,13 @@ class RecruiterWorker:
         return people
 
     @staticmethod
-    def stop(task, *, error=None):
+    def stop(task):
         if task['contacts']:
             task['status'] = 'found'
-        elif task['shared_background']:
-            task['status'] = 'no_match'
-            error = error or 'No recruiter or hiring manager matched this role.'
         else:
-            task['status'] = 'error' if error else 'no_match'
-        if error:
-            task['message'] = str(error)
-        elif task.get('unverified') and not task['contacts']:
-            task['message'] = 'We couldn’t verify that a recruiter currently works for this company. No draft was created.'
+            task['status'] = 'no_match'
+            if task.get('unverified'):
+                task['message'] = 'We couldn’t verify that a recruiter currently works for this company. No draft was created.'
         task['stage'] = None
         for temporary in ('candidates', 'shared_candidate', 'background', 'tries'):
             task.pop(temporary, None)
@@ -297,13 +296,15 @@ class RecruiterWorker:
         current = profile_person(output, url)
         if not current:
             return None
-        if not employer_match(current['company'], task['company']):
+        if current['company'] and not employer_match(current['company'], task['company']):
             raise EmployerMismatch
         employer = task['employer']
         actual = current_identity(output)
         match = proof(employer, actual)
         if not match and actual.keys() & employer.keys():
             raise EmployerMismatch
+        if not current['company'] or (task['stage'] == 'profile' and not current['title']):
+            return None
         if show_email or (not match and 'domain' in employer):
             data = self.call(task, api, EMAIL, {'url': url})
             work = data.get('employer') if isinstance(data, dict) else None
@@ -403,7 +404,7 @@ class RecruiterWorker:
     def fallback(self, task, settings):
         prior = task.get('fallback_title')
         title = 'Talent Acquisition' if not prior else manager_title(task['job']) if prior == 'Talent Acquisition' else ''
-        if title and (settings.get('shared_background') or settings.get('verify_work_email')):
+        if title and (not prior or settings.get('shared_background') or settings.get('verify_work_email')):
             task.update(stage='fallback', fallback_title=title)
         else:
             self.finish_contacts(task, settings)
@@ -439,7 +440,7 @@ class RecruiterWorker:
             elif exc.retry_at and task.get('tries', 0) < 2:
                 task.update(status='waiting', ready_at=exc.retry_at, message=str(exc), tries=task.get('tries', 0) + 1)
             else:
-                self.stop(task, error=exc)
+                task.update(status='error', message=str(exc), retry_stage=task['stage'], stage=None)
         self.save(task)
         return True
 

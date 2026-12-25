@@ -19,7 +19,7 @@ The integration uses the application's authorization-code flow. Monid publishes 
 
 Turn on **Find recruiter** on a Review card or in Tracker. Opening the contact list, saving a job, and approving an application leave lookup off. Turn the switch off to pause further calls and keep saved results.
 
-Career Agent sends the company name and role to [Monid's free search](https://monid.ai/free-linkedin-scraper). Every matching recruiter and role-relevant manager appears as unconfirmed while checks run. If the job board provides only a company name, add the employer website or LinkedIn company page from the posting to check profiles. A matching name alone cannot confirm a person.
+Career Agent sends the company name and role to [Monid's free search](https://monid.ai/free-linkedin-scraper). If the recruiter search finds no suitable matches, it tries Talent Acquisition. Every matching recruiter and role-relevant manager appears as unconfirmed while checks run. If the job board provides only a company name, add the employer website or LinkedIn company page from the posting to check profiles. A matching name alone cannot confirm a person.
 
 Career Agent compares current employer details with the posting's domain or LinkedIn company page. It removes conflicting matches. **Why this person** explains each result. Confirmed contacts can have a local draft. Edits stay on the page. Career Agent never sends messages.
 
