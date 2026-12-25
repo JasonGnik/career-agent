@@ -356,6 +356,9 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
     # Some prompts only load matches after typing. Obtain the candidate's search term
     # using the same policies, then resolve it again against the actually offered choices.
     hint = answer_for(field.model_copy(update={'type':'text'})).value
+    # An empty skill search has no choices to inspect. Opening it can cover the upload control.
+    if not field.required and field.name == 'formField-skills' and not hint:
+        return Answer(reason='No skill search term was provided.')
     # Keep a prefilled choice (e.g. Country, phone code) unless policy asks for a different value.
     current = observed(control.first, field)
     strict = (normalize(field.section).startswith('application question') or eligibility_question(field)
@@ -622,6 +625,30 @@ def write_control(control, field, answer, paths, hashes, *, originals):
         control.blur()
 
 
+def workday_contract_draft(field, job, profile, cfg):
+    """When a form offers several pay periods, give the unit with the figure."""
+    from .deck_answers import salary_answer
+
+    if (field.type != 'textarea' or not field.required or field.description or field.placeholder
+            or not (profile.get('answer_preferences') or {}).get('draft_unverified')):
+        return None
+    label = normalize(field.label).rstrip('?')
+    if label == ('are you open to a short-term contract role? if yes, '
+                 'what duration of contract are you comfortable with'):
+        durations = set(re.findall(r'\b([1-9]\d?)[ -]month[ -]contract\b', normalize(job.get('title') or '')))
+        if len(durations) == 1:
+            return Answer(value=f"Yes, I'm open to the {durations.pop()}-month term in the posting.",
+                          source='review draft', needs_review=True,
+                          reason='Check your availability for the advertised contract length.')
+    if (label == 'what is your desired gross (before tax) annual salary or hourly/monthly rate, '
+                 'as applicable in your country' and profile.get('answer_preferences', {}).get('accept_compensation')):
+        annual = salary_answer(field, 'desired annual salary', job, cfg)
+        if annual.value and annual.value.isdigit() and (unit := re.search(r'\((USD|EUR|GBP|CAD|AUD|NZD)\)$', annual.reason)):
+            return Answer(value=f'{unit[1]} {int(annual.value):,} gross per year', source='salary proposal',
+                          needs_review=True, reason='Check the annual amount and payment period. ' + annual.reason)
+    return None
+
+
 def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder, placeholders, *,
               originals, written, letter_path=None, letter_policy=None):
     job = card['job']
@@ -706,6 +733,10 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
                 return answer
             return field_answer(field, answer, step, profile, cfg, facts, authorized=True)
         resolved = {f.id: resolve_field(f) for f in batch}
+        if normalize(step).startswith('application question'):
+            for field in batch:
+                if not resolved[field.id].value and (proposal := workday_contract_draft(field, job, profile, cfg)):
+                    resolved[field.id] = proposal
         date_text, date_parts = complete_date_text(batch, resolved) if _self_identify_step(step) else (None, [])
         date_ids = set()
         if date_text and write_complete_date(page, date_text):
