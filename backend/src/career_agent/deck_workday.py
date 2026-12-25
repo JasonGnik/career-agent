@@ -525,6 +525,12 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
                             card = await_answer(page, step, card, pending, {key:answers[key] for key in gap_ids})
                             require_dispatch(store, scope, card)
                             candidate_answers.update(gap_ids)
+                        if step.casefold().startswith('application question'):
+                            # These fields are visible only after the preceding wizard pages are saved.
+                            result.setdefault('workday_questions', {}).update({
+                                f.id: f.model_dump() for f in fields
+                                if not f.file_upload and f.type not in ('hidden', 'unsupported')
+                            })
                         for row in rows:
                             row['candidate_answer'] = step + '/' + row['id'] in candidate_answers
                             row['id'] = f"{number}/{row['id']}"
