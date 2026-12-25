@@ -16,7 +16,7 @@ def stop(reason):
     raise ValueError(reason)
 
 
-@pytest.mark.parametrize('case', ['match', 'duplicate', 'stale', 'different', 'sms'])
+@pytest.mark.parametrize('case', ['match', 'composite', 'othercity', 'duplicate', 'stale', 'different', 'sms'])
 def test_verify_address_before_next(browser, case):
     page = browser.new_page()
     page.set_content('''
@@ -33,6 +33,9 @@ def test_verify_address_before_next(browser, case):
           document.querySelector('ul').remove()
         }</script>
     ''')
+    if case in ('composite', 'othercity'):
+        place = 'Example' if case == 'composite' else 'Elsewhere'
+        page.locator('li').evaluate('(e,place)=>e.textContent="12345, " + place + ", NY"', place)
     if case == 'duplicate':
         page.evaluate("document.querySelector('ul').insertAdjacentHTML('beforeend','<li role=option>12345</li>')")
     if case == 'stale':
@@ -52,11 +55,11 @@ def test_verify_address_before_next(browser, case):
 
     flow = SimpleNamespace(page=page, profile=profile, draft=draft, stop=stop, challenge=lambda:None,
                            report=lambda fields,draft,rows:checked.extend(rows))
-    if case == 'match':
+    if case in ('match', 'composite'):
         contact(flow)
         assert len(checked) == 9 and all(r['status']=='filled' for r in checked)
     else:
-        reason = dict(duplicate='unique', stale='county', different='signed-in', sms='SMS')
+        reason = dict(othercity='unique', duplicate='unique', stale='county', different='signed-in', sms='SMS')
         with pytest.raises(ValueError, match=reason[case]):
             contact(flow)
         assert not checked

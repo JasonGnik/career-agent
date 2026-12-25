@@ -46,6 +46,12 @@ def choose(flow, key, expected):
         flow.stop(f'Oracle did not offer a matching {label}. Check the saved address.')
     page.wait_for_timeout(500)
     wanted = options.filter(has_text=re.compile(r'^\s*' + re.escape(expected) + r'\s*$', re.I))
+    if key == 'postal_code' and wanted.count() == 0:
+        # Composite results must confirm all three address components. A
+        # partial ZIP or another city in the same ZIP is insufficient.
+        wanted = options
+        for part in (expected, flow.profile['city'], flow.profile['state']):
+            wanted = wanted.filter(has_text=re.compile(r'(?<![\w-])' + re.escape(part) + r'(?![\w-])', re.I))
     if wanted.count() != 1 or page.locator('[role=combobox][aria-expanded=true]:visible').count() > 1:
         flow.stop(f'Check the {label} shown by Oracle. There is no unique matching option.')
     wanted.click(timeout=4000)
