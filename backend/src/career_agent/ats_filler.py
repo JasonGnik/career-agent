@@ -201,7 +201,7 @@ def _controls(page: Page, form: ApplicationForm, field: FormField) -> Locator:
 
 
 def _kind(controls: Locator) -> str:
-    kinds = controls.evaluate_all("els=>els.map(e=>e.matches('button[data-option]')?'choice':e.type)")
+    kinds = controls.evaluate_all("els=>els.map(e=>e.matches('button[data-option]')?'choice':e.type || e.role)")
     if len(set(kinds)) != 1 or (len(kinds) != 1 and kinds[0] not in ('choice', 'radio', 'checkbox')):
         raise SelectorMissing('Ambiguous form control.')
     return kinds[0]
@@ -313,6 +313,8 @@ def select_lever_location(page, control, value):
 
 
 def _read(controls: Locator, kind: str, field=None):
+    if kind == 'combobox':
+        return controls.evaluate("e=>e.getAttribute('aria-expanded') === 'false' ? e.innerText.trim() : ''")
     if field and ashby_education_part(field) == 'school':
         return controls.evaluate("e=>e.value === e.__careerSelectedSchool ? e.value : ''")
     if field and field.name == 'location' and lever_location(controls):
@@ -496,10 +498,18 @@ def _set(page: Page, controls: Locator, kind: str, field: FormField, value: str 
         labels = [next((o.label for o in field.options if o.value == v), v) for v in values]
         expected = labels if field.type == 'multi_select' else labels[0]
         for label in labels:
-            controls.click(timeout=5000)
-            if controls.is_editable():
+            if field.raw_type == 'combobox' and controls.get_attribute('data-career-field'):
+                if controls.get_attribute('aria-expanded') != 'true':
+                    controls.press('Alt+ArrowDown')
+            else:
+                controls.click(timeout=5000)
+            if kind != 'combobox' and controls.is_editable():
                 controls.fill(label, timeout=5000)
             controlled = controls.get_attribute('aria-controls')
+            if kind == 'combobox' and not controlled:
+                controlled = controls.get_attribute('aria-owns')
+                if not controlled:
+                    raise ValueError('The dropdown lost its list of choices.')
             scope = page.locator(_attr('id', controlled)) if controlled else page
             option_label = re.compile(r'^' + re.escape(label) + r'\s*\+\d+$') if field.raw_type == 'phone_country' else label
             option = scope.get_by_role('option', name=option_label, exact=True)

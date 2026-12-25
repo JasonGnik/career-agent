@@ -240,6 +240,12 @@ def submission_identity(url):
 
 
 def retryable_card(card, tracked):
+    if card['status'] == 'unsupported':
+        posting = parse_deck_posting(card['job'].get('employer_url'))
+        return bool(posting and uses_dom(posting.ats) and not card.get('offline')
+                    and tracked.get('status') in (None, 'unsupported')
+                    and not any(row.get(key) for row in (card, tracked)
+                                for key in ('accepted_at', 'authorized_submit', 'submit_clicked', 'submitted_at')))
     return (card['status'] == 'needs_manual' and not card.get('submit_clicked') and not tracked.get('submitted_at')
             and tracked.get('status') in (None, 'needs_manual')
             and (not card.get('accepted_at') and not card.get('authorized_submit')
@@ -488,6 +494,14 @@ def save_pdf(store, content, name='cover-letter.pdf'):
     temp.write_bytes(content)
     temp.replace(path)
     return str(path)
+
+
+def eligibility_handoffs(form, answers):
+    if not uses_dom(form.ats):
+        return []
+    return [field.id for field in form.fields if field.required and
+            (field.type in ('single_select', 'multi_select') or field.raw_type in ('combobox', 'listbox')) and
+            not answers[field.id]['value'] and eligibility_question(field)]
 
 
 def missing(form, answers):
@@ -1526,7 +1540,9 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         approving = action == 'accept' or waiting
         blanks = missing(form, answers)
         if action == 'accept' and blanks and (live or draft_only or not anyway):
-            raise ValueError('Complete required fields or explicitly accept anyway.')
+            unresolved = eligibility_handoffs(form, answers)
+            if automatic or any(key not in unresolved for group in blanks for key in group):
+                raise ValueError('Complete required fields or explicitly accept anyway.')
         company = card['job']['company']
         country = eligibility_country(form, card['job'])
         country_fields = selected_sponsorship_fields(form)
@@ -1959,6 +1975,11 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
                         'Answer drafting is off: the model is not configured. Enter your own answer.')).model_dump()
             complete_review(form, card, job, candidate(), applied)
             card['missing'] = missing(form, answers)
+            if handoffs := eligibility_handoffs(form, answers):
+                card['eligibility_handoffs'] = handoffs
+                for key in handoffs:
+                    answers[key].update(needs_review=True, reason=(
+                        'Your profile does not establish which option applies. We left this blank for you to check.'))
             if form.ats != 'workday':
                 card['status'] = 'needs_you' if card['missing'] else 'ready'
             letter_ids = [f['id'] for f in form_to_review['fields'] if writable_letter(FormField.model_validate(f))]
@@ -2090,6 +2111,8 @@ def deck(store, scope, search_id=DEFAULT_SEARCH):
                                                'can_prepare_workday', 'captcha', 'retry_at')}
         if card['id'] not in attempts and retryable_card(card, record):
             item['can_retry_preparation'] = True
+            if card['status'] == 'unsupported':
+                item['reason'] = 'Retry preparation to check this posting for application questions.'
         if search_id != DEFAULT_SEARCH:
             item['search_id'] = search_id
         item['job'] = {key: card['job'].get(key) for key in ('company', 'title', 'url', 'employer_url', 'ats', 'web_fill_supported')}

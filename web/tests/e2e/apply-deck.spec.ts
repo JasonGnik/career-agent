@@ -393,6 +393,48 @@ test('saving answers keeps the current card open with its updated questions', as
   await expect(article.getByRole('button',{name:'Yes — Apply',exact:true})).toBeDisabled();
 });
 
+test('Apply approves flagged drafts and leaves unproven eligibility choices blank', async ({page}) => {
+  const card: Card = {
+    finder_id:9, version:3, status:'needs_you', reason:'',
+    job:{company:'Studio', title:'Engineer', location:'Remote', url:'https://careers.example.org/jobs/9', web_fill_supported:true},
+    form:{fields:[
+      {id:'visa', label:'Visa status', type:'single_select', required:true, options:[{value:'h1',label:'H-1B'}]},
+      {id:'why', label:'Why this role?', type:'textarea', required:true, options:[]},
+    ]},
+    answers:{
+      visa:{source:'', value:null, needs_review:true, reason:''},
+      why:{source:'review draft', value:'I build tools.', needs_review:true, reason:''},
+    },
+    eligibility_handoffs:['visa'], review_question_ids:['visa','why'], review_snapshot:'original',
+  };
+  await page.route('**/api/apply-deck', r => r.fulfill({json:{cards:[card], counts:{}, submit_enabled:true}}));
+  const decisions: unknown[] = [];
+  await page.route('**/api/apply-deck/9/decision', r => {
+    decisions.push(r.request().postDataJSON());
+    return r.fulfill({json:{}});
+  });
+  await page.goto('/apply');
+  const notice = page.getByText(/We left eligibility choices blank/);
+  await expect(notice).toBeVisible();
+  await page.getByRole('button', {name:'Needs review · 2'}).click();
+  const visa = page.getByLabel('Visa status');
+  await expect(visa).toHaveValue('');
+  await expect(page.getByText('Eligibility · Needs review')).toBeVisible();
+  await visa.selectOption('h1');
+  await expect(notice).toBeHidden();
+  await visa.selectOption('');
+  await expect(notice).toBeVisible();
+  const why = page.getByLabel('Why this role?');
+  const apply = page.getByRole('button', {name:'Yes — Apply', exact:true});
+  await why.fill('');
+  await expect(apply).toBeDisabled();
+  await why.fill('I build tools.');
+  await apply.click();
+  await expect.poll(() => decisions).toEqual([expect.objectContaining({
+    action:'accept', anyway:false, reviewed_snapshot:'original', reviewed_answers:{visa:null, why:'I build tools.'},
+  })]);
+});
+
 test('all clearance choices are visible and only selected options are saved', async ({page}) => {
   const labels = ['Top Secret SCI with Polygraph', 'Top Secret SCI', 'Top Secret', 'Secret',
     'Confidential', 'Public Trust', 'Expired', 'Never held a clearance'];

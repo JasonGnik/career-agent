@@ -28,7 +28,7 @@ def employer(monkeypatch):
         def serve(route):
             state['requests'].append((route.request.method, route.request.url))
             documents = {URL: '<a href="/positions/39/apply">Apply now</a>', URL + '/apply': state['html']}
-            route.fulfill(content_type='text/html', body=documents[route.request.url])
+            route.fulfill(content_type='text/html; charset=utf-8', body=documents[route.request.url])
 
         context.route('**/*', serve)
         return browser, context
@@ -107,3 +107,123 @@ def test_review_apply_approves_the_displayed_card_once(employer, tmp_path):
     assert result['status'] == 'dry_run_filled', result.get('reason')
     assert result['readback'][-1]['value'] == ['email']
     assert not result['submit_clicked']
+
+
+def test_eligibility_list_is_never_guessed_or_silently_blocked(employer, tmp_path):
+    from career_agent import apply_deck as deck
+    from career_agent.deck_offline import seed
+    from career_agent.finder.backlog import Backlog
+    from career_agent.store import Store
+
+    employer['html'] = """<form id=application>
+        <label>Email<input type=email required></label>
+        <label>Which security clearance do you hold?<select required>
+          <option value="">Choose</option><option>Secret</option><option>Top Secret</option>
+        </select></label><button>Submit application</button></form>"""
+    store = Store(tmp_path / 'deck-offline')
+    scope = 'local-candidate'
+    Backlog(store, scope)
+    seed(store, scope)
+    with store.db() as db:
+        db.execute("UPDATE finder_jobs SET posting=json_set(posting,'$.url',?)", (URL,))
+    deck.enqueue_prep(store, scope, 1)
+    deck.execute_deck(store, store.claim())
+    review = deck.cache_prepared_review(store, scope, 1)
+    key, = review['eligibility_handoffs']
+    answer = review['answers'][key]
+    assert not answer['value'] and answer['needs_review'] and 'left this blank' in answer['reason']
+    reviewed = {k: review['answers'][k]['value'] for k in review['review_question_ids']}
+    accepted = deck.decide(store, scope, 1, action='accept', version=review['version'],
+                           reviewed_snapshot=review['review_snapshot'], reviewed_answers=reviewed)
+    assert accepted['accepted_at'] and not accepted['authorized_submit']
+    result = deck.execute_deck(store, store.claim())
+    assert result['status'] == 'needs_manual' and 'security clearance' in result['reason']
+    assert result['readback'][0]['status'] == 'filled'
+    assert result['readback'][1]['status'] == 'unverified'
+    assert not result['submit_clicked']
+
+
+def test_lazy_menu_proves_selected_label_without_guessing(employer, tmp_path):
+    employer['html'] = """<form id=application>
+        <input readonly role=combobox aria-label=Shift aria-controls=shift aria-expanded=false
+            onkeydown="if(event.key==='ArrowDown') shift.hidden=false" onblur="shift.hidden=true">
+        <div role=listbox id=shift hidden onmousedown="event.preventDefault()">
+            <div role=option onclick="document.querySelector('input').value='Day';shift.hidden=true">Day</div>
+            <div role=option onclick="document.querySelector('input').value='Night';shift.hidden=true">Night</div>
+        </div>
+        <button>Submit application</button></form>"""
+    form = read_deck_form(parse_deck_posting(URL))
+    field, = form.fields
+    assert [o.label for o in field.options] == ['Day', 'Night']
+    draft = Draft(answers={field.id: dict(value='Night')}, **coverage(form.fields, {field.id}))
+    result = deck_browser.fill_approved(form, draft, {}, {}, 'Test', tmp_path / 'page.png')
+    assert result['status'] == 'dry_run_filled', result
+    assert result['readback'][0]['value'] == 'Night'
+
+
+@pytest.mark.parametrize('next_type, extra, expected', [
+    ('button', '', 'dry_run_filled'),
+    ('submit', '', 'needs_manual'),
+    ('button', "this.form.append(document.createElement('input'))", 'needs_manual'),
+])
+def test_next_is_distinct_from_a_submit_action(employer, tmp_path, next_type, extra, expected):
+    employer['html'] = f"""<form id=application>
+        <label>Email<input type=email required></label>
+        <button type={next_type} onclick="send.hidden=false; this.hidden=true; {extra}">Next →</button>
+        <button id=send type=submit hidden onclick="document.body.textContent='sent'">Send application</button>
+    </form>"""
+    form = read_deck_form(parse_deck_posting(URL))
+    key = form.fields[0].id
+    draft = Draft(answers={key: dict(value='test@example.org')}, **coverage(form.fields, {key}))
+    result = deck_browser.fill_approved(form, draft, {}, {}, 'Test', tmp_path / 'page.png')
+    assert result['status'] == expected, result
+    assert not result['submit_clicked']
+
+
+def test_unsupported_card_can_be_prepared_again_without_a_prior_attempt(employer, tmp_path):
+    from career_agent import apply_deck as deck
+    from career_agent.deck_offline import seed
+    from career_agent.finder.backlog import Backlog
+    from career_agent.store import Store
+
+    store = Store(tmp_path / 'deck-offline')
+    scope = 'local-candidate'
+    Backlog(store, scope)
+    seed(store, scope)
+    with store.db() as db:
+        db.execute("UPDATE finder_jobs SET posting=json_set(posting,'$.url',?)", (URL,))
+    deck.enqueue_prep(store, scope, 1)
+    ready = deck.execute_deck(store, store.claim())
+    old = dict(ready, status='unsupported', reason='Manual')
+    for key in ('answers', 'form'):
+        old.pop(key)
+    assert deck.retryable_card(old, {})
+    assert not deck.retryable_card(old, {'submitted_at': 'yesterday'})
+    assert not deck.retryable_card(dict(old, accepted_at='yesterday'), {})
+    store.put(scope, deck.KIND, deck.app_id(1), old)
+    store.remove(scope, 'application', deck.app_id(1))
+    deck.enqueue_prep(store, scope, 1, from_review=True, retry=True)
+    with pytest.raises(ValueError):
+        deck.enqueue_prep(store, scope, 1, from_review=True, retry=True)
+    card = deck.execute_deck(store, store.claim())
+    assert card['form']['ats'] == 'custom' and not card.get('accepted_at')
+
+
+def test_owned_listbox_reads_closed_label(employer, tmp_path):
+    employer['html'] = """<form id=application>
+        <div role=combobox tabindex=0 aria-label=Shift aria-owns=shift aria-expanded=false
+            onkeydown="shift.hidden=event.key!=='ArrowDown'; this.ariaExpanded=String(!shift.hidden)">
+            <span id=chosen>--</span>
+            <div role=listbox id=shift hidden onclick="chosen.textContent=event.target.textContent;
+                  shift.hidden=true;this.parentNode.ariaExpanded='false'">
+                <div role=option>--</div><div role=option>Day</div><div role=option>Night</div>
+            </div>
+        </div>
+        <button>Submit application</button></form>"""
+    form = read_deck_form(parse_deck_posting(URL))
+    field, = form.fields
+    assert [o.label for o in field.options] == ['Day', 'Night']
+    draft = Draft(answers={field.id: dict(value='Night')}, **coverage(form.fields, {field.id}))
+    result = deck_browser.fill_approved(form, draft, {}, {}, 'Test', tmp_path / 'page.png')
+    assert result['status'] == 'dry_run_filled', result
+    assert result['readback'][0]['value'] == 'Night'
