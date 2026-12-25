@@ -67,6 +67,11 @@ export type PipelineItem = Pick<Card, 'draft_pending' | 'status' | 'missing_labe
 export const pipelineGroups = ['To review', 'Fill in progress', 'Approved, filled as a dry run (not submitted)',
   'Needs attention / manual', 'Skipped', 'Submission unconfirmed', 'Submitted'] as const;
 
+export function incompleteCheck(item: PipelineItem) {
+  return item.status === 'needs_manual' && (item.captcha === 'image_challenge' ||
+    item.reason?.includes('CAREER_WORKDAY_XVFB') || item.reason?.includes('CAREER_BROWSER_HEADED'));
+}
+
 export function pipelineStage(item: PipelineItem): {group: typeof pipelineGroups[number]; status: string} | undefined {
   const {status, job} = item;
   if (status === 'closed') return {group: 'Skipped', status: 'Posting closed'};
@@ -81,7 +86,7 @@ export function pipelineStage(item: PipelineItem): {group: typeof pipelineGroups
   if (status === 'filling') return {group: 'Fill in progress', status: 'Approved · fill in progress'};
   if (status === 'captcha_pending') return {group: 'Needs attention / manual', status: 'Security check needed'};
   if (status === 'awaiting_verification') return {group: 'Needs attention / manual', status: 'Workday verification required'};
-  if (status === 'needs_manual' && item.captcha === 'image_challenge') {
+  if (incompleteCheck(item)) {
     return {group: 'Needs attention / manual', status: 'Security check incomplete'};
   }
   if (status === 'verification_pending' && boardName(job) === 'Greenhouse') {
@@ -159,7 +164,7 @@ export function followUpStep(item: PipelineItem) {
     return 'Check your email for a submission receipt before continuing on Greenhouse.';
   }
   if (item.status === 'verification_pending') return 'Check the employer’s confirmation before taking further action.';
-  if (item.status === 'needs_manual' && item.captcha === 'image_challenge') {
+  if (incompleteCheck(item)) {
     return item.reason && !item.reason.includes('CAREER_') ? item.reason
       : 'The security check stopped. Check for a receipt before trying again.';
   }

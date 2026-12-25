@@ -479,6 +479,23 @@ test('a prepared Greenhouse card shows every review question and the decision in
   expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(900);
 });
 
+test('review activity follows a security check and explains older failures', async ({page}) => {
+  const job = {title:'Engineer', company:'Sample Studio', ats:'workday'};
+  let status = 'captcha_pending';
+  await page.route(/\/api\/apply-deck(?:\?|$)/, route => route.fulfill({json:{cards:[], pipeline:[
+    {id:'pending', status, job},
+    {id:'older', status:'needs_manual', job, reason:'Workday requires a CAPTCHA. Retry with CAREER_WORKDAY_XVFB=1.'},
+  ]}}));
+  await page.goto('/apply/activity');
+  await expect(page.getByText(/Security check needed/)).toBeVisible();
+  await page.getByText(/Security check incomplete/).click();
+  await expect(page.getByText(/receipt before trying again/)).toBeVisible();
+  await expect(page.getByText(/CAREER_/)).toHaveCount(0);
+  status = 'submitted';
+  await expect(page.getByRole('heading', {name:'Submitted (1)'})).toBeVisible();
+  await expect(page.getByText(/Security check needed/)).toHaveCount(0);
+});
+
 test('review activity separates dry runs, unconfirmed attempts and confirmed submissions', async ({page}) => {
   let submitted = false;
   const uncertain = {id:'uncertain', status:'submission_unconfirmed',

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { api, accountUrl } from '../api';
 import { useAnswerPreparation } from './answer-preparation';
-import { boardName, followUpStep, formatManualAnswers, pipelineGroups, pipelineStage, postingLink, type PipelineItem } from './state';
+import { boardName, followUpStep, formatManualAnswers, incompleteCheck, pipelineGroups, pipelineStage, postingLink, type PipelineItem } from './state';
 
 type Materials = {letter: string; answers: Record<string, string>};
 
@@ -96,7 +96,7 @@ function PipelineRow({item, status, manual, retry, review}: {
       {(manual || unconfirmed) && <small className="manual-step">{followUpStep(item)}</small>}</summary>
     {canReview && <p>Review the questions and proposed answers.</p>}
     {canReview && review && <button className="finder-new" onClick={() => review(id, item.search_id)}>Open review card</button>}
-    {item.reason && !verifying && !item.can_retry_preparation && <p>{item.reason}</p>}
+    {item.reason && !verifying && !incompleteCheck(item) && !item.can_retry_preparation && <p>{item.reason}</p>}
     {!!item.missing_labels?.length && <><h4>Missing required answers</h4>
       <ul>{item.missing_labels.map((group, index) => <li key={index}>{group.join(' or ')}</li>)}</ul></>}
     {url && !unconfirmed && item.status !== 'captcha_pending' && <p><a href={url.href} target="_blank" rel="noreferrer">Open job posting</a></p>}
