@@ -406,7 +406,8 @@ test('all clearance choices are visible and only selected options are saved', as
   await page.route('**/api/apply-deck/1/decision', r => r.fulfill({json:{}}));
   await page.goto('/apply');
   await expect(page.getByText(warning)).toBeVisible();
-  await page.getByRole('button', {name:/Needs review · 1/}).click();
+  await expect(page.getByText('Needs review. The employer requires an answer to “Security clearance”.')).toBeVisible();
+  await page.getByRole('button', {name:'Yes — Dry run', exact:true}).click();
   const choices = page.getByRole('group', {name:'Security clearance'});
   await expect(choices.getByRole('checkbox')).toHaveCount(labels.length);
   await expect(choices.getByRole('checkbox', {checked:true})).toHaveCount(0);

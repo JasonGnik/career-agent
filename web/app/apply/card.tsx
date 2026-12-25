@@ -68,9 +68,12 @@ export function AnswerInput({field, value, change, upload, filename}: {
   return <input type={field.type === 'phone' ? 'tel' : ['number','email','url'].includes(field.type) ? field.type : 'text'} {...props}/>;
 }
 
-function AnswerNotes({answer, changed, file}: {answer?: Answer; changed: boolean; file: boolean}) {
+function AnswerNotes({answer, changed, file, choice}: {choice: boolean; answer?: Answer; changed: boolean; file: boolean}) {
   const reason = answer?.reason === 'No matching candidate fact or saved answer.' ? '' : answer?.reason;
   if (file && !changed && (!answer?.value || answer.value === 'writing_sample' || answer.value === 'work_sample')) {
+    return <p className="graphite-detail">{reason}</p>;
+  }
+  if (choice && !changed && !hasValue(answer?.value) && answer?.needs_review && reason) {
     return <p className="graphite-detail">{reason}</p>;
   }
   const reviewReason = ['choice proposal', 'export status proposal', 'export follow-up proposal',
@@ -214,7 +217,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     if (preparation === 'complete') void refresh();
   }, [preparation, refresh]);
   const canApprove = !busy && !requiresLive && (!preparingAnswers || panel === 'answers') &&
-    (!panel || !summary.missing.length);
+    (!summary.missing.length || !panel || panel === 'posting' || isLetter);
   function approve() {
     setSkipping(false);
     if (summary.missing.length) {
@@ -276,6 +279,9 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     }}>
     <DossierHeader job={card.job}/>
     {dealbreakers?.map(flag => <p className="review-note" key={flag}>{flag}</p>)}
+    {!preparingAnswers && summary.missing.length > 0 && <p className="review-note" role="status">
+      Needs review. The employer requires an answer to “{summary.missing[0].label || summary.missing[0].id}”.
+    </p>}
     {preparingAnswers && <p className="review-note" role="status">Preparing application answers…</p>}
     {preparation === 'failed' && <p className="review-note" role="alert">Answers couldn’t be prepared. You can enter them now.</p>}
     {waiting && <p className="review-note">Your application tab is open. Answer here to continue.</p>}
@@ -325,7 +331,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
                 fieldId={field.id} notes={String(edits[field.id] ?? '')} onBusy={setFactBusy}
                 onChange={text => change(field.id, text)}/>}
             </fieldset>}
-            <AnswerNotes file={field.type === 'file'} answer={card.answers?.[field.id]} changed={Object.hasOwn(edits, field.id)}/>
+            <AnswerNotes choice={field.type === 'boolean' || !!field.options.length} file={field.type === 'file'}
+              answer={card.answers?.[field.id]} changed={Object.hasOwn(edits, field.id)}/>
           </div>)}
         </div> : <div className="graphite-question"><h2>No questions need your answer</h2></div>}
         <aside className="graphite-tools" aria-label="Application actions">
