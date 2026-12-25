@@ -12,7 +12,7 @@ from career_agent.ats_schema import ApplicationForm, FormField, coverage
 
 @pytest.fixture
 def dry_run(tmp_path, monkeypatch):
-    def run(ats, markup, fields, values, url='https://example.invalid/application'):
+    def run(ats, markup, fields, values, url='https://example.invalid/application', *, sources=None):
         def open_browser(pw, *, live):
             assert not live
             browser = pw.chromium.launch(headless=True)
@@ -24,7 +24,8 @@ def dry_run(tmp_path, monkeypatch):
         monkeypatch.setattr(deck_browser, 'open_browser', open_browser)
         form = ApplicationForm(ats=ats, board='example', job_id='1', title='Engineer',
                                apply_url=url, source_url='', fields=fields)
-        draft = Draft(answers={f.id: {'value': values.get(f.id), 'source': 'job_answer'} for f in fields}, **coverage(fields, set(values)))
+        answers = {f.id: dict(value=values.get(f.id), source=(sources or {}).get(f.id, 'job_answer')) for f in fields}
+        draft = Draft(answers=answers, **coverage(fields, set(values)))
         result = deck_browser.fill_approved(form, draft, {}, {}, 'Example', tmp_path/'proof.png')
         assert not result['submit_clicked']
         return result
@@ -71,6 +72,40 @@ def test_hosted_ashby_verifies_local_file_and_named_survey_choice(dry_run):
     attachment, choice = result['readback']
     assert attachment['sha256'] and attachment['value'] == ['dry-run-resume.pdf']
     assert choice['value'] == ['decline']
+
+
+def test_approved_ashby_custom_survey_reads_back_opaque_values_and_skips_optional_blanks(dry_run):
+    age = FormField(id='age', name='age', label='Age', survey=True, required=False,
+                    type='single_select', raw_type='ValueSelect',
+                    options=[dict(value='age_30_to_39', label='30-39'), dict(value='other', label='Other')])
+    groups = FormField(id='groups', name='groups', label='Communities', survey=True, required=False,
+                       type='multi_select', raw_type='MultiValueSelect',
+                       options=[dict(value='other', label='Other'), dict(value='skip', label='Prefer not to answer')])
+    blank = age.model_copy(update={'id': 'other', 'name': 'other'})
+    markup = """
+        <label><input type=radio name=age>Other</label>
+        <label><input type=radio name=age>30-39</label>
+        <label><input type=checkbox name=groups>Other</label>
+        <label><input type=checkbox name=groups>Prefer not to answer</label>
+        <label><input type=radio name=other>Other</label>"""
+    result = dry_run('ashby', markup, [age, groups, blank], {'age': 'age_30_to_39', 'groups': ['skip']},
+                     sources={'groups': 'review draft'})
+    assert result['status'] == 'dry_run_filled'
+    assert [(r['status'], r['value']) for r in result['readback']] == [
+        ('filled', ['age_30_to_39']), ('filled', ['skip']), ('intentionally blank', [])]
+
+
+@pytest.mark.parametrize('required, value, checked', [(True, None, ''), (False, None, 'checked'), (False, 'skip', '')])
+def test_ashby_survey_rejects_required_blanks_and_different_answers(dry_run, required, value, checked):
+    field = FormField(id='group', name='group', label='Group', survey=True, required=required,
+                      type='single_select', raw_type='ValueSelect',
+                      options=[dict(value='other', label='Other'), dict(value='skip', label='Decline')])
+    markup = f"""
+        <label><input type=radio name=group {checked}>Other</label>
+        <label><input type=radio name=group onchange="document.querySelector('input').checked=true">Decline</label>"""
+    result = dry_run('ashby', markup, [field], {'group': value} if value else {})
+    assert result['status'] == 'needs_manual'
+    assert result['readback'][0]['status'] == ('blank' if required else 'mismatch')
 
 
 @pytest.mark.parametrize('host', ['jobs.lever.co', 'jobs.eu.lever.co'])
