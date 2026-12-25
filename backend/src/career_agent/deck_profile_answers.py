@@ -144,7 +144,38 @@ def reconcile_ashby_education(form, answers, rows, *, edits=(), previous_school=
             answers[key] = Answer(needs_review=False, reason='The selected school is marked as current.').model_dump()
 
 
+def doctoral_graduation(rows):
+    degrees = []
+    doctorates = []
+    for record in education_records(rows).values():
+        if len(record.get('degree', [])) != 1 or len(record.get('dates', [])) != 1:
+            return None
+        degree, dates = record['degree'][0], record['dates'][0]
+        if not isinstance(degree['value'], str) or not isinstance(dates['value'], str):
+            return None
+        degrees.extend([degree, dates])
+        if re.match(r'(?:ph\.?d|doctor of philosophy|doctorate)\b', degree['value'], re.I):
+            if not education_month(dates['value']):
+                return None
+            doctorates.append((degree, dates))
+        elif not (re.match(r'(?:bachelor|master|associate|b\.?[as]|m\.?[as]|mba|bsc)\b', degree['value'], re.I)
+                  and completed_date(dates['value'])):
+            return None
+    if len(doctorates) == 1:
+        degree, dates = doctorates[0]
+        return Answer(value=dates['value'], source='profile.education', needs_review=True,
+                      reason='Confirm your PhD graduation date.', evidence=evidence_rows([degree, dates]))
+    if degrees and not doctorates:
+        return Answer(value='N/A', source='profile.education', needs_review=True,
+                      reason='Your education history only lists completed degrees below a doctorate. Are you pursuing a PhD now?',
+                      evidence=evidence_rows(degrees))
+
+
 def education_answer(field, question, rows):
+    if field.type in ('text', 'textarea') and re.fullmatch(
+            r'(?:when|what) is your (?:target|expected|anticipated) graduation date for (?:your )?(?:ph\.?d|doctorate)',
+            question):
+        return doctoral_graduation(rows)
     if re.match(r'which (?:university|college|school) are you currently attending or did you last attend\?', question):
         question = 'school'
     key = next((key for key, pattern in EDUCATION_PROMPTS.items() if re.fullmatch(pattern, question)), None)
