@@ -44,3 +44,15 @@ def test_review_and_verify_demographic_consent(store):
         assert fill_fields(page, schema, draft, {})['missing_required'] == [[consent.id]]
         assert not page.locator('input').is_checked()
         browser.close()
+
+
+def test_hosted_survey_can_disable_the_separate_consent_control():
+    from career_agent.deck_greenhouse import supplement
+
+    schema = form(demographic_data_consent_applies=True, requires_consent=False,
+                  requires_processing_consent=False, requires_retention_consent=False)
+    markup = '<script>{"demographic_data_consent_applies":true,"single_purpose_consent":false}</script>'
+    assert len(supplement(schema, markup).fields) == 1
+    assert len(supplement(schema, markup.replace(':false', ':true')).fields) == 2
+    checkbox = f'<input type="checkbox" id="{schema.fields[-1].control_id}">'
+    assert len(supplement(schema, markup + f'<form id="application-form">{checkbox}</form>').fields) == 2

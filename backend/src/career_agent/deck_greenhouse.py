@@ -7,7 +7,7 @@ from .ats_drafting import Answer
 from .ats_education import main_label
 from .ats_forms import read_form
 from .ats_lever import FormHTML
-from .ats_schema import FormField, Option, uses_dom
+from .ats_schema import GREENHOUSE_DEMOGRAPHIC_CONSENT, FormField, Option, uses_dom
 from .profile_projection import country_name
 from .deck_profile_answers import education_month, estimated_enrollment
 
@@ -69,6 +69,12 @@ def supplement(form, markup):
     fields = []
     for field in form.fields:
         node = next((controls[key] for key in (field.control_id, field.id, field.name) if key in controls), None)
+        if field.name == GREENHOUSE_DEMOGRAPHIC_CONSENT and node is None:
+            # The public API omits the hosted flag that enables a separate checkbox.
+            flags = re.findall(r'"demographic_data_consent_applies"\s*:\s*true\s*,\s*'
+                               r'"single_purpose_consent"\s*:\s*(true|false)\b', markup)
+            if flags == ['false']:
+                continue
         if node is not None:
             details = hints(node)
             field = field.model_copy(update={key: value for key, value in details.items()
