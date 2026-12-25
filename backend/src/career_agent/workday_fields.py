@@ -200,12 +200,15 @@ def field_answer(f, answer, step, profile, cfg, facts, *, authorized=True):
     if policy := policy_answer(f, cfg):
         return policy
     if (key == 'candidateIsPreviousWorker' and normalize(step) == 'my information'
-            and not answer.value and not f.description and (profile.get('answer_preferences') or {}).get('draft_unverified')
-            and re.fullmatch(r"have you previously worked for our organization\? if so, please provide your last "
-                             r"manager['’]s name and if applicable what property/project you worked at\.", normalize(f.label))):
-        question = f.model_copy(update={'label': f.label.partition('?')[0] + '?'})
-        if history := previous_employer_answer(question, profile.get('_employer', ''), profile, cfg, facts):
-            return history.model_copy(update={'needs_review': True})
+            and not answer.value and not f.description and (profile.get('answer_preferences') or {}).get('draft_unverified')):
+        # The radio asks about prior work. Manager and property details are conditional follow-ups.
+        question, _, details = f.label.partition('?')
+        if re.fullmatch(r"if so, please provide your last manager['’]s name"
+                        r"(?:, your former work email address,)? and if applicable what property(?:/project)? "
+                        r"you worked at\.", normalize(details)):
+            prior_field = f.model_copy(update={'label': question + '?'})
+            if history := previous_employer_answer(prior_field, profile.get('_employer', ''), profile, cfg, facts):
+                return history.model_copy(update={'needs_review': True})
     if prior := previous_employer_answer(f, profile.get('_employer', ''), profile, cfg, facts):
         if (prior.value is None and answer.source == 'standard answer' and not answer.needs_review
                 and f.type == 'single_select' and answer.value):

@@ -1,3 +1,4 @@
+import pytest
 from playwright.sync_api import sync_playwright
 
 from career_agent.ats_drafting import Answer
@@ -36,11 +37,14 @@ def test_source_drafts_leaf_then_replays_only_that_board():
         browser.close()
 
 
-def test_previous_worker_with_conditional_manager_instructions():
+@pytest.mark.parametrize('details', [
+    "manager's name and if applicable what property/project you worked at.",
+    "manager’s name, your former work email address, and if applicable what property you worked at.",
+])
+def test_previous_worker_with_conditional_manager_instructions(details):
     field = FormField(id='prior', name='formField-candidateIsPreviousWorker', raw_type='radio',
                       type='single_select', required=True, options=[dict(label=s, value=s) for s in ('Yes', 'No')],
-                      label="Have you previously worked for our organization? If so, please provide your last "
-                            "manager's name and if applicable what property/project you worked at.")
+                      label="Have you previously worked for our organization? If so, please provide your last " + details)
     profile = dict(_employer='Example', answer_preferences=dict(draft_unverified=True))
     for companies, expected in [([], None), (['Other'], 'No'), (['Example'], 'Yes')]:
         cfg = ApplyProfile(previous_employers=companies, use_example_answers=False)
