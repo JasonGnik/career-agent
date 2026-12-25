@@ -23,9 +23,19 @@ def account_for(vault: Path, posting, email):
     host = posting.host
     ledger = vault / 'ledger.jsonl'
     with (vault / 'lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        entries = [json.loads(line) for line in ledger.read_text().splitlines() if line.strip()]
-        previous = [entry for entry in entries if entry['site'] == host]
+        def lookup():
+            entries = [json.loads(line) for line in ledger.read_text().splitlines() if line.strip()]
+            return [entry for entry in entries if entry['site'] == host]
+
+        # A saved password is read under its vault lock. Only registration and updates
+        # need to serialize with other tenants using the append-only ledger.
+        try:
+            previous = lookup()
+        except json.JSONDecodeError:
+            previous = []
+        if not previous or posting.ats == 'oracle':
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            previous = lookup()
         if len(previous) > 1 or previous and previous[0]['email'] != email:
             raise ValueError('Candidate identity conflict')
 
@@ -57,10 +67,15 @@ def account_for(vault: Path, posting, email):
             if not path or not Path(path).resolve().is_relative_to(vault):
                 raise ValueError('Account outside vault')
             account.path = Path(path).resolve()
-            if not account.status():
+            status = account.status()
+            if not status:
                 raise ValueError('Account missing from vault')
-            if account.status() == 'signed_in':
-                fcntl.flock(lock, fcntl.LOCK_UN)
+            # A resumed registration can still write recovery credentials.
+            if status != 'signed_in':
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                if lookup() != previous:
+                    raise ValueError('Candidate identity changed during sign-in')
+
         elif not previous:
             if account.status():
                 raise ValueError('Unreconciled account in vault')

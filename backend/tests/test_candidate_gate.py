@@ -75,3 +75,22 @@ def test_unsupported_list_returns_to_card_and_keeps_matching_edit(monkeypatch, t
     card.update(flow.gaps)
     card['answers']['license'].update(value='No', source='job_answer')
     assert flow.draft([field], 'Qualifications').answers['license'].value == 'No'
+
+
+def test_resumed_registration_holds_ledger_lock_before_recovery(tmp_path, monkeypatch):
+    import fcntl
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / 'evals/readiness'))
+    from candidate import account_for
+
+    (tmp_path / 'ledger.jsonl').touch()
+    posting = parse_deck_posting('https://example.taleo.net/careersection/ex/jobdetail.ftl?job=01')
+    with account_for(tmp_path, posting, EMAIL) as account:
+        account.fill_password([], creating=True)
+        account.mark('created')
+    with (tmp_path / 'lock').open('a') as lock:
+        with account_for(tmp_path, posting, EMAIL) as account:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            account.mark('signed_in')
+        with account_for(tmp_path, posting, EMAIL):
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

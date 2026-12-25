@@ -42,7 +42,7 @@ DOM_GUARD = r"""(() => {
     const label = [button.innerText, button.value, button.getAttribute('aria-label'),
                    button.id, button.className, button.getAttribute('data-qa')].join(' ');
     if (workday && (review() || /^create account$/i.test(text(button)))) return stop(event);
-    if (draftStep(button) || candidateStep(button)) return;
+    if (draftStep(button) || candidateStep(button) || (ACCOUNT_LOGIN)) return;
     if (workday && /^(apply|apply manually)$/i.test(text(button)) &&
         ['adventureButton','applyManually'].includes(button.dataset.automationId) &&
         !document.querySelector('form,[data-automation-id=applyFlowReviewPage]')) return;
@@ -182,7 +182,14 @@ def install(context, ats, log, origin=None, *, candidate=False):
                 options['max_redirects'] = 0
                 try:
                     response = fetch(**options)
-                except Error:
+                except Error as exc:
+                    if gate and ats == 'taleo' and operation is fetch and "failed to decompress 'gzip'" in str(exc):
+                        # Pass only a same-tenant 302 destination to the product, never the request log.
+                        urls = re.findall(r' - location: (https://[^\s]+)', str(exc), re.I)
+                        if (len(urls) == 1 and urlsplit(urls[0]).netloc == urlsplit(origin).netloc
+                                and re.findall(r'← (\d{3})', str(exc)) == ['302']
+                                and not re.search('submit|finalize', unquote(urls[0]), re.I)):
+                            raise Error("failed to decompress 'gzip' ← 302 - location: " + urls[0]) from None
                     if operation is fetch:
                         raise Error('Candidate request failed') from None
                     log({'guard': 'request_error', 'method': route.request.method})
@@ -246,6 +253,7 @@ def install(context, ats, log, origin=None, *, candidate=False):
     workday_origin = 'https://' + urlsplit(origin).netloc if ats == 'workday' and origin else None
     control = getattr(gate, 'CONTROL', 'false')
     script = DOM_GUARD.replace('WORKDAY_ORIGIN', json.dumps(workday_origin))
+    script = script.replace('ACCOUNT_LOGIN', getattr(gate, 'LOGIN', 'false'))
     context.add_init_script(script.replace('CANDIDATE_CONTROL', control))
     for method in ('get', 'head', 'post', 'patch', 'put', 'delete', 'fetch'):
         setattr(context.request, method, deny_api)
