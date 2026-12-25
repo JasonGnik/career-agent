@@ -411,9 +411,16 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
     labels = [label for _, label, _ in offered]
     field.options = [Option(value=s, label=s) for s in labels]
     answer = answer_for(field)
+    def eligibility_option(name):
+        # Source menus include sponsored ads and professional associations.
+        if fallbacks and normalize(name) in (
+                'indeed sponsored', 'indeed sponsored job', 'american institute of certified public accountants'):
+            return False
+        return eligibility_text(name)
+
     category = answer.source == 'standard answer' and normalize(answer.value or '') in (
         'other job board', 'job board', 'job sites', 'internet')
-    if (category or answer.source == 'source proposal') and fallbacks and not (strict or eligibility_question(field)):
+    if (category or answer.source == 'source proposal') and fallbacks and not (strict or any(map(eligibility_option, labels))):
         for preferred in fallbacks:
             matches = [i for i, label in enumerate(labels) if normalize(label) == normalize(preferred)]
             if len(matches) == 1:
@@ -452,9 +459,7 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
             for _ in range(20):
                 names = [x[1] for x in nested]
                 child = None
-                # A sponsored listing is a job board, not a visa question.
-                if strict or any(eligibility_text(name) for name in names
-                                 if not (fallbacks and normalize(name) in ('indeed sponsored', 'indeed sponsored job'))):
+                if strict or any(map(eligibility_option, names)):
                     break
                 for preferred in (answer.value, *fallbacks):
                     child = closest_option(preferred, names)

@@ -845,6 +845,8 @@ def test_workday_source_uses_only_configured_flat_choices():
         result = choose_prompt(page, page.locator('[data-career-field=source]'), field, resolve, ['LinkedIn', 'Indeed'])
         assert page.title() == result.value == 'LinkedIn'
         assert [o.label for o in field.options] == ['Indeed', 'LinkedIn']
+        page.locator('#menu').evaluate("""e=>e.insertAdjacentHTML('beforeend',
+            '<button role="option">American Institute of Certified Public Accountants</button>')""")
         category = Answer(value='Other Job Board', source='standard answer', needs_review=False)
         result = choose_prompt(page, page.locator('[data-career-field=source]'), field, lambda _: category, ['Indeed'])
         assert page.title() == result.value == 'Indeed'
