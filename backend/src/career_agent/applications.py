@@ -44,6 +44,7 @@ class AnswerPreferences(TypedDict, total=False):
     draft_unverified: StrictBool
     criminal_history: StrictBool
     ever_held_clearance: StrictBool
+    over_18: StrictBool
     gpa: str
     preferred_name: str
     languages: str

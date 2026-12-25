@@ -258,7 +258,7 @@ def _parse_value(key, text, values):
     if key == 'application.answer_preferences.gpa':
         return text if re.fullmatch(r'\d{1,3}(?:\.\d{1,4})?', text) and float(text) <= 100 else None
     if (key.startswith(('application.work_authorization.', 'application.visa_sponsorship.'))
-            or key.removeprefix('application.answer_preferences.') in (*RULES, 'criminal_history', 'ever_held_clearance')
+            or key.removeprefix('application.answer_preferences.') in (*RULES, 'criminal_history', 'ever_held_clearance', 'over_18')
             or key in ('application.willing_to_relocate', 'application.has_restrictive_agreement', 'application.cover_letters')):
         return {'yes': True, 'no': False}.get(text.casefold().rstrip('.'))
     if key == 'identity.linkedin_url':
