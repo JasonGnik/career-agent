@@ -228,7 +228,48 @@ def test_workday_authentication_from_saved_pages(store, monkeypatch, mode, saved
         browser.close()
 
 
-def test_workday_public_employer_never_creates_candidate_account(store, monkeypatch):
+def test_workday_public_employer_registers_once_and_reuses_credentials(store, monkeypatch):
+    from playwright.sync_api import Route, sync_playwright
+
+    from career_agent import deck_workday
+    from career_agent.ats_schema import ApplicationForm
+    from career_agent.workday_guard import WorkdayGuard
+
+    form = ApplicationForm.model_validate(
+        prepare(store, offline=False, transport=httpx.MockTransport(workday_offline.posting_response))['form'])
+    fixture = Path(__file__).parent / 'fixtures/workday/auth.html'
+    html = fixture.read_text().replace('MODE', '"new"')
+    posts = []
+    credentials = set()
+
+    def employer(route):
+        if route.request.method == 'POST':
+            posts.append(route.request.url)
+            credentials.add(hashlib.sha256(route.request.post_data_buffer).digest())
+            route.fulfill(json={})
+        else:
+            route.fulfill(content_type='text/html', body=html)
+
+    monkeypatch.setattr(Route, 'continue_', Route.fallback)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        for _ in range(2):
+            account = WorkdayAccount(store.app_path.parent, HOST, 'fixture@example.invalid')
+            context = browser.new_context(offline=True)
+            context.route('**/*', employer)
+            page = context.new_page()
+            guard = WorkdayGuard(context, page, form, allow_finalize=False)
+            page.goto(form.apply_url)
+            deck_workday.open_wizard(page, guard, account, lambda note: None)
+            assert page.get_by_role('heading', name='My Information').is_visible()
+            assert account.status() == 'signed_in'
+            context.close()
+        browser.close()
+    assert posts == [urljoin(URL, '/en-US/Careers/' + action) for action in ('register', 'login')]
+    assert len(credentials) == 1
+
+
+def test_workday_untrusted_posting_cannot_register(store):
     from playwright.sync_api import sync_playwright
 
     from career_agent import deck_workday
@@ -239,26 +280,22 @@ def test_workday_public_employer_never_creates_candidate_account(store, monkeypa
     form = ApplicationForm.model_validate(
         prepare(store, offline=False, transport=httpx.MockTransport(workday_offline.posting_response))['form'])
     fixture = Path(__file__).parent / 'fixtures/workday/auth.html'
-    with local_wizard('new', html=fixture.read_text()) as (url, requests), sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True)
-        context = browser.new_context()
-        page = context.new_page()
-        external = WorkdayGuard(context, page, form)
-        external.auth_action = 'register'
-        target = external.origin._replace(path='/en-US/Careers/register')
-        assert not external.auth_post(target)
-        external.session.detach()
-        context.close()
-
-        context = browser.new_context()
-        page = context.new_page()
-        guard = WorkdayGuard(context, page, form.model_copy(update={'apply_url': url}))
-        monkeypatch.setattr(guard, 'can_register', lambda: False)
-        page.goto(url)
-        with pytest.raises(ValueError, match='sign in on the employer site'):
-            deck_workday.open_wizard(page, guard, account, lambda note: None)
-        assert all(method != 'POST' for method, _ in requests)
-        assert account.status() is None
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        for url in (URL.replace('https:', 'http:'), URL.replace(HOST, HOST + '.example.org'),
+                    URL.replace('example.', 'different.')):
+            context = browser.new_context(offline=True)
+            page = context.new_page()
+            guard = WorkdayGuard(context, page, form.model_copy(update={'apply_url': url}))
+            guard.auth_action = 'register'
+            assert not guard.auth_post(guard.origin._replace(path='/en-US/Careers/register'))
+            page.route(url, lambda route: route.fulfill(content_type='text/html',
+                                                       body=fixture.read_text().replace('MODE', '"new"')))
+            page.goto(url)
+            with pytest.raises(ValueError, match='sign in on the employer site'):
+                deck_workday.open_wizard(page, guard, account, lambda note: None)
+            assert account.status() is None
+            context.close()
         browser.close()
 
 

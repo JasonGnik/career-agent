@@ -28,7 +28,7 @@ Real applications are off by default on Mac, Windows, and Linux from source. You
 2. Choose **Enable real applications** and confirm.
 3. Open **Review**. On the card you want to send, choose **Yes — Apply**. Tracker records the application after the employer confirms it.
 
-If Workday asks you to sign in, open the employer posting to continue.
+For an approved Workday application, Career Agent can create a candidate account with your profile email. It saves a generated password in the local vault and reuses it on the same employer host. Connect [Gmail](gmail.md) for activation links. If you already have an account outside the vault or Workday shows a security check, you may need to continue on the employer site.
 
 Use **Turn off real applications** in the same settings panel to return to draft mode. Keep Career Agent open for daily discovery and Gmail receipt checks.
 
