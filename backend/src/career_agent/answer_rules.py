@@ -518,6 +518,18 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None, co
             and (value := remembered_choice(field, 'I prefer not to answer'))):
         return Answer(value=value, source='review draft', reason='Check whether you’d prefer to share these details.')
     if eligibility_question(field) and not workplace_requirement(field, question, key, prefs):
+        if (field.type in ('single_select', 'boolean') and not field.survey
+                and question == 'will you require the company to sponsor a visa or work permit now or in the future'
+                and question_context(field).rstrip(' .…') in ('', 'select', 'choose one')
+                and (country == 'United States' or (
+                    not country and normalize(job.get('location') or '') == 'new york; united states'
+                    and re.search(r'[-–—] new york$', normalize(job.get('title') or ''))))
+                and (interview or {}).get('work_authorization.status') in ('us_citizen', 'us_permanent_resident')
+                and (profile.get('work_authorization') or {}).get('United States') is True
+                and (profile.get('visa_sponsorship') or {}).get('United States') is False
+                and (value := remembered_choice(field, 'No'))):
+            return Answer(value=value, source='review draft', needs_review=True,
+                          reason='Your US work status covers the US role. Check the location before applying.')
         if answer := confirmed_interview_answer(field, question, interview, prefs):
             return answer
         if key not in ('criminal_history', 'noncompete', 'age'):
@@ -718,7 +730,7 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None, co
         ) and not re.search(r'\bor (?:are (?:you )?)?(?:willing|open|able) to (?:relocate|relocation|move)\b', question):
             return None
         if key in ('workplace', 'schedule', 'travel') and not re.search(
-                r'\b(?:willing|open to relocation|excited to be|can you|able(?: and willing)? to|available (?:for|to)|open to|comfortable|'
+                r'\b(?:willing|open to relocation|excited to be|are you happy commuting|can you|able(?: and willing)? to|available (?:for|to)|open to|comfortable|'
                 r'would you|acknowledge|does (?:this|that align)|i understand|work for you|you can accommodate|are you ok(?:ay)?|'
                 r'confirm you can commit|(?:is (?:it|this|that) )?(?:do-?able|feasible)|excited to work|able to accommodate)\b', question):
             return None
