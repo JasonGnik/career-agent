@@ -207,8 +207,15 @@ def acknowledgement_yes(field: FormField) -> str | list[str] | None:
 
 def policy_read_confirmation(field: FormField) -> str | list[str] | None:
     """Find the affirmative choice for a read-only policy acknowledgement."""
-    if field.survey or eligibility_question(field) or field.type not in ('boolean', 'single_select', 'multi_select'):
+    if field.survey or field.type not in ('boolean', 'single_select', 'multi_select'):
         return None
+    if eligibility_question(field):
+        label = re.sub(
+            r'\b(?:we (?:will )?(?:consider requests for|offer|provide)|'
+            r'(?:we )?(?:will )?work with employees to explore) (?:reasonable )?accommodations?\b',
+            '', field.label, flags=re.I)
+        if label == field.label or eligibility_question(field.model_copy(update={'label': label})):
+            return None
     text = _field_text(field)
     if not re.search(r'\b(?:polic(?:y|ies)|guidelines?|privacy (?:notice|acknowledgement|disclosure|statement))\b', text):
         return None
