@@ -96,7 +96,8 @@ def protect(context, gate, posting, email):
             if request.method in ('GET', 'HEAD', 'OPTIONS'):
                 return route.continue_()
             args = (email,) if posting.ats in ('oracle', 'taleo', 'successfactors') else ()
-            if request.method != 'POST' or not gate.allowed_write(request, posting, *args):
+            methods = ('POST', 'PATCH', 'PUT') if posting.ats == 'successfactors' else ('POST',)
+            if request.method not in methods or not gate.allowed_write(request, posting, *args):
                 return route.abort()
             options = {'headers': {'accept-encoding': 'identity'}} if posting.ats == 'taleo' else {}
             response = route.fetch(max_redirects=0, **options)
