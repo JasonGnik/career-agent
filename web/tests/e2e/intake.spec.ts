@@ -482,8 +482,10 @@ test('cover letter choice carries across settings, interview and profile without
   await choice.selectOption('blank');
   const optional = page.getByLabel('Also include it when optional');
   await expect(optional).not.toBeChecked();
+  await expect(page.getByText('Cover letter choice saved.')).toBeVisible();
+  await page.reload();
+  await expect(choice).toHaveValue('blank');
   await optional.check();
-  await click(page, 'Save choice');
   await expect(page.getByRole('link', { name: 'Download PDF' })).toBeVisible();
 
   await page.goto('/interview');

@@ -1,7 +1,7 @@
 'use client';
 import { Button } from '@ui-sdk/react/button';
 import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
-import { api } from '../api';
+import { accountUrl, api } from '../api';
 import { DraftButton } from '../interview/missing-fact';
 import { Dossier, DossierHeader } from './dossier';
 import { QuestionInstructions } from './question-instructions';
@@ -118,20 +118,37 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const waiting = card.status === 'awaiting_answer';
   const publicWorkday = card.job.ats === 'workday' && !fields.length;
   const requiresLive = publicWorkday && !live && !workdayDraft && !card.offline;
-  const letterFields = card.letter_field_ids ?? fields.filter(f => ['file','text','textarea'].includes(f.type)
+  const letterFields = fields.filter(f => card.letter_field_ids?.includes(f.id) ?? (['file','text','textarea'].includes(f.type)
     && /cover[\s_-]*letter/i.test(f.label + ' ' + f.name)
-    && !card.answers?.[f.id]?.reason.includes('personal acknowledgement')).map(f => f.id);
+    && !card.answers?.[f.id]?.reason.includes('personal acknowledgement'))).map(f => f.id);
   function attachmentName(field: Field) {
     const value = values[field.id];
     if (field.type !== 'file' || typeof value !== 'string') return;
     if (value === 'work_sample') return 'Selected projects · PDF generated on approval';
     if (value === 'writing_sample') return 'Writing sample · PDF generated on approval';
     if (value === 'resume' && card.resume_source_name) return card.resume_source_name;
-    if (value === 'cover_letter') return card.letter_mode === 'blank' ? 'Blank page · PDF'
-      : card.letter_mode === 'pdf' ? 'Original PDF' : 'Cover letter';
+    if (value === 'cover_letter') return 'Cover letter';
     return card.attachments?.[value];
   }
-  const showLetter = !card.letter_mode && (letterFields.length > 0 || !!card.letter);
+  function savedValue(field: Field) {
+    const value = values[field.id];
+    if (letterFields.includes(field.id) && card.letter_mode) {
+      if (!hasValue(value)) return <span>Optional · Left blank</span>;
+      if (field.type === 'file' && value === 'cover_letter' && card.letter_mode !== 'none') {
+        if (card.letter_mode === 'text') return <details className="letter-preview">
+          <summary>Your text · PDF · Preview</summary>{letter}
+        </details>;
+        return <>
+          <span>{card.letter_mode === 'blank' ? 'Blank page · PDF' : 'Original PDF'}</span>
+          <a href={accountUrl('/apply-deck/letter-policy/pdf')} download="cover-letter.pdf">Download PDF</a>
+        </>;
+      }
+    }
+    return <span title={field.type === 'file' && value === 'resume' ? card.attachments?.resume : undefined}>
+      {attachmentName(field) || [value].flat().map(v => field.options.find(o => o.value === v)?.label ?? v).join(', ')}
+    </span>;
+  }
+  const showLetter = !card.letter_mode && letterFields.length > 0;
   const values = {...Object.fromEntries(Object.entries(card.answers ?? {}).map(([k,a]) => [k,a.value])), ...edits};
   if (letter !== (card.letter ?? '')) {
     for (const f of fields) {
@@ -291,7 +308,6 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
             <WrittenAnswer ref={editRef} id="letter" rows={6} aria-label="Cover letter" value={letter}
               onChange={e => setLetter(e.target.value)}/>
           </fieldset>
-          {!publicWorkday && !letterFields.length && <p className="graphite-detail">This form has no cover letter field. Only the application answers will be filled.</p>}
         </div> : orderedQuestions.length ? <div className="graphite-questions">
           {orderedQuestions.map(field => <div className="graphite-question-item" key={field.id} data-review={needsReview(field)}>
             {flagged.includes(field) && <div className="answer-status">
@@ -312,7 +328,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
           </div>)}
         </div> : <div className="graphite-question"><h2>No questions need your answer</h2></div>}
         <aside className="graphite-tools" aria-label="Application actions">
-          {!isLetter && panel === 'answers' && fields.filter(f => !reviewIds.has(f.id) && hasValue(card.answers?.[f.id]?.value)).map(f =>
+          {!isLetter && panel === 'answers' && fields.filter(f => !reviewIds.has(f.id) &&
+            (hasValue(card.answers?.[f.id]?.value) || card.letter_mode && letterFields.includes(f.id) && !f.required)).map(f =>
             editing.has(f.id) ? <div className="graphite-question-item" key={f.id}>
               <h2><label htmlFor={'question-' + f.id}>{f.label || f.id}</label></h2>
               <fieldset className="graphite-answer" disabled={busy}>
@@ -321,16 +338,14 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
             </div> :
             <div className="saved-answer" key={f.id}><div>{f.label || f.id}
               {f.description && <QuestionInstructions description={f.description}/>}</div>
-              <span title={f.type === 'file' && values[f.id] === 'resume' ? card.attachments?.resume : undefined}>
-                {attachmentName(f) || [values[f.id]].flat().map(v =>
-                f.options.find(o => o.value === v)?.label ?? v).join(', ')}</span>
+              {savedValue(f)}
               {['text','textarea','date','url','email','phone','number','file'].includes(f.type) &&
                 !letterFields.includes(f.id) && <button type="button" disabled={busy}
                 aria-label={'Edit ' + (f.label || f.id)} onClick={() => {
                   setEditing(prev => new Set(prev).add(f.id));
                   requestAnimationFrame(() => document.getElementById('question-' + f.id)?.focus());
                 }}>Edit</button>}</div>)}
-          {card.flags?.map(flag => <p key={flag}>{flag}</p>)}
+          {card.flags?.filter(flag => letterFields.length || !flag.startsWith('Cover letter')).map(flag => <p key={flag}>{flag}</p>)}
         </aside>
           <div className="graphite-extra-actions">
             {showLetter && <button disabled={busy} onClick={editLetter}>Edit cover letter <kbd>E</kbd></button>}

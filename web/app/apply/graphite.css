@@ -165,6 +165,8 @@
 .dossier-panel > :not(header) { overflow: auto; scrollbar-width: thin; }
 .saved-answer { overflow-wrap: anywhere; padding: 6px 0; border-top: var(--line); color: var(--color-copy); }
 .saved-answer > span { white-space: pre-wrap; margin-left: auto; max-width: 55%; text-align: right; }
+.letter-preview { white-space: pre-wrap; max-width: 75%; line-height: 1.5; }
+.letter-preview summary { text-align: right; color: var(--color-ink); cursor: pointer; }
 .saved-answer button { color: var(--color-muted); font-size: 13px; padding: 5px; }
 .graphite-extra-actions { position: sticky; bottom: 0; padding-block: 6px; background: var(--color-surface); }
 .dossier-util { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); border-top: var(--line); }
