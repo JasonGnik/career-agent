@@ -758,3 +758,63 @@ def test_workday_required_blank_letter_reaches_fixture_unchanged(store, monkeypa
     assert result['status'] == 'dry_run_filled', result['reason']
     assert not result['submit_clicked']
     assert ('file_sha256', hashlib.sha256(policy.pdf(store)).hexdigest()) in requests
+
+
+def test_workday_source_scrolls_for_configured_job_board():
+    from playwright.sync_api import sync_playwright
+
+    from career_agent.ats_drafting import Answer
+    from career_agent.ats_schema import FormField
+    from career_agent.workday_fields import choose_prompt
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.set_content("""
+            <button data-career-field="source" onclick="menu.hidden=false">Select One</button>
+            <div id="menu" hidden>
+                <button role="option" onclick="this.hidden=true;boards.hidden=false">Job Board</button>
+                <div id="boards" hidden style="height:60px;overflow:auto"
+                     onscroll="if(this.scrollTop>=40) document.getElementById('wanted').hidden=false">
+                    <button role="option">Other Network</button>
+                    <div style="height:80px"></div>
+                    <button role="option" hidden id="wanted" onclick="document.title=this.textContent">Example Jobs</button>
+                </div>
+            </div>
+        """)
+        field = FormField(id='source', name='source', label='How did you hear about us?',
+                          type='single_select', raw_type='prompt', required=True)
+        answer = choose_prompt(page, page.locator('[data-career-field=source]'), field,
+                               lambda _: Answer(value='Job Board', needs_review=False), ['Example Jobs'])
+        assert page.title() == answer.value == 'Example Jobs'
+        browser.close()
+
+
+def test_workday_source_uses_only_configured_flat_choices():
+    from playwright.sync_api import sync_playwright
+
+    from career_agent.ats_drafting import Answer
+    from career_agent.ats_schema import FormField
+    from career_agent.workday_fields import choose_prompt
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.set_content("""
+            <button data-career-field="source" onclick="menu.hidden=false">Select One</button>
+            <div id="menu" hidden>
+                <button role="option" onclick="document.title=this.textContent">Indeed</button>
+                <button role="option" onclick="document.title=this.textContent">LinkedIn</button>
+            </div>
+        """)
+        field = FormField(id='source', name='source', label='How did you hear about us?',
+                          type='single_select', raw_type='prompt', required=True)
+        def resolve(_):
+            return Answer(value='Indeed', source='source proposal', needs_review=True)
+        for preferences in [[], ['Other']]:
+            result = choose_prompt(page, page.locator('[data-career-field=source]'), field, resolve, preferences)
+            assert result.needs_review and not page.title()
+        result = choose_prompt(page, page.locator('[data-career-field=source]'), field, resolve, ['LinkedIn', 'Indeed'])
+        assert page.title() == result.value == 'LinkedIn'
+        assert not result.needs_review
+        browser.close()
