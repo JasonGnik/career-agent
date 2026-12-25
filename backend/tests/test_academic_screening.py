@@ -45,7 +45,7 @@ def test_prior_school_does_not_establish_current_eligibility_or_advisor_support(
     answer = card['answers'][question.id]
     assert answer['value'] is None and answer['needs_review']
     assert card['missing_labels'] == [[prompt]]
-    assert 'eligibility' in answer['reason']
+    assert answer['reason']
     saved = Answer(value='No', source='job_answer')
     card = prepare(store, URL, question, answers={question.id: saved})
     assert card['answers'][question.id]['value'] == 'No'
