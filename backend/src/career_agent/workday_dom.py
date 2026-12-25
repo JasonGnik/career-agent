@@ -36,8 +36,11 @@ SCAN = r"""() => {
   const container = '[data-automation-id^="formField-"],fieldset,[role=radiogroup],[data-automation-id="multiselectInputContainer"]';
   const selector = 'input,textarea,select,[role=radio],[role=checkbox],[role=combobox],button[aria-haspopup],[aria-required=true],[data-automation-id="multiselectInputContainer"]';
   const uploadBox = e => e.closest('[data-automation-id^="formField-"],[data-automation-id*="resume" i],section,[role=group]');
+  const sharedResume = /(?:resume|résumé|\bcv)(?:\s*\/\s*cv)?\s+and\s+cover letter\s*\(if applicable\)/i;
   const uploadIdentity = (box, name) => {
     const descriptor = name + ' ' + auto(box);
+    if (sharedResume.test(descriptor) && !/cover[ _-]*letter/i.test(auto(box)))
+      return {key:'resumeUpload', label:'Resume/CV'};
     if (/cover[ _-]*letter/i.test(descriptor)) return {key:'coverLetterUpload', label:'Cover letter'};
     if (/resume|résumé|\bcv\b/i.test(descriptor)) return {key:'resumeUpload', label:'Resume/CV'};
     // A stable employer slot can be bound again after Workday replaces the input with a filename.
@@ -49,6 +52,9 @@ SCAN = r"""() => {
   const root = [...document.querySelectorAll('[data-automation-id^="applyFlow"][data-automation-id$="Page"]')].find(visible)
     || document.querySelector('main') || document;
   const chrome = 'header,nav,[role=banner],[role=navigation],[data-automation-id=headerContainer],[data-automation-id=hammyMenuIcon],[data-automation-id=utilityMenuButton],[data-automation-id=footerContainer],footer';
+  for (const previous of root.querySelectorAll('input[type=file][data-career-field],[data-automation-id=file-upload-item-name][data-career-field]')) {
+    previous.removeAttribute('data-career-field');
+  }
   for (const e of root.querySelectorAll(selector)) {
     if (e.closest(chrome)) continue;
     const box = e.closest('[data-automation-id^="formField-"]') || e.closest(container);
@@ -104,7 +110,10 @@ SCAN = r"""() => {
   for (const item of root.querySelectorAll('[data-automation-id=file-upload-item-name]')) {
     const box = uploadBox(item);
     if (!box || !visible(item)) continue;
-    const upload = uploadIdentity(box,clean(box.querySelector('h2,h3,h4,legend,label')?.textContent));
+    const section = item.closest('[data-automation-id*="resume" i],section,[role=group]');
+    const heading = section?.querySelector('h2,h3,h4,legend')?.textContent;
+    const labelText = box.querySelector('h2,h3,h4,legend,label')?.textContent;
+    const upload = uploadIdentity(box,clean(sharedResume.test(heading) ? heading : labelText));
     if (!upload || ids.has(upload.key)) continue;
     const {key:id,label} = upload;
     ids.add(id);
