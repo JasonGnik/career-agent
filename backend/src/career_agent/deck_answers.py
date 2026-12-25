@@ -2219,7 +2219,8 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
             if source == AGE_SOURCE:
                 stored = answers[field.id] = Answer().model_dump()
             if cfg and (not stored.get('value') or source == CHOICE_PROPOSAL) and (
-                    age := age_answer(field, cfg.date_of_birth)):
+                    age := age_answer(field, cfg.date_of_birth,
+                                      over_18=(profile.get('answer_preferences') or {}).get('over_18'))):
                 answers[field.id] = age.model_dump()
                 continue
             if (candidate
@@ -2363,7 +2364,8 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
                 a = standard(value, reason, 'accept authorization')
                 draft.answers[f.id] = a
             continue
-        if cfg and (age := age_answer(f, cfg.date_of_birth)):
+        if cfg and (age := age_answer(f, cfg.date_of_birth,
+                                      over_18=(profile.get('answer_preferences') or {}).get('over_18'))):
             draft.answers[f.id] = age
             continue
         eligibility_age = age_requirement(f) or 'legal working age' in q

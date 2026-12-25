@@ -588,12 +588,7 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None, co
                 value = remembered_choice(field, 'Yes')
                 source, reason = 'review draft', 'Check this against your saved language proficiency.'
     elif key == 'age':
-        if calculated := age_answer(field, cfg.date_of_birth if cfg else None, today=today):
-            return calculated
-        if (prefs.get('over_18') and (requirement := age_requirement(field))
-                and requirement['years'] == '18' and requirement['comparison'] not in ('under', 'younger than')):
-            return Answer(value=_choice(field, 'Yes'), source='profile.age_eligibility', needs_review=False,
-                          reason='You confirmed that you are over 18.')
+        return age_answer(field, cfg.date_of_birth if cfg else None, today=today, over_18=prefs.get('over_18'))
     elif key == 'attention':
         match = re.search(ATTENTION, field.label, re.I)
         if ('referred' in question and 'if not' in question and prefs.get('no_referrals')

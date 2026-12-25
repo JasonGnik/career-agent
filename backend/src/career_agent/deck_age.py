@@ -1,4 +1,4 @@
-"""Derive only the employer's yes/no eligibility answer from a private birth date."""
+"""Derive age eligibility from a private birth date or confirmed threshold."""
 from datetime import date, timedelta
 import html
 import re
@@ -45,8 +45,15 @@ def age_requirement(field):
     return match
 
 
-def age_answer(field, birth_date, *, today=None):
-    if not birth_date or not (requirement := age_requirement(field)):
+def age_answer(field, birth_date, *, today=None, over_18=False):
+    if not birth_date and over_18 is not True:
+        return None
+    if not (requirement := age_requirement(field)):
+        return None
+    if not birth_date:
+        if requirement['years'] == '18' and requirement['comparison'] not in ('under', 'younger than'):
+            return Answer(value=_choice(field, 'Yes'), source=AGE_SOURCE, needs_review=False,
+                          reason='You confirmed that you are over 18.')
         return None
     today = today or date.today()
     try:
