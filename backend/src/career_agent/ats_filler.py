@@ -210,7 +210,7 @@ def _options(controls: Locator, field: FormField | None) -> list[dict]:
     values = [o['value'] for o in options]
     for option in options:
         option['key'] = option['value'] if values.count(option['value']) == 1 else option['label']
-        if field and field.name.startswith('_systemfield_eeoc_') and option['value'] == 'on':
+        if field and field.survey and option['value'] == 'on':
             matches = [o.value for o in field.options if o.label == option['label']]
             if len(matches) == 1:
                 option['key'] = matches[0]
@@ -551,7 +551,8 @@ def fill_fields(page: Page, form: ApplicationForm, draft: Draft, files: dict[str
             offered_decline = answer.source == 'survey decline' and value == pronouns_decline_text(field)
             private_eeo = (allow_private_eeo and answer.source == 'profile.eeo.hispanic_or_latino'
                            and required_hispanic_disclosure(field))
-            if not offered_decline and not private_eeo:
+            reviewed = allow_private_eeo and form.ats == 'ashby' and answer.source == 'review draft'
+            if not (offered_decline or private_eeo or reviewed):
                 continue
         try:
             # Greenhouse pairs a letter upload with an optional, often unmounted
