@@ -157,6 +157,26 @@ def public_address(address):
     return ipaddress.ip_address(address).is_global
 
 
+def reveal_review(frame):
+    """Advance a local step only when the form has a separate hidden final action."""
+    return frame.evaluate(r"""() => {
+        const owners = new Set([...document.querySelectorAll('[data-career-field]')].map(e => e.form));
+        if (owners.size !== 1) return false;
+        const [form] = owners;
+        if (!form) return false;
+        const buttons = [...form.elements].filter(e => e.matches('button,input[type=submit]'));
+        const finals = buttons.filter(e => e.type === 'submit' &&
+            /^(?:send application|submit(?: application)?)(?:\s|$)/i.test((e.textContent || e.value).trim()));
+        if (finals.length !== 1 || finals[0].getClientRects().length) return false;
+        const next = buttons.filter(e => e.matches('button[type=button]:enabled') && e.getClientRects().length
+            && /^next(?: step)?(?:\s*[→›»])?$/i.test(e.innerText.trim())
+            && !/submit|apply|send|finish|complete/i.test([e.id, e.name, e.value, e.ariaLabel, e.title].join(' ')));
+        if (next.length !== 1) return false;
+        next[0].click();
+        return true;
+    }""")
+
+
 def prove(page, form, draft, files, hashes, result):
     from . import deck_browser
     from .ats_filler import fill_fields, has_invalid_controls, readback
@@ -173,23 +193,38 @@ def prove(page, form, draft, files, hashes, result):
     bound = form.model_copy(update={'apply_url': frame.url.split('#')[0]})
     report = fill_fields(frame, bound, draft, files, file_hashes=hashes)
     page.wait_for_timeout(400)
-    after = {field.id: field for field in extract_fields(frame)}
-    changed = frame.url != form.source_url or list(after.values()) != form.fields
-    observed = {row['id']: row for row in readback(frame, form)}
-    good = deck_browser.verified_fields(form, draft, observed, report['verified_values'], hashes, None)
-    for field in form.fields:
-        if after.get(field.id) != field:
-            good.discard(field.id)
-        row = observed.get(field.id, {})
-        result['readback'].append(dict(id=field.id, label=field.label, value=row.get('raw_value'),
-            sha256=row.get('sha256'), status='filled' if field.id in good else 'unverified'))
+
+    def verify_step():
+        after = {field.id: field for field in extract_fields(frame)}
+        observed = {row['id']: row for row in readback(frame, form)}
+        verified = deck_browser.verified_fields(form, draft, observed, report['verified_values'], hashes, None)
+        rows = []
+        for field in form.fields:
+            if after.get(field.id) != field:
+                verified.discard(field.id)
+            row = observed.get(field.id, {})
+            rows.append(dict(id=field.id, label=field.label, value=row.get('raw_value'),
+                             sha256=row.get('sha256'), status='filled' if field.id in verified else 'unverified'))
+        if frame.url != form.source_url or list(after.values()) != form.fields:
+            if result['readback']:
+                raise ValueError('The next step changed the questions. Open the posting to finish.')
+            result['readback'] = rows
+            raise ValueError('The employer changed the form. Open the posting to check the new questions.')
+        result['readback'] = rows
+        return verified
+
+    good = verify_step()
+    if (not submit_button(frame) and not report['failures'] and not report['missing_required']
+            and all(f.id in good for f in form.fields if f.required or draft.answers[f.id].value)
+            and not deck_browser.blocker(page) and not has_invalid_controls(frame, form, report['verified_values'])
+            and reveal_review(frame)):
+        page.wait_for_timeout(500)
+        good = verify_step()
     missing = next((f for f in form.fields if f.id not in good), None)
     if missing and missing.file_upload:
         raise ValueError('The employer did not confirm the attachment. Open the posting to check the file.')
     if missing:
         raise ValueError(f'Could not verify {missing.label[:90] or "a question"}. Open the posting to check it.')
-    if changed:
-        raise ValueError('The employer changed the form. Open the posting to check the new questions.')
     if not any(f.file_upload for f in form.fields) and frame.get_by_text(
             re.compile(r'^(?:add|upload|attach) (?:your )?(?:resume|résumé|cv|cover letter)\s*\*$', re.I)
     ).filter(visible=True).count():

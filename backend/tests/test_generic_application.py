@@ -28,7 +28,7 @@ def employer(monkeypatch):
         def serve(route):
             state['requests'].append((route.request.method, route.request.url))
             documents = {URL: '<a href="/positions/39/apply">Apply now</a>', URL + '/apply': state['html']}
-            route.fulfill(content_type='text/html', body=documents[route.request.url])
+            route.fulfill(content_type='text/html; charset=utf-8', body=documents[route.request.url])
 
         context.route('**/*', serve)
         return browser, context
@@ -159,3 +159,22 @@ def test_lazy_menu_proves_selected_label_without_guessing(employer, tmp_path):
     result = deck_browser.fill_approved(form, draft, {}, {}, 'Test', tmp_path / 'page.png')
     assert result['status'] == 'dry_run_filled', result
     assert result['readback'][0]['value'] == 'Night'
+
+
+@pytest.mark.parametrize('next_type, extra, expected', [
+    ('button', '', 'dry_run_filled'),
+    ('submit', '', 'needs_manual'),
+    ('button', "this.form.append(document.createElement('input'))", 'needs_manual'),
+])
+def test_next_is_distinct_from_a_submit_action(employer, tmp_path, next_type, extra, expected):
+    employer['html'] = f"""<form id=application>
+        <label>Email<input type=email required></label>
+        <button type={next_type} onclick="send.hidden=false; this.hidden=true; {extra}">Next →</button>
+        <button id=send type=submit hidden onclick="document.body.textContent='sent'">Send application</button>
+    </form>"""
+    form = read_deck_form(parse_deck_posting(URL))
+    key = form.fields[0].id
+    draft = Draft(answers={key: dict(value='test@example.org')}, **coverage(form.fields, {key}))
+    result = deck_browser.fill_approved(form, draft, {}, {}, 'Test', tmp_path / 'page.png')
+    assert result['status'] == expected, result
+    assert not result['submit_clicked']
