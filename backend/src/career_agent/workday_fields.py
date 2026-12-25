@@ -94,6 +94,15 @@ def field_answer(f, answer, step, profile, cfg, facts, *, authorized=True):
         return answer
     if eligibility_question(f):
         return answer
+    if normalize(step).startswith('application question') and f.name.startswith('dateSection'):
+        question, _, part = normalize(f.label).partition(' · ')
+        if (question.rstrip('?.: ') in ('when are you available to start work', 'what is your desired start date')
+                and part in ('month', 'day', 'year') and f.name == f'dateSection{part.title()}-input'):
+            try:
+                start = date.fromisoformat(profile.get('start_date') or '')
+            except (ValueError, TypeError):
+                return Answer()
+            return standard(str(getattr(start, part)), 'Start date from profile.', 'profile.start_date')
     if policy := policy_answer(f, cfg):
         return policy
     if prior := previous_employer_answer(f, profile.get('_employer', ''), profile, cfg, facts):
@@ -660,7 +669,7 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
                 return answer
             return field_answer(field, answer, step, profile, cfg, facts, authorized=True)
         resolved = {f.id: resolve_field(f) for f in batch}
-        date_text, date_parts = complete_date_text(batch, resolved)
+        date_text, date_parts = complete_date_text(batch, resolved) if _self_identify_step(step) else (None, [])
         date_ids = set()
         if date_text and write_complete_date(page, date_text):
             date_ids = {f.id for f in date_parts}
