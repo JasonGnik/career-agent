@@ -143,8 +143,12 @@ def menu_options(frame, key):
     finally:
         if opened:
             control.press('Escape')
-            menu.wait_for(state="hidden", timeout=1000)
             control.blur()
+    if opened and control.evaluate("e=>e.localName === 'div'"):
+        try:
+            menu.wait_for(state='hidden', timeout=1000)
+        except PlaywrightTimeout:
+            return []
     labels = [label for label in labels if label.strip('-–— ')]
     if not labels or len(set(labels)) != len(labels) or displayed() != before:
         return []

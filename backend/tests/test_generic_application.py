@@ -146,8 +146,8 @@ def test_eligibility_list_is_never_guessed_or_silently_blocked(employer, tmp_pat
 def test_lazy_menu_proves_selected_label_without_guessing(employer, tmp_path):
     employer['html'] = """<form id=application>
         <input readonly role=combobox aria-label=Shift aria-controls=shift aria-expanded=false
-            onkeydown="if(event.key==='ArrowDown') shift.hidden=false; if(event.key==='Escape') shift.hidden=true">
-        <div role=listbox id=shift hidden>
+            onkeydown="if(event.key==='ArrowDown') shift.hidden=false" onblur="shift.hidden=true">
+        <div role=listbox id=shift hidden onmousedown="event.preventDefault()">
             <div role=option onclick="document.querySelector('input').value='Day';shift.hidden=true">Day</div>
             <div role=option onclick="document.querySelector('input').value='Night';shift.hidden=true">Night</div>
         </div>
