@@ -29,7 +29,7 @@ _SCAN = r"""(nodes, markFinal) => {
     const isButton = el => el.matches('button, input[type=submit], input[type=button], [role=button]');
     const buttonText = el => aria(el) || text(el.innerText || el.value);
     const final = el => /^(?:submit(?: (?:my |your |job )?application)?|apply(?: now| for this (?:job|position))?|send application)$/i.test(buttonText(el));
-    const menus = new Set(nodes.filter(el => el.matches('[role=combobox]')).map(el => el.getAttribute('aria-controls')));
+    const menus = new Set(nodes.filter(el => el.matches('[role=combobox]')).map(el => el.getAttribute('aria-controls') || el.getAttribute('aria-owns')));
     const scopes = new Map();
     for (const el of nodes) {
         if (markFinal) delete el.dataset.careerFinal;
@@ -118,11 +118,19 @@ _SCAN = r"""(nodes, markFinal) => {
 
 
 def menu_options(frame, key):
-    control = frame.locator(f'input[role=combobox][readonly][aria-controls][data-career-field="{key}"]')
-    if control.count() != 1 or not (target := control.get_attribute('aria-controls')):
+    control = frame.locator(f':is(input[readonly][aria-controls],div[aria-owns][tabindex])'
+                            f'[role=combobox][data-career-field="{key}"]:not([aria-disabled=true])')
+    if control.count() != 1:
         return []
+    target = control.get_attribute('aria-controls') or control.get_attribute('aria-owns')
+    if not target or len(target.split()) != 1:
+        return []
+
+    def displayed():
+        return control.evaluate("e=>e.value ?? e.innerText.trim()")
+
     menu = frame.locator(f'[role=listbox][id={json.dumps(target)}]:not([aria-multiselectable=true])')
-    before = control.input_value()
+    before = displayed()
     opened = not menu.is_visible()
     try:
         if opened:
@@ -135,8 +143,9 @@ def menu_options(frame, key):
     finally:
         if opened:
             control.press('Escape')
+            menu.wait_for(state="hidden", timeout=1000)
             control.blur()
-    if not all(labels) or len(set(labels)) != len(labels) or control.input_value() != before:
+    if not all(labels) or len(set(labels)) != len(labels) or displayed() != before:
         return []
     return [Option(value=label, label=label) for label in labels]
 

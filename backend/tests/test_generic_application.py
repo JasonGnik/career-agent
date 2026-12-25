@@ -207,3 +207,23 @@ def test_unsupported_card_can_be_prepared_again_without_a_prior_attempt(employer
         deck.enqueue_prep(store, scope, 1, from_review=True, retry=True)
     card = deck.execute_deck(store, store.claim())
     assert card['form']['ats'] == 'custom' and not card.get('accepted_at')
+
+
+def test_owned_listbox_reads_closed_label(employer, tmp_path):
+    employer['html'] = """<form id=application>
+        <div role=combobox tabindex=0 aria-label=Shift aria-owns=shift aria-expanded=false
+            onkeydown="shift.hidden=event.key!=='ArrowDown'; this.ariaExpanded=String(!shift.hidden)">
+            <span id=chosen>--</span>
+            <div role=listbox id=shift hidden onclick="chosen.textContent=event.target.textContent;
+                  shift.hidden=true;this.parentNode.ariaExpanded='false'">
+                <div role=option>Day</div><div role=option>Night</div>
+            </div>
+        </div>
+        <button>Submit application</button></form>"""
+    form = read_deck_form(parse_deck_posting(URL))
+    field, = form.fields
+    assert [o.label for o in field.options] == ['Day', 'Night']
+    draft = Draft(answers={field.id: dict(value='Night')}, **coverage(form.fields, {field.id}))
+    result = deck_browser.fill_approved(form, draft, {}, {}, 'Test', tmp_path / 'page.png')
+    assert result['status'] == 'dry_run_filled', result
+    assert result['readback'][0]['value'] == 'Night'
