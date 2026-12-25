@@ -10,7 +10,7 @@ from .ats_locations import label_country
 from .career_interview import parsed_edit
 from .posting_guard import clean_posting
 from .deck_age import age_answer, age_requirement
-from .deck_answers import NYC, SF, discovery_answer, salary_answer
+from .deck_answers import NEEDS_AUTHORIZATION, NYC, SF, discovery_answer, salary_answer
 from .deck_profile_answers import completed_date
 from .employment_history import NEVER
 from .intake_claims import linkedin_question
@@ -293,7 +293,7 @@ def eligibility_guess(field, question, key, profile, job):
     yes = answer[1] == 'Yes'
     if sponsorship and re.search(r'\bwithout\b.*\bsponsor', question):
         yes = not yes
-    if not sponsorship and re.search(r'\b(?:need|require) work authori[sz]ation', question):
+    if not sponsorship and re.search(NEEDS_AUTHORIZATION, question):
         yes = not yes
     if value := _choice(field, 'Yes' if yes else 'No'):
         return Answer(value=value, source='review draft',

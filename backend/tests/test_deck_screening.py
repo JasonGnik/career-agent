@@ -164,3 +164,23 @@ def test_later_start_cohort_requires_review_even_with_a_verified_start_date():
         assert answers['q']['value'] == '0'
         assert answers['q']['needs_review']
         assert '2028-12-29' in answers['q']['reason']
+
+
+@pytest.mark.parametrize('label, expected', [
+    ('Do you require any form of authorization to work legally in the United States?', 'No'),
+    ('Do you require authorization to work in the United States?', 'No'),
+    ('Will you need any work authorisation to work in the US?', 'No'),
+    ('Do you now, or will you in the future, require work authorization to work in the U.S.?', 'No'),
+    ('Are you authorized to work in the United States?', 'Yes'),
+])
+@pytest.mark.parametrize('options', [(), ('No', 'Yes')])
+def test_us_citizen_authorization_drafts(label, expected, options):
+    field = prompt(label, options, description='Select...' if options else '')
+    profile = {'work_authorization': {'United States': True}}
+    evidence = {'interview': {'work_authorization.status': 'us_citizen'}}
+    value = str(options.index(expected)) if options else expected
+    previous = Answer(value='1' if options else 'Yes', source='review draft')
+    for stored in (None, previous):
+        assert review(field, profile, evidence, sites=['United States'], previous=stored)['value'] == value
+    previous.source = 'job_answer'
+    assert review(field, profile, evidence, sites=['United States'], previous=previous)['value'] == previous.value

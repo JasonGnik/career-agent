@@ -340,3 +340,14 @@ def test_applicant_details_use_the_right_identity_and_link():
     for label, expected in [('Date', '2026-05-06'), ('Name', 'Mira Lee')]:
         proposal = answer(control(label, survey=True, section=section), **profile)
         assert proposal.needs_review and proposal.value == expected
+
+
+@pytest.mark.parametrize('label', [
+    'Do you require any form of authorization to work legally in the United States?',
+    'Do you need authorization to work in the US?',
+    'Will you require work authorization?',
+])
+def test_needing_authorization_is_the_inverse_of_having_it(label):
+    field = control(label, kind='boolean')
+    assert answer(field, work_authorization={'United States': True}).value == 'No'
+    assert answer(field, work_authorization={'United States': False}).value == 'Yes'
