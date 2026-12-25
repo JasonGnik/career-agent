@@ -1,0 +1,13 @@
+<!doctype html>
+<title>Taleo application fixture</title>
+<!-- Public Taleo career sections use Save and Continue before submit. -->
+<form id="application">
+  <section id="info">
+    <label>First Name<input required></label>
+    <label>Email<input type="email" required></label>
+    <button type="button" onclick="info.hidden=true; review.hidden=false">Save and Continue</button>
+  </section>
+  <section id="review" hidden>
+    <button type="submit" onclick="document.body.dataset.sent='1'">Submit</button>
+  </section>
+</form>

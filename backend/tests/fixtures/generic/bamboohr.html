@@ -1,0 +1,18 @@
+<!doctype html>
+<title>BambooHR application fixture</title>
+<!-- Sanitized from https://exodus.bamboohr.com/careers/21 on 2026-12-25. -->
+<form id="application">
+  <label>Please leave this field blank<input name="hp"></label>
+  <label>First Name<input required></label>
+  <label>Last Name<input required></label>
+  <label>Email<input type="email" required></label>
+  <label>Phone<input required></label>
+  <label>Address<input required></label>
+  <label>City<input required></label>
+  <label>State<select required><option value=""></option><option>Illinois</option></select></label>
+  <label>ZIP<input required></label>
+  <label>Country<select required><option value=""></option><option>United States</option></select></label>
+  <label>Resume<input type="file" required></label>
+  <label>LinkedIn URL<input required></label>
+  <button type="submit" onclick="document.body.dataset.sent='1'">Submit Application</button>
+</form>
