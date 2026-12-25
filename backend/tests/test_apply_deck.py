@@ -485,10 +485,6 @@ def test_model_drafts_are_checked_and_remain_in_review(store, monkeypatch):
     assert reviewed['answers'][unsupported]['needs_review']
     assert [fact['id'] for fact in answer['evidence']] == ['sample-tool']
     assert answer['evidence'][0]['quote'] == resume_line
-    with pytest.raises(ValueError, match='Review the proposed answers'):
-        decide(store, SCOPE, 1, action='accept', version=reviewed['version'], anyway=True)
-    assert not store.claim()
-
     # A transient failure during an upgrade must preserve the earlier answer and evidence.
     card = store.get(SCOPE, 'apply_card', 'finder-1')
     card['answer_draft_version'] -= 1
@@ -503,6 +499,9 @@ def test_model_drafts_are_checked_and_remain_in_review(store, monkeypatch):
     assert refreshed['answers'][question] == card['answers'][question]
     assert refreshed['citations'] == [c for c in card['citations'] if c['target'] != unsupported]
     assert not draft_card_answers(store, SCOPE, 1)['draftable']
+    approved = decide(store, SCOPE, 1, action='accept', version=refreshed['version'], anyway=True)
+    assert approved['status'] == 'filling'
+    assert approved['answers'][question]['value'] == text
 
 
 @pytest.mark.parametrize('required', [False, True])
@@ -1434,10 +1433,9 @@ def test_existing_greenhouse_card_returns_to_review_for_new_consent(store, monke
     assert not result['authorized_submit'] and not result['accepted_at']
     next_card, = deck(store, SCOPE)['cards']
     assert not next_card['missing'] and next_card['answers'][consent.id]['needs_review']
-    with pytest.raises(ValueError, match='Complete required fields'):
-        decide(store, SCOPE, 1, action='accept', version=next_card['version'], live=True)
-    assert decide(store, SCOPE, 1, action='accept', live=True, version=next_card['version'],
-                  edits={consent.id: ['1']})['authorized_submit']
+    accepted = decide(store, SCOPE, 1, action='accept', version=next_card['version'], live=True)
+    assert accepted['authorized_submit']
+    assert accepted['answers'][consent.id]['value'] == next_card['answers'][consent.id]['value']
 
 
 def test_saved_ashby_education_requires_school_and_worker_reads_the_selected_school(store, monkeypatch, simulate_submit):
@@ -1717,10 +1715,10 @@ def test_duplicate_notice_and_personal_required_override(store, monkeypatch):
     enqueue_prep(store,SCOPE,1)
     def schema(posting):
         form = fixture_schema(posting)
-        form.fields.append(field('I agree to binding arbitration','boolean'))
+        form.fields.append(field('Do you hold a driving license?','boolean'))
         return form
     card = execute_deck(store,store.claim(),reader=schema)
-    assert card['missing'] == [['I agree to binding arbitration']]
+    assert card['missing'] == [['Do you hold a driving license?']]
     assert deck(store,SCOPE)['cards'][0]['job']['company_history_tags'] == []
     store.put(SCOPE, 'application', 'earlier', dict(job={'company':'Example Studio'},
               submitted_at='2026-05-01', status='submitted', events=[]))

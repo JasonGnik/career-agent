@@ -249,11 +249,13 @@ def test_corrections_refresh_every_draft_and_cannot_bypass_review(client):
     add_card(store, 2)
     draft = client.get(FACTS).json()['facts'][0]['drafts'][0]
     assert client.post(FACTS, json={**BODY, 'choice': draft}).is_success
+    snapshot = client.get('/apply-deck/1/detail').json()['review_snapshot']
     fact = next(f for f in client.get('/profile').json()['facts'] if f['quote'] == draft)
     assert client.patch('/profile/facts/' + fact['id'], json={'answer': 'I tested the tool.'}).is_success
     cards = details(client)
     assert all(card['answers']['story']['value'] == 'I tested the tool.' for card in cards)
-    assert client.post('/apply-deck/1/decision', json={'action': 'accept', 'version': 2}).status_code == 409
+    stale = {'action': 'accept', 'version': 2, 'reviewed_snapshot': snapshot}
+    assert client.post('/apply-deck/1/decision', json=stale).status_code == 409
     assert client.delete('/profile/facts/' + fact['id']).status_code == 409
     current = next(f for f in client.get('/profile').json()['facts'] if f['value'] == 'I tested the tool.')
     assert client.delete('/profile/facts/' + current['id']).is_success
