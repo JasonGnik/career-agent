@@ -992,7 +992,7 @@ def remember_workday_fields(card):
 
 
 def prepare_workday_questions(store, scope, card, form, job, profile, cfg):
-    from .workday_fields import field_answer
+    from .workday_fields import field_answer, workday_profile
 
     previous = card.get('form') or {}
     if not card.get('workday_on_approval') or any(previous.get(k) != getattr(form, k)
@@ -1005,6 +1005,7 @@ def prepare_workday_questions(store, scope, card, form, job, profile, cfg):
         return {}
     facts = profile_summary(store, scope)['facts']
     values, _ = draft_answers(store, scope, form, job, profile, {}, cfg, facts)
+    profile = workday_profile(profile, form, job, store, scope)
     answers = {}
     for field in form.fields:
         retained = card.get('workday_saved', {}).get(field.id)
@@ -1012,7 +1013,7 @@ def prepare_workday_questions(store, scope, card, form, job, profile, cfg):
             answers[field.id] = retained['answer']
         else:
             answers[field.id] = field_answer(
-                field, values[field.id], field.section, dict(profile, _employer=job.get('company')),
+                field, values[field.id], field.section, profile,
                 cfg, facts, authorized=False).model_dump()
     return answers
 
