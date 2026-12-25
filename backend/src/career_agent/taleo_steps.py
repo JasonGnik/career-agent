@@ -1,5 +1,6 @@
 """Cook County's signed-in, external Taleo wizard."""
 import json
+from datetime import datetime
 import re
 from urllib.parse import urlsplit
 
@@ -19,7 +20,8 @@ ADDITIONAL = 'Additional Information'
 QUALIFICATIONS = 'Qualifications'
 STEPS = {PERSONAL: 2, ADDITIONAL: 3, QUALIFICATIONS: 4}
 MASS_PERSONAL = 'Personal Information'
-MASS_STEPS = {MASS_PERSONAL: 2, 'General Questions': 3, 'Job Specific Questions': 4, 'Education': 5}
+MASS_STEPS = {MASS_PERSONAL: 2, 'General Questions': 3, 'Job Specific Questions': 4, 'Education': 5,
+              'Employment History': 6, 'Licenses and Certifications': 7}
 NEXT = 'et-ef-content-ftf-saveContinueCmd'
 FORM = 'form#et-ef'
 
@@ -45,7 +47,8 @@ READ = r"""form => {
       label:prompt.replace(/\s+/g,' ').replace(/^\d+\.\s*/, '').replace(/\s*\.?\s*Required\s*$/, '').trim(),
       required:el.required || /\bRequired\b/.test(prompt),
       options:options.filter(x=>x && !/^(?:Not Specified|Select One\.\.\.)$/.test(x)).map(x=>({value:x,label:x})),
-      actual:radio ? (value && label(value)) : el.options ? el.selectedOptions[0]?.label.trim() : el.value
+      actual:radio ? (value && label(value)) : el.type==='checkbox' ? (el.checked?'Yes':'No') :
+          el.options ? el.selectedOptions[0]?.label.trim() : el.value
     });
   }
   return rows;
@@ -131,16 +134,17 @@ def _questions(flow, title, known):
     fields, proposed = [], {}
     for row in flow.page.locator(FORM).evaluate(READ):
         match = next((v for k, v in known.items() if row['id'].endswith(k)), None)
-        if not match and not row['required'] and title in (PERSONAL, MASS_PERSONAL):
+        if not match and not row['required'] and title in (PERSONAL, MASS_PERSONAL, 'Employment History'):
             continue
         radio = row['raw_type'] in ('radio', 'select-one')
         if (not row['label'] or not row['id'] or not row['name']
                 or radio and (not row['options'] or len({o['label'] for o in row['options']}) != len(row['options']))
-                or not radio and row['raw_type'] not in ('text', 'email', 'tel', 'textarea')):
+                or not radio and row['raw_type'] not in ('text', 'email', 'tel', 'textarea', 'checkbox')):
             flow.stop('Taleo has an unfamiliar question. Check the employer page before continuing.')
         row.pop('actual', None)
         row['required'] = bool(match) or row['required']
-        field = FormField(**row, section=title, type='single_select' if radio else 'text')
+        kind = {'checkbox': 'boolean', 'textarea': 'textarea'}.get(row['raw_type'], 'text')
+        field = FormField(**row, section=title, type='single_select' if radio else kind)
         fields.append(field)
         if match:
             value, key = match
@@ -237,11 +241,70 @@ def _education(flow):
     return known
 
 
+def _month(value):
+    for format in ('%b %Y', '%B %Y', '%Y-%m', '%m/%Y'):
+        try:
+            return datetime.strptime(value.replace('.', ''), format)
+        except ValueError:
+            pass
+
+
+def _employment(flow):
+    """Match each parsed row to exactly one confirmed role, including repeated employers."""
+    from .apply_deck import review_profile
+    candidate = review_profile(flow.store, flow.scope)
+    history = {}
+    for row in candidate[2].get('rule_rows', []) if candidate else []:
+        if row['key'].startswith('experience.') and isinstance(row['value'], str):
+            _, role, attr = row['key'].split('.', 2)
+            history.setdefault(role, {})[attr] = row['value']
+    page = flow.page
+    parsed = {r['id']: r.get('actual') for r in page.locator(FORM).evaluate(READ)}
+    known, used = {}, set()
+    for employer, company in parsed.items():
+        if not employer.endswith('_experience_Employer'):
+            continue
+        prefix = employer.removesuffix('Employer')
+        month, year = (parsed.get(prefix + 'BeginDate.' + part, '') for part in ('month', 'year'))
+        start = _month(f'{month} {year}')
+        matches = [(i, role) for i, role in history.items() if start and _month(role.get('start', '')) == start
+                   and (normalize(role.get('company', '')) in normalize(company)
+                        or normalize(role.get('title', '')) in normalize(parsed.get(prefix + 'JobFunction', '')))
+                   and role.get('company') and role.get('title')]
+        if len(matches) != 1 or matches[0][0] in used:
+            flow.stop('Check the employer and start date on each MassCareers work history entry.')
+        key, role = matches[0]
+        used.add(key)
+        current = normalize(role.get('end', '')) in ('present', 'current', 'ongoing')
+        end = _month(role.get('end', ''))
+        if not current and (not end or end < start):
+            flow.stop('Check the end date on your MassCareers work history.')
+        checkbox = prefix.replace('-frm-dv_', '-frm:dv_') + 'CurrentEmployer'
+        if checkbox not in parsed:
+            flow.stop('Check the current job setting on your MassCareers work history.')
+        page.locator(f'input[id={json.dumps(checkbox)}]').set_checked(current)
+        known[checkbox] = ('Yes' if current else 'No', 'experience')
+        values = dict(Employer=role['company'], JobFunction=role['title'])
+        bullets = [v for k, v in role.items() if k.startswith('bullet.')]
+        if bullets:
+            values['Responsibility'] = '\n'.join(bullets)
+        for name, date in [('BeginDate', start), ('EndDate', end)]:
+            if date:
+                values[name + '.month'] = date.strftime('%b')
+                values[name + '.year'] = date.strftime('%Y')
+        known.update({prefix + k: (v, 'experience') for k, v in values.items()})
+    if not used or page.locator('input[id$=PermissionToContact]:checked').count():
+        flow.stop('Check your work history and supervisor contact permissions on MassCareers.')
+    return known
+
+
 def _fill(flow, title):
     page = flow.page
     known = _personal(flow) if title in (PERSONAL, MASS_PERSONAL) else {}
     if title == 'Education':
         known = _education(flow)
+    elif title == 'Employment History':
+        known = _employment(flow)
     fields, proposed = _questions(flow, title, known)
     facts = {}
     if title in ('General Questions', 'Job Specific Questions'):
@@ -263,6 +326,10 @@ def _fill(flow, title):
         if field.raw_type == 'radio':
             group = page.locator(f'{FORM} input[type=radio][name={json.dumps(field.name)}]')
             group.and_(page.get_by_role('radio', name=value, exact=True)).check(timeout=4000)
+        elif field.raw_type == 'checkbox':
+            if not field.id.endswith('_experience_CurrentEmployer'):
+                flow.stop('Review the employer’s additional checkbox.')
+            page.locator(f'input[id={json.dumps(field.id)}]').set_checked(value == 'Yes')
         elif field.raw_type == 'select-one':
             target = page.locator(f'{FORM} select[id={json.dumps(field.id)}]')
             if target.evaluate('e=>e.selectedOptions[0]?.label.trim()') != value:
@@ -273,7 +340,7 @@ def _fill(flow, title):
                 element.fill(value)
     _check(flow, title)
     fresh, _ = _questions(flow, title, known)
-    if fields != fresh or page.locator(f'{FORM} [id$=sendMeJobs]:checked').count():
+    if fields != fresh or page.locator(f'{FORM} :is([id$=sendMeJobs],[id$=PermissionToContact]):checked').count():
         flow.stop('Taleo changed the questions or job alert settings after filling.')
     actual = {row['id']: row.get('actual') for row in page.locator(FORM).evaluate(READ)}
     rows = [dict(id=f.id, label=f.label, value=actual.get(f.id),
@@ -288,7 +355,14 @@ def run_steps(flow):
         if page.title() != title:
             continue
         _check(flow, title)
-        _fill(flow, title)
+        if title == 'Licenses and Certifications':
+            rows = page.locator(FORM).evaluate(READ)
+            if (not getattr(flow, 'optional_licenses', False) or not rows
+                    or any(r['required'] or '_certification_' not in r['id']
+                           or r.get('actual') not in ('', 'Not Specified', 'Month', 'Year') for r in rows)):
+                flow.stop('Check the licenses and certifications requested for this job.')
+        else:
+            _fill(flow, title)
         _check(flow, title)
         button = page.locator(f'{FORM} input[type=button]#{NEXT}')
         if (button.count() != 1 or not button.is_visible() or not button.is_enabled()
@@ -299,4 +373,7 @@ def run_steps(flow):
         button.click(timeout=10000)
         page.wait_for_load_state('domcontentloaded', timeout=15000)
         flow.challenge()
+    if flow.posting.host == MASS:
+        from .taleo_mass import remaining
+        return remaining(flow)
     flow.stop('Continue this application in the Taleo portal. Check the remaining questions before submitting.')

@@ -33,6 +33,11 @@ CONTROL = r"""(
         && ['/careersection/ex/jobapply.ftl','/careersection/careersection/candidateacquisition/flow.jsf'].includes(location.pathname)
         && button.matches('form#editTemplateMultipart-editForm') && document.title === 'Resume Upload'
         && document.querySelector('span.flowstatus')?.innerText === 'Step 1 out of 11')
+    || (location.host === 'massanf.taleo.net'
+        && ['/careersection/ex/jobapply.ftl','/careersection/careersection/candidateacquisition/flow.jsf'].includes(location.pathname)
+        && button.matches('form#editTemplateMultipart-editForm') && document.title === 'File Attachments'
+        && button.querySelector('input[name=jsfCmdId]')?.value === 'editTemplateMultipart-editForm-content-ftf-saveContinueCmd'
+        && ['Step 7 out of 10','Step 8 out of 11'].includes(document.querySelector('span.flowstatus')?.innerText))
     || (['/careersection/200/jobapply.ftl','/careersection/careersection/candidateacquisition/flow.jsf'].includes(location.pathname) &&
         button.matches('form#editTemplateMultipart-editForm') && document.title === 'Resume Parsing')
     || (location.host === 'massanf.taleo.net'
@@ -66,7 +71,7 @@ def write(request, origin):
     if mime.startswith('multipart/form-data;'):
         if source.netloc == target.netloc == 'massanf.taleo.net':
             return (source.scheme == 'https' and source.path in ('/careersection/ex/jobapply.ftl', flow)
-                    and target.path == flow and not target.query and resume_step(request))
+                    and target.path == flow and not target.query and resume_step(request, attachments=True))
         return (source.scheme == 'https' and source.netloc == target.netloc == 'cookcountyil.taleo.net'
                 and source.path in ('/careersection/200/jobapply.ftl', flow)
                 and target.path == flow and not target.query and resume_step(request))
@@ -82,6 +87,12 @@ def write(request, origin):
         if (source.scheme == 'https' and source.netloc == target.netloc == 'massanf.taleo.net'
                 and source.path in ('/careersection/ex/jobapply.ftl', flow) and not target.query):
             values = parse_qs(request.post_data or '', keep_blank_values=True)
+            if any(k.endswith('_certification_Certification') for k in values):
+                return continuation(values) and all(v == [''] for k, v in values.items()
+                    if k.endswith(('_certification_Certification', '_certification_numberId', '_certification_organization')))
+            if all(any(k.endswith('_experience_' + field) for k in values)
+                   for field in ('Employer', 'JobFunction', 'BeginDate.month', 'BeginDate.year')):
+                return continuation(values) and not any('PermissionToContact' in k for k in values)
             if all(any(k.endswith('_education_' + field) for k in values)
                    for field in ('Institution', 'Program', 'StudyLevel')):
                 return continuation(values)
@@ -142,6 +153,7 @@ def continuation(body):
     return (body.get('jsfCmdId') == ['et-ef-content-ftf-saveContinueCmd']
             and all(body.get(k) == [''] for k in ('vmAction', 'action', 'jsfCmdParams', 'akAlertCmd'))
             and not any('submit' in key.lower() or 'sendmejobs' in key.lower() or 'finaliz' in key.lower()
+                        or 'esignature' in key.lower()
                         for key in body))
 
 
@@ -154,7 +166,7 @@ def wizard_step(body):
                         for key in body)))
 
 
-def resume_step(request):
+def resume_step(request, attachments=False):
     from email.parser import BytesParser
     mime = request.headers['content-type']
     message = BytesParser().parsebytes(b'Content-Type: ' + mime.encode() + b'\r\n\r\n' + (request.post_data_buffer or b''))
@@ -170,6 +182,12 @@ def resume_step(request):
                     return False
                 files.append(key)
             values[key] = part.get_payload()
+    if attachments and not files and any(k.endswith('AttachedFilesBlock-uploadedFile') and not v for k,v in values.items()):
+        return (values.get('jsfCmdId') == 'editTemplateMultipart-editForm-content-ftf-saveContinueCmd'
+                and all(values.get(k) == '' for k in ('vmAction', 'action', 'jsfCmdParams', 'akAlertCmd'))
+                and not any('submit' in k.lower() for k in values)
+                and all(sum('AttachedFilesBlock-' in k and k.endswith(suffix) and v == 'on'
+                            for k, v in values.items()) == 1 for suffix in (':selectionid', ':resumeselectionid')))
     return (all(values.get(k) == '' for k in ('vmAction', 'action', 'jsfCmdParams'))
             and ((not files and values.get('jsfCmdId') == '') or
                  (len(files) == 1 and values.get('jsfCmdId') == 'editTemplateMultipart-editForm-content-ftf-saveContinueCmd'))

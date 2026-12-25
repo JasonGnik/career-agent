@@ -67,8 +67,15 @@ def account_for(vault: Path, posting, email):
             if not path or not Path(path).resolve().is_relative_to(vault):
                 raise ValueError('Account outside vault')
             account.path = Path(path).resolve()
-            if not account.status():
+            status = account.status()
+            if not status:
                 raise ValueError('Account missing from vault')
+            # A resumed registration can still write recovery credentials.
+            if status != 'signed_in':
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                if lookup() != previous:
+                    raise ValueError('Candidate identity changed during sign-in')
+
         elif not previous:
             if account.status():
                 raise ValueError('Unreconciled account in vault')

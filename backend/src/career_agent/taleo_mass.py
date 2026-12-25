@@ -1,5 +1,6 @@
 """MassCareers account setup and application. Keep employer credentials in the candidate vault."""
 from datetime import datetime
+from email.parser import BytesParser
 from email.utils import parseaddr
 import re
 import secrets
@@ -7,8 +8,10 @@ from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import TimeoutError
 
+from .ats_drafting import Answer
+from .ats_schema import FormField
 from .gate_taleo import (
-    ACCESS, AGREE, DIALOG, FLOW, MASS, STATEMENT, check, click, parse_resume, requisition, resume_command, same_job,
+    ACCESS, AGREE, DIALOG, FLOW, MASS, RESUME, STATEMENT, check, click, parse_resume, requisition, resume_command, same_job,
 )
 from .verification_inbox import headers, mail_parts
 
@@ -56,6 +59,25 @@ def recovery(flow):
     click(flow, page.locator('#' + DEFAULT), 'OK')
 
 
+def _attachment_command(mime, raw):
+    message = BytesParser().parsebytes(b'Content-Type: ' + mime.encode() + b'\r\n\r\n' + raw)
+    if not message.is_multipart():
+        return False
+    fields = {}
+    for part in message.get_payload():
+        name = part.get_param('name', header='content-disposition')
+        if (not name or name in fields or part.is_multipart() or part.get_filename()
+                or 'submit' in name.lower() or 'esignature' in name.lower()):
+            return False
+        fields[name] = part.get_payload(decode=True)
+    selected = [k.removesuffix(':selectionid') for k in fields if k.endswith(':selectionid')]
+    return (len(selected) == 1 and 'AttachedFilesBlock-' in selected[0]
+            and fields.get('jsfCmdId') == RESUME.encode()
+            and all(fields.get(k) == b'' for k in ('vmAction', 'action', 'jsfCmdParams', 'akAlertCmd'))
+            and any(k.endswith('AttachedFilesBlock-uploadedFile') and not v for k, v in fields.items())
+            and fields[selected[0] + ':selectionid'] == fields.get(selected[0] + ':resumeselectionid') == b'on')
+
+
 def allowed_write(request, posting, email):
     source, target = urlsplit(request.frame.url), urlsplit(request.url)
     if (request.method != 'POST' or not request.is_navigation_request() or request.frame.parent_frame is not None
@@ -65,11 +87,12 @@ def allowed_write(request, posting, email):
     mime = request.headers.get('content-type', '')
     if mime.startswith('multipart/form-data;'):
         return (target.path == FLOW and (source.path == FLOW or same_job(request.frame.url, posting))
-                and resume_command(mime, request.post_data_buffer or b''))
+                and (resume_command(mime, request.post_data_buffer or b'')
+                     or _attachment_command(mime, request.post_data_buffer or b'')))
     if mime.split(';')[0] != 'application/x-www-form-urlencoded':
         return False
     values = parse_qs(request.post_data or '', keep_blank_values=True)
-    if (any('submit' in key.lower() or 'sendmejobs' in key.lower() for key in values)
+    if (any(re.search(r'submit|sendmejobs|esignature|finaliz', key, re.I) for key in values)
             or any(values.get(key, ['']) != [''] for key in ('vmAction', 'action', 'jsfCmdParams'))):
         return False
     command = values.get('jsfCmdId')
@@ -84,7 +107,11 @@ def allowed_write(request, posting, email):
                         and k.removesuffix(':questionNo') + '-qr' in values for k in values)
         education = all(any(k.endswith('_education_' + field) for k in values)
                         for field in ('Institution', 'Program', 'StudyLevel'))
-        return personal or questions or education
+        work = all(any(k.endswith('_experience_' + field) for k in values)
+                   for field in ('Employer', 'JobFunction', 'BeginDate.month', 'BeginDate.year'))
+        names = ('_certification_Certification', '_certification_numberId', '_certification_organization')
+        optional = all(any(k.endswith(name) and v == [''] for k, v in values.items()) for name in names)
+        return (personal or questions or education or work or optional) and not any('PermissionToContact' in k for k in values)
     if target.path == STATEMENT:
         return same_job(request.frame.url, posting) and command == [AGREE]
     if source.path == LOGIN and target.path == LOGIN and command == [DIALOG + 'login-register']:
@@ -194,10 +221,45 @@ def _change(flow, temporary):
     flow.account.mark('created')
 
 
+def _attachments(flow):
+    page = flow.page
+    form = page.locator('form#editTemplateMultipart-editForm')
+    if (check(flow) not in (FLOW, '/careersection/ex/jobapply.ftl')
+            or page.locator('span.flowstatus').all_inner_texts()[:1] not in (['Step 7 out of 10'], ['Step 8 out of 11'])
+            or form.count() != 1 or form.locator('input[type=file]').count() != 1
+            or form.locator('input[type=file]').evaluate('e => e.files.length') != 0
+            or form.locator('input:checked').count() != 2 or form.locator('[id$=":selectionid"]:checked').count() != 1
+            or form.locator('[id$=":resumeselectionid"]:checked').count() != 1
+            or not re.search(r'(?<![\w.-])resume\.pdf(?![\w.-])', form.inner_text())):
+        flow.stop('Check the résumé selected in MassCareers File Attachments.')
+    field = FormField(id='mass_resume_selection', name='resumeselectionid', type='text', required=True,
+                      raw_type='attachment', label='Selected résumé attachment')
+    selected = Answer(value='resume.pdf', source='document', needs_review=False,
+                      reason='Selected by name in the employer’s file list.')
+    draft = flow.draft([field], 'File Attachments', prepare=lambda values: values.update({field.id: selected.model_dump()}))
+    status = 'filled' if draft.answers[field.id].value == selected.value else 'unverified'
+    flow.report([field], draft, [dict(id=field.id, label=field.label, value=selected.value, status=status)])
+    if page.title() != 'File Attachments':
+        flow.stop('MassCareers changed the file attachment step.')
+    click(flow, form.locator('input[type=button]#' + RESUME), 'Save and Continue')
+
+
+def remaining(flow):
+    page = flow.page
+    if page.title() == 'File Attachments':
+        _attachments(flow)
+    check(flow)
+    if page.title() == 'Electronic Signature':
+        flow.stop('MassCareers requires your handwritten-equivalent signature to certify your answers and authorize '
+                  'a background investigation. Review the statement and sign it yourself. Nothing was submitted.')
+    flow.stop('Continue this application in the MassCareers portal. Check the remaining questions before submitting.')
+
+
 def run(flow):
     page, account = flow.page, flow.account
     if account.host != MASS or account.email != flow.profile['email'] or page.url != flow.posting.apply_url:
         flow.stop('Check the MassCareers posting and account email.')
+    flow.optional_licenses = not re.search(r'\b(?:licen[sc]|certificat|credential)', page.locator('body').inner_text(), re.I)
     start = HOST + '/careersection/ex/jobapply.ftl?job=' + requisition(flow.posting)
     page.goto(start, wait_until='domcontentloaded', timeout=20000)
     if page.title() == 'Privacy Agreement':
