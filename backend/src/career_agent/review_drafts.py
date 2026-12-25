@@ -88,6 +88,45 @@ def tenure(field, rows, today):
         return draft(value, reason, [r for r in related if r['key'].endswith(('.title', '.start', '.end'))])
 
 
+def experience_choice(field, question, rows):
+    bullets = [r for r in rows if '.bullet.' in r['key'] and isinstance(r['value'], str)]
+    if not bullets:
+        return None
+
+    def examples(pattern):
+        return [r for r in bullets if re.search(pattern, r['value'], re.I)]
+
+    if question.startswith('how often do you write or review code'):
+        code = examples(r'\b(?:built|developed|wrote|implemented)\b.*\b(?:code|python|javascript|typescript|sql)\b')
+        if code and (value := _choice(field, 'Occasionally')):
+            return draft(value, 'Your résumé shows coding projects. Check how often you code now.', code[:2])
+    if re.match(r'(?:do you actively use|how often do you use) ai (?:coding )?tools\b|'
+                r'do you have hands-on technical experience implementing ai,', question):
+        ai = examples(r'\b(?:trained|built|used|implemented|developed)\b.*\b(?:ai|llm|chatgpt|copilot|claude)\b')
+        if ai and (value := _choice(field, 'Sometimes' if question.startswith('how often') else 'Yes')):
+            return draft(value, 'Your résumé describes working with AI. Check the tools and frequency.', ai[:2])
+    if question.startswith(('which best describes your strongest experience', 'have you led enterprise-scale software implementations')):
+        led = examples(r'\b(?:led|directed|managed)\b.*\bimplementations?\b.*\b(?:clients?|customers?|hospitals?)\b')
+        label = 'New customer implementations' if question.startswith('which') else 'Yes'
+        if led and (value := _choice(field, label)):
+            return draft(value, 'Your résumé shows implementation leadership. Check the scale and responsibilities.', led[:2])
+    if re.fullmatch(r'have you ever worked at (?:a )?(?:series [a-z]-[a-z] / )?early-stage company', question):
+        founders = [r for r in rows if r['key'].endswith('.title') and STARTUP.search(r['value'])]
+        if founders and (value := _choice(field, 'Yes')):
+            return draft(value, 'Your founder role suggests early-stage experience. Check the stage.', founders[:2])
+
+
+def missing_experience(field, question, rows):
+    if not re.match(r'(?:do you have (?:[a-z -]*experience\b|(?:(?:at least|more than) )?(?:\d+\+?|three)(?: or more)? years?\b)'
+                    r'|have you (?:managed|worked directly|served as a liaison)\b)', question):
+        return None
+    if re.search(r'\b(?:not|never|without|fired|terminated|convicted|under|minor|disability|medical)\b', question):
+        return None
+    history = [r for r in rows if r['key'].startswith('experience.') and '.bullet.' in r['key']]
+    if field.type != 'multi_select' and history and (value := _choice(field, 'No')):
+        return draft(value, 'I couldn’t verify the requested experience from your résumé. Check for omitted work.')
+
+
 def review_draft(field, profile, rows, today, category, *, company='') -> Answer | None:
     preferences = profile.get('answer_preferences', {})
     if (not preferences.get('draft_unverified', True)
@@ -95,8 +134,31 @@ def review_draft(field, profile, rows, today, category, *, company='') -> Answer
             or field.survey or clean_posting(field.label + ' ' + field.description)[1]):
         return None
     question = normalize(field.label).rstrip('?.: ')
+    if (preferences.get('draft_unverified') and field.type in ('single_select', 'multi_select')
+            and re.match(r'(?:have you worked with exchange market data licensing concepts\b|'
+                         r'what is your level of familiarity with fix market data messaging\b|'
+                         r'which of the following data distribution models have you worked with\b)', question)):
+        def data_topic(text):
+            return (normalize(text).replace('market data licensing concepts', 'market data')
+                    .replace('endpoints and licensing models', 'endpoints')
+                    .replace('partner onboarding/certification', 'partner onboarding'))
+        options = [o.model_copy(update={'label': data_topic(o.label)}) for o in field.options]
+        if eligibility_question(field.model_copy(update={'label': data_topic(question), 'options': options})):
+            return None
+        work = [r for r in rows if r['key'].startswith('experience.') and '.bullet.' in r['key']]
+        if work and not any(re.search(r'\b(?:exchange (?:market )?data|exchange feeds|data distribution|'
+                                      r'market data (?:licensing|feeds)|fix (?:messaging|market data))\b',
+                                      r['value'], re.I) for r in work):
+            labels = {'no experience with market data licensing concepts', 'none of the above',
+                      'limited or no exposure to fix market data or streaming data interfaces'}
+            matched = [o.label for o in field.options if normalize(o.label) in labels]
+            if len(matched) == 1 and (value := _choice(field, matched[0])):
+                return draft(value, 'I found no exchange data work in your résumé. Check the proposed experience level.')
     if human_only(field) or eligibility_question(field):
         return None
+    choices = field.type in ('boolean', 'single_select', 'multi_select') and preferences.get('draft_unverified')
+    if choices and (proposal := experience_choice(field, question, rows)):
+        return proposal
     recent = re.fullmatch(r"if you(?: are|['’]re) less than (\d{1,2}) years out of school,? what is your undergraduate gpa", question)
     if recent and preferences.get('gpa') and field.type in ('number', 'text'):
         schools = education_records([r for r in rows if r['key'].startswith('education.')])
@@ -133,7 +195,7 @@ def review_draft(field, profile, rows, today, category, *, company='') -> Answer
             if not any(year[0] in o.label for o in field.options) and (value := _choice(field, 'Other')):
                 return draft(value, 'Your education date falls outside the listed options.', dates)
     if category not in DRAFT_CATEGORIES and not re.search(r'\b(?:tools|agentic|ai tools|experience with)\b', question):
-        return None
+        return missing_experience(field, question, rows) if choices and category == 'other' else None
     rows = [r for r in rows if r['key'].startswith(('experience.', 'skills.'))
             and isinstance(r['value'], str) and r['value'].strip()]
     if category == 'tenure' or re.search(r'\byears?\b', field.label, re.I):
@@ -144,7 +206,7 @@ def review_draft(field, profile, rows, today, category, *, company='') -> Answer
                 and 'experience' in question and preferences.get('draft_unverified')
                 and not any(terms(question) & terms(r['value']) for r in rows)):
             return draft('0', 'No matching experience in your work history. Add any experience missing from your profile.')
-        return None
+        return missing_experience(field, question, rows) if choices else None
     if re.fullmatch(r'(?:do you have (?:any )?(?:prior )?start[ -]?up experience|have you (?:ever )?worked (?:at|for|in) a start[ -]?up)', question):
         founding = [r for r in rows if r['key'].startswith('experience.') and STARTUP.search(r['value'])]
         if founding and (value := _choice(field, 'Yes')):
@@ -180,3 +242,5 @@ def review_draft(field, profile, rows, today, category, *, company='') -> Answer
                and focus <= terms(row['value'])]
     if related and (value := _choice(field, 'Yes')):
         return draft(value, 'Related experience suggests this answer. Check the scope and proficiency.', related[:2])
+    if choices:
+        return missing_experience(field, question, rows)
