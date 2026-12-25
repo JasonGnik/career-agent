@@ -454,12 +454,49 @@ def us_work_without_sponsorship(profile):
 NEEDS_AUTHORIZATION = r'\b(?:need|require) (?:any )?(?:(?:form|type|kind) of )?(?:work )?authori[sz]ation\b'
 
 
+def us_status_labels(question, citizen):
+    region = rf'(?:the )?{US}'
+    if re.fullmatch(rf'are you (?:legally )?authorized to work in {region}(?:, indefinitely and for any employer,)? '
+                    r'without (?:requiring )?(?:current or future )?(?:employer )?sponsorship'
+                    r'(?: now| in the future| \(e\.g\.,? h-?1b\))?', question):
+        return ['Yes']
+    if re.fullmatch(rf'i am authorized to work in {region}|are you authorized to work in the stated location of this role|'
+                    r'do you have the legal right to work from that location|'
+                    r'are you currently legally authorized to work in the country in which this job is based'
+                    r'(?: \(e\.g\. you are a citizen, you have a visa, etc\.\))?', question):
+        return ['Yes']
+    if re.fullmatch(r'(?:will|do) you (?:now,? or (?:sometime )?in the future,? )?require '
+                    r'(?:(?:employment-based )?visa |a visa transfer or )?sponsorship'
+                    r'(?: to work in that location| for employment visa status| for an immigration-related employment benefit)?'
+                    r'(?:\?* \(e\.g\.,? (?:h-?1b visa status|h-?1b, tn, e-3, f-1 visa status)\))?|'
+                    rf'currently or in the future, would you require visa sponsorship to maintain employment in {region}|'
+                    rf'will you require sponsorship now or ever in the future to work in {region}', question):
+        return ['No']
+    if re.fullmatch(rf'which option best describes your current and future work authorization status in {region}', question):
+        return ['US Citizen or Permanent Resident (Green Card)']
+    if re.fullmatch(rf'select which best describes your right to work in {region}', question):
+        return ['I have permanent work rights']
+    if re.fullmatch(rf'are you currently authorized to work in {region}, and would you need an employer to provide '
+                    r'sponsorship or a transfer now or in the future', question):
+        return ['No visa required (e.g. US Citizen, Green Card holder)']
+    if re.fullmatch(rf'to be considered for this role, you must be legally authorized to work in {region} '
+                    r'without the need for employer sponsorship\. please select your current work authorization status', question):
+        return ['U.S. Citizen' if citizen else 'U.S. Lawful Permanent Resident (Green Card holder)']
+    if re.fullmatch(r'what type of visa will you require\? \(if applicable to above\)|'
+                    r'if so, are you eligible or currently in a period of optional practical training \(opt\)|'
+                    r'after the opt, are you eligible for a 24-month opt extension or are currently in a 24-month '
+                    r'opt extension based upon a degree from a qualifying u\.s\. institution in science, technology, '
+                    r'engineering, or mathematics after the optional practical training \(opt\)', question):
+        return ['NA', 'N/A', 'Not applicable']
+    return []
+
+
 def us_work_status(field, q, profile, cfg, country, interview):
     if (field.survey or human_only(field) or outside_applicant_section(field)
             or field.type not in ('boolean', 'single_select', 'text', 'textarea')):
         return None
     context = question_context(field).rstrip(' .…')
-    if context not in ('', 'select', 'choose one', 'work authorization') and not (
+    if context not in ('', 'select', 'choose one', 'work authorization', 'employment eligibility - us-based candidates') and not (
             context.startswith(('export control screening:', 'to conform to u.s. government space technology export regulations'))
             and '?' not in context):
         return None
@@ -511,7 +548,7 @@ def us_work_status(field, q, profile, cfg, country, interview):
                         r'best describes your [“"]?u\.s\. person[”"]? status', q):
             if value := _choice(field, 'I am a U.S. person'):
                 return Answer(value=value, source='eligibility proposal', reason='Check this definition against your US work status.')
-    options = []
+    options = us_status_labels(q, citizen) if country == 'United States' else []
     if q == 'citizenship status' or (country == 'United States' and re.fullmatch(
             rf'(?:what is your current (?:right to work status|{US} work authorization status)|'
             rf'{US} work authorization status)', q)):
@@ -1494,7 +1531,7 @@ def salary_answer(f, q, job, cfg, *, approved=False):
     blank = Answer(reason=(cfg.fallback_salary_text if cfg else '') or 'Confirm a salary expectation for this question.')
     context = ' '.join((q, question_context(f), normalize(f.placeholder)))
     if (f.type not in ('text', 'textarea', 'number') or outside_applicant_section(f)
-            or not re.search(r'expect|desired|seeking|target|requested|looking for|requirement|hop(?:ing|e) for|preferred', context)
+            or not re.search(r'expect|desired|ideal|seeking|target|requested|looking for|requirement|hop(?:ing|e) for|preferred', context)
             or re.search(r'history|previous|(?:current|prior|past) (?:base |annual )?(?:salary|pay|compensation)|'
                          r'earned|comfortable|willing to accept', context)):
         return blank
