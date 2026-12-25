@@ -217,7 +217,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
     </ReviewBar>
       {!!pauses.length && <div className="graphite-pauses">
         {pauses.map(item => <p key={item.id ?? item.finder_id} role="alert">
-          <strong>{item.status === 'captcha_pending' ? 'CAPTCHA needs you' : 'Verification required'} · {item.job.company} · {item.job.title}</strong>
+          <strong>{item.status === 'captcha_pending' ? 'Security check needed' : 'Verification required'} · {item.job.company} · {item.job.title}</strong>
           <span>{followUpStep(item)}</span>
           {dismiss(item)}
         </p>)}
@@ -248,7 +248,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
           onClick={() => void retryPreparation(recoverable)}>{queuing ? 'Queuing…' : 'Retry all'}</button>}
       </section>}
       <div ref={deckStart} className="graphite-deck">
-        {lastApproved && approval && <section className="fill-progress" aria-label="Last approved application">
+        {lastApproved && approval && !pauses.includes(lastApproved) && <section className="fill-progress" aria-label="Last approved application">
           <div role="status">
             <strong>{lastApproved.status === 'filling' ? 'Filling the application…' :
               lastApproved.status === 'dry_run_filled' && !lastApproved.missing_labels?.length ? 'Filled, not submitted' : approval.status}</strong>

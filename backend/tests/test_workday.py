@@ -183,6 +183,7 @@ def test_workday_public_posting_retries_timeout_and_http_500(store, monkeypatch,
     ('saved', 'registration_pending', ['login'], ['account_created']),
     ('new', None, ['register'], ['account_created']),
     ('email', None, ['register', 'login'], ['account_created', 'needs_email_verification', 'email_verified']),
+    ('before_login', 'signed_in', ['login'], ['needs_captcha', 'captcha_cleared']),
     ('captcha', 'signed_in', ['login'], ['needs_captcha', 'captcha_cleared']),
 ])
 def test_workday_authentication_from_saved_pages(store, monkeypatch, mode, saved_status, auth_posts, events):
