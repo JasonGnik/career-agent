@@ -274,3 +274,16 @@ def test_challenge_request_must_include_the_code(mime, body):
     request = SimpleNamespace(headers={'content-type': mime}, post_data_buffer=body)
     assert deck_browser.carries_code(request, CODE)
     assert not deck_browser.carries_code(request, 'XXXXXXXX')
+
+
+@pytest.mark.parametrize('body', [
+    '<p>Security code field on your application:</p><div>ABCD1234</div>After you enter it',
+    'Security code field on your application:&nbsp;<strong>ABCD1234</strong>',
+    'Security code field on your\napplication: <b>ABCD</b><b>1234</b>',
+    'Security code field on<br>your application:<br>ABCD1234<br>After you enter it',
+])
+def test_greenhouse_preserves_word_boundaries(tmp_path, monkeypatch, fake_gmail, body):
+    monkeypatch.setattr(verification_inbox, 'MAIL_TIMEOUT', .2)
+    since = datetime.now(timezone.utc)
+    fake_gmail.add(SENDER, SUBJECT.replace('to Example', 'to\r\n Example'), body, mime='text/html')
+    assert VerificationInbox(tmp_path).greenhouse('Example Studio', since) == (CODE, '')

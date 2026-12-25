@@ -21,9 +21,10 @@ CODE = re.compile(r'security code field on your application:\s*([A-Za-z0-9]{8})(
 def extract_greenhouse_code(sender: str, subject: str, text: str, employer: str) -> str | None:
     if not SENDERS.fullmatch(parseaddr(sender or '')[1]):
         return None
-    if (subject or '').strip().casefold() != f'security code for your application to {employer}'.strip().casefold():
+    expected = f'security code for your application to {employer}'
+    if ' '.join((subject or '').split()).casefold() != ' '.join(expected.split()).casefold():
         return None
-    codes = set(CODE.findall(text or ''))
+    codes = set(CODE.findall(' '.join((text or '').split())))
     return codes.pop() if len(codes) == 1 else None
 
 

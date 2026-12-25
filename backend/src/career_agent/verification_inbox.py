@@ -63,6 +63,8 @@ def approved_workday_link(value, origin):
 
 
 class MailHTML(HTMLParser):
+    blocks = {'br', 'p', 'div', 'li', 'tr', 'td', 'hr', 'h1', 'h2', 'h3'}
+
     def __init__(self, body, inline_links):
         super().__init__(convert_charrefs=True)
         self.links, self.text = [], []
@@ -70,9 +72,15 @@ class MailHTML(HTMLParser):
         self.feed(body)
 
     def handle_starttag(self, tag, attrs):
+        if tag in self.blocks:
+            self.text.append(' ')
         if tag == 'a':
             target = self.text if self.inline_links else self.links
             target.extend(v for k, v in attrs if k == 'href' and v)
+
+    def handle_endtag(self, tag):
+        if tag in self.blocks:
+            self.text.append(' ')
 
     def handle_data(self, data):
         self.text.append(data)
