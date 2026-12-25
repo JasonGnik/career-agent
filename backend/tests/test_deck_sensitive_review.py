@@ -46,28 +46,28 @@ def review(card):
                 reviewed_answers={k: card['answers'][k]['value'] for k in card['review_question_ids']})
 
 
-@pytest.mark.parametrize('url,question', [(URL, AUTH), (ASHBY, SCORE)])
-@pytest.mark.parametrize('echo', [False, True])
-def test_reviewed_choice_is_enough_to_approve(store, url, question, echo):
+@pytest.mark.parametrize('url,question,value', [(URL, AUTH, 'Yes'), (ASHBY, SCORE, 'a')])
+def test_missing_evidence_requires_an_explicit_answer(store, url, question, value):
     card = prepare(store, url, question)
     payload = review(card)
-    assert not card['missing']
-    assert payload['reviewed_answers'][question.id]
-    accepted = decide(store, SCOPE, 1, action='accept', **payload,
-                      edits=payload['reviewed_answers'] if echo else {})
-    assert accepted['answers'][question.id]['needs_review']
-    assert not store.all(SCOPE, 'apply_answer')
+    assert card['missing'] == [[question.id]]
+    assert payload['reviewed_answers'][question.id] is None
+    with pytest.raises(ValueError, match='Complete required fields'):
+        decide(store, SCOPE, 1, action='accept', **payload)
+    assert not store.claim()
+    accepted = decide(store, SCOPE, 1, action='accept', edits={question.id: value}, **payload)
+    assert accepted['answers'][question.id]['value'] == value
 
 
-def test_optional_guess_and_ordinary_choice_reach_fill(store):
+def test_optional_guesses_do_not_reach_fill(store):
     optional = SCORE.model_copy(update={'required': False})
     ordinary = field('Would you prefer a morning interview?', 'boolean')
-    card = prepare(store, URL, optional, ordinary, answers={SCORE.id: Answer(source='model draft', value='a'), ordinary.id: Answer(value='No', source='choice proposal')})
-    assert card['status'] == 'ready'
-    accepted = decide(store, SCOPE, 1, action='accept', **review(card))
-    assert accepted['answers'][SCORE.id]['value'] == 'a'
-    assert accepted['answers'][ordinary.id]['value'] == 'No'
-    assert not store.all(SCOPE, 'apply_answer')
+    card = prepare(store, URL, optional, ordinary, answers={
+        SCORE.id: Answer(source='model draft', value='a'), ordinary.id: Answer(value='No', source='choice proposal')})
+    assert card['missing'] == [[ordinary.id]]
+    accepted = decide(store, SCOPE, 1, action='accept', **review(card), edits={ordinary.id: 'Yes'})
+    assert accepted['answers'][SCORE.id]['value'] is None
+    assert accepted['answers'][ordinary.id]['value'] == 'Yes'
 
     received = {}
 
@@ -77,7 +77,7 @@ def test_optional_guess_and_ordinary_choice_reach_fill(store):
 
     result = execute_deck(store, store.claim(), filler=fill)
     assert result['status'] == 'dry_run_filled'
-    assert received == {SCORE.id: 'a', ordinary.id: 'No'}
+    assert received == {ordinary.id: 'Yes'}
 
 
 def test_skip_never_remembers(store):
@@ -98,11 +98,11 @@ def test_authorization_profile_fact_needs_no_extra_confirmation(store):
     assert accepted['answers'][AUTH.id]['value'] == 'Yes'
 
 
-def test_stored_text_score_cannot_be_echoed_or_bypass_snapshot(store):
+def test_stored_text_score_is_removed_and_user_edits_need_a_current_snapshot(store):
     score = field('Standardized test score')
     card = prepare(store, ASHBY, score, answers={score.id: Answer(source='model draft', value='1500')})
-    with pytest.raises(ValueError):
-        decide(store, SCOPE, 1, action='accept', version=1, edits={score.id: ' 1500 '}, anyway=True)
+    assert card['answers'][score.id]['value'] is None
+    assert card['missing'] == [[score.id]]
     with pytest.raises(ValueError):
         decide(store, SCOPE, 1, action='accept', **{**review(card), 'reviewed_snapshot': '0' * 64},
                edits={score.id: '1500'})
@@ -121,7 +121,8 @@ def test_work_authorization_does_not_prove_specific_citizenship(store):
         '{"work_authorized_us":true,"needs_sponsorship":false}')
     card, = deck(store, SCOPE)['cards']
     assert card['answers'][status.id]['needs_review']
-    assert not card['missing']
+    assert card['missing'] == [[status.id]]
+    assert card['answers'][status.id]['value'] is None
     accepted = decide(store, SCOPE, 1, action='accept', **review(card), edits={status.id: 'us'})
     assert accepted['answers'][status.id]['value'] == 'us'
 
@@ -142,6 +143,12 @@ def test_unconfirmed_provenance_cannot_be_echoed_as_fact(store, question, source
     card = prepare(store, URL, question, answers={question.id: answer})
     edits = {question.id: card['answers'][question.id]['value']}
     assert card['answers'][question.id]['needs_review']
+    if question.description or 'convictions' in question.label:
+        assert edits[question.id] is None
+        with pytest.raises(ValueError, match='Complete required fields'):
+            decide(store, SCOPE, 1, action='accept', **review(card))
+        assert not store.claim()
+        return
     accepted = decide(store, SCOPE, 1, action='accept', edits=edits, **review(card))
     assert accepted['answers'][question.id]['needs_review']
     assert not store.all(SCOPE, 'apply_answer')
@@ -246,7 +253,6 @@ AGE = field('Are you at least 18 years old?', 'boolean')
     field('Have you ever used Selenium?', 'boolean'),
     field('Have you previously used Playwright?', 'boolean'),
     field('Ever used Excel?', 'boolean'),
-    field('Tell us about the tools you used', 'text'),
     field('Prior use of Jira?', 'boolean'),
     field('Did you use SQL in production?', 'boolean'),
     field('Do you have experience using Jira?', 'boolean'),
@@ -277,10 +283,10 @@ AGE = field('Are you at least 18 years old?', 'boolean')
     field('Choose', 'boolean').model_copy(update={'name': 'isOver18'}),
     field('Choose', 'boolean', data_qa='minimumAgeRequirement'),
 ])
-def test_age_or_work_history_proposed_for_review(store, question):
+def test_missing_age_or_work_history_stays_blank(store, question):
     card = prepare(store, URL, question)
-    assert not card['missing']
-    assert review(card)['reviewed_answers'][question.id]
+    assert card['missing'] == [[question.id]]
+    assert review(card)['reviewed_answers'][question.id] is None
     assert card['answers'][question.id]['needs_review']
 
 
@@ -295,13 +301,13 @@ def test_human_can_answer_age_or_work_history(store, value, question):
 
 @pytest.mark.parametrize('value', ['Yes', 'No'])
 @pytest.mark.parametrize('question', [TOOLS, AGE, CURRENT_AGE, REMOTE, field('Are you 18+ years old?', 'boolean')])
-def test_age_or_work_history_proposal_can_be_approved(store, value, question):
+def test_unsubstantiated_age_or_work_history_is_removed(store, value, question):
     proposal = Answer(source='choice proposal', value=value)
     card = prepare(store, URL, question, answers={question.id: proposal})
     payload = review(card)
-    assert payload['reviewed_answers'][question.id]
-    accepted = decide(store, SCOPE, 1, action='accept', **payload)
-    assert accepted['answers'][question.id]['value'] == payload['reviewed_answers'][question.id]
+    assert payload['reviewed_answers'][question.id] is None
+    with pytest.raises(ValueError, match='Complete required fields'):
+        decide(store, SCOPE, 1, action='accept', **payload)
     assert not store.all(SCOPE, 'apply_answer')
 
 
@@ -325,6 +331,13 @@ def test_estimated_choice_is_editable(store, label):
     assert card['answers'][label]['needs_review']
     decide(store, SCOPE, 1, action='accept', edits={label: 'Yes'}, **review(card))
     assert store.claim()
+
+
+def test_documented_work_history_keeps_its_evidence(store):
+    question = field('Tell us about the tools you used')
+    answer = prepare(store, URL, question)['answers'][question.id]
+    assert answer['needs_review'] and answer['evidence']
+    assert 'reporting tool' in answer['value']
 
 
 def test_workflow_draft_accepts_card_approval(store):
@@ -351,15 +364,16 @@ def test_unverified_personal_choices_are_flagged(store, label):
     question = field(label, 'single_select', options=[
         dict(value='a', label='Yes'), dict(value='b', label='No')])
     card = prepare(store, URL, question)
-    assert card['answers'][label]['value'] in ('a', 'b')
+    preference = any(word in label for word in ('relocate', 'travel', 'hybrid'))
+    assert card['answers'][label]['value'] == ('a' if preference else None)
     assert card['answers'][label]['needs_review']
 
 
-def test_unknown_menu_uses_offered_value(store):
+def test_unknown_menu_waits_for_an_answer(store):
     question = field('When could you start?', 'single_select', options=[
         dict(value='a', label='Tomorrow'), dict(value='b', label='Next week')])
     card = prepare(store, URL, question)
-    assert card['answers'][question.id]['value'] in ('a', 'b')
+    assert card['answers'][question.id]['value'] is None
     assert card['answers'][question.id]['needs_review']
 
 
@@ -464,11 +478,11 @@ def test_writing_sample_preview_matches_approved_pdf(store):
     assert ' '.join(pdf.pages[0].extract_text().split()) == ' '.join(answer['reason'].split())
 
 
-def test_only_unavailable_attachments_block_review(store):
+def test_unavailable_attachments_and_unknown_authorization_block_review(store):
     video = field('Video introduction', 'file', file_upload=True)
     transcript = field('Official transcript', 'file', file_upload=True)
     card = prepare(store, URL, video, transcript, AUTH)
-    assert sorted(card['missing']) == sorted([[video.id], [transcript.id]])
+    assert sorted(card['missing']) == sorted([[video.id], [transcript.id], [AUTH.id]])
     for upload in (video, transcript):
         answer = card['answers'][upload.id]
         assert answer['needs_review'] and answer['reason'].startswith('Attach')

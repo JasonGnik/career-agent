@@ -12,11 +12,13 @@ from test_deck_sensitive_review import SCOPE, URL, field, prepare, review, store
     'Has your team shipped a mobile app?',
     'Was your schedule flexible?',
 ])
-def test_history_has_a_reviewable_answer(store, label):
+def test_history_without_evidence_needs_an_answer(store, label):
     card = prepare(store, URL, field(label, 'boolean'))
     payload = review(card)
-    assert payload['reviewed_answers'][label] in ('Yes', 'No')
-    assert decide(store, SCOPE, 1, action='accept', **payload)['status'] == 'filling'
+    assert payload['reviewed_answers'][label] is None
+    with pytest.raises(ValueError, match='required fields'):
+        decide(store, SCOPE, 1, action='accept', **payload)
+    assert decide(store, SCOPE, 1, action='accept', edits={label: 'Yes'}, **payload)['status'] == 'filling'
 
 
 SHIFTS = [dict(value='one', label='Days'), dict(value='two', label='Nights')]
@@ -27,13 +29,15 @@ SHIFTS = [dict(value='one', label='Days'), dict(value='two', label='Nights')]
     (field('Which shifts did you cover?', 'single_select', options=SHIFTS), 'two'),
     (field('Which shifts did you cover?', 'multi_select', options=SHIFTS), ['two']),
 ])
-def test_existing_history_proposal_can_be_approved(store, question, value):
+def test_history_proposal_needs_a_personal_answer(store, question, value):
     label = question.id
     proposal = Answer(source='choice proposal', value=value)
     card = prepare(store, URL, question, answers={label: proposal})
     assert card['answers'][label]['needs_review']
-    accepted = decide(store, SCOPE, 1, action='accept', **review(card))
+    assert card['answers'][label]['value'] is None
+    accepted = decide(store, SCOPE, 1, action='accept', edits={label: value}, **review(card))
     assert accepted['answers'][label]['value'] == value
+    assert accepted['answers'][label]['source'] == 'job_answer'
     assert accepted['status'] == 'filling'
 
 

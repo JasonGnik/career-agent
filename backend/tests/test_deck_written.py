@@ -25,11 +25,11 @@ def test_written_answers_change_with_profile_and_job():
     engineer = profile('Built a data warehouse on AWS.', 'Senior Engineer')
     first = written_drafts(form, job, answers, designer)
     second = written_drafts(form, job, answers, engineer)
-    assert first['aws']['value'].startswith('No')
+    assert 'aws' not in first
     assert second['aws']['value'] == 'I built a data warehouse on AWS.'
     assert second['aws']['evidence'][0]['id'] == 'b'
     assert (first['level']['value'], second['level']['value']) == ('Junior', 'Senior')
-    assert first['years']['value'] == '0'
+    assert 'years' not in first and 'years' not in second
     assert all(a['needs_review'] for a in [*first.values(), *second.values()])
     assert 'AWS' in writing_sample(job, engineer)
     assert 'AWS' not in writing_sample(job, designer)
@@ -57,6 +57,11 @@ def test_record_controls_never_receive_numeric_or_text_placeholders():
     candidate = profile('Designed an inventory system for schools.', 'Engineer')
     form = SimpleNamespace(fields=[
         field('postal', 'ZIP code', 'text'),
+        field('seniority', 'What is your seniority level?', 'text'),
+        field('accommodation', 'Do you need any accommodations?', 'text'),
+        field('aliases', 'List your previous names', 'text'),
+        field('permissions', 'What licenses do you currently hold?', 'text'),
+        field('number', 'What is your driving licence number?', 'number'),
         field('year', 'Education History — End year', 'number').model_copy(update={'raw_type': 'EducationHistory.endDate-year'}),
         field('month', 'Start date month', 'text'),
     ])

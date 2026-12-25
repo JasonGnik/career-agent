@@ -16,7 +16,7 @@ def test_prompt_only_for_unresolved_facts(tmp_path):
     (tmp_path / 'apply-profile.json').write_text('{"answer_preferences":{"willing_any_location":true}}')
     office = field('Are you willing to work in the office?')
     essay = field('Why Example?', 'textarea')
-    unknown = field('Do you hold a driving license?')
+    unknown = field('Do you use spreadsheets?')
     form = ApplicationForm(ats='ashby', board='example', job_id='abc', title='Engineer',
                            apply_url='', source_url='', fields=[essay, office, unknown])
     card = dict(finder_id=1, job=dict(company='Example', description='Build engines.'),
@@ -36,6 +36,6 @@ def test_prompt_only_for_unresolved_facts(tmp_path):
     assert [q['id'] for q in questions] == [unknown.id]
     assert card['answers'][office.id]['value'] is None
     assert not answer_fact_inputs(form, dict(card, answer_fact_inputs=fingerprint), candidate)[2]
-    unknown.label = 'If yes, do you hold a driving license?'
+    unknown.label = 'If yes, do you use spreadsheets?'
     questions, _, _ = answer_fact_inputs(form, card, candidate)
     assert questions[0]['previous_question']['label'] == office.label

@@ -105,3 +105,16 @@ def test_refresh_only_versioned_unconfirmed_evidence_backed_prose():
     for version in (None, ANSWER_DRAFT_VERSION, ANSWER_DRAFT_VERSION + 1):
         card['answer_draft_version'] = version
         assert not draft_questions(form, card)
+
+
+@pytest.mark.parametrize('label', [
+    'Tell us about your security clearance.',
+    'Describe your work authorization.',
+    'Do you have a valid driver’s licence?',
+    'Can you perform all essential functions?',
+])
+def test_eligibility_goes_to_neither_model(label):
+    field = prompt(label)
+    assert not model_question(field, JOB, {})
+    assert not model_question(field, JOB, {}, from_notes=True)
+    assert not factual(field, JOB)

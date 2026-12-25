@@ -299,10 +299,10 @@ def test_existing_greenhouse_card_only_lists_questions_that_need_a_candidate(sto
     with TestClient(create_app(root)) as client:
         card = client.get('/apply-deck/1/detail').json()
         assert set(card['review_question_ids']) >= {f.id for f in (unknown[0], *unknown[2:])}
-        assert not card['missing_labels']
+        assert card['missing_labels'] == [[unknown[2].label], [unknown[3].label]]
         assert [card['answers'][f.id]['value'] for f in known] == ['Chicago', 'Chicago', '1', '0', 'Yes']
         assert card['answers'][unknown[1].id]['value'] == '1'
-        assert card['answers'][unknown[3].id]['source'] == 'requirement proposal'
+        assert card['answers'][unknown[3].id]['value'] is None
         assert not store.get(SCOPE, 'apply_card', 'finder-1')['answers'][known[0].id]['value']
         response = client.post('/apply-deck/1/decision', json=dict(action='save', version=1,
                                                                   edits={unknown[0].id: 'I like the product.'}))
@@ -317,7 +317,7 @@ def test_existing_greenhouse_card_only_lists_questions_that_need_a_candidate(sto
     assert [drafted[f.id].value for f in known] == ['Chicago', 'Chicago', '1', '0', 'Yes']
     assert drafted[unknown[1].id].value == '1'
     assert drafted[unknown[2].id].value is None
-    assert drafted[unknown[3].id].needs_review and drafted[unknown[3].id].value == '1'
+    assert drafted[unknown[3].id].needs_review and drafted[unknown[3].id].value is None
 
     travel = form.model_copy(update={'fields': [unknown[1]]})
     stored_travel = {unknown[1].id: Answer(reason='Candidate has not decided.').model_dump()}
@@ -479,7 +479,7 @@ def test_model_drafts_are_checked_and_remain_in_review(store, monkeypatch):
     assert calls[:3] == ['draft_apply_answers', 'check_atomic_claims_batch', 'check_apply_card']
     assert calls.count('draft_apply_answers') == 1
     assert question in reviewed['review_question_ids']
-    assert unknown in reviewed['review_question_ids'] and not reviewed['missing_labels']
+    assert unknown in reviewed['review_question_ids'] and reviewed['missing_labels'] == [[unknown]]
     assert reviewed['answers'][unknown]['needs_review']
     assert answer['source'] == 'model draft' and answer['value'] == text
     assert reviewed['answers'][unsupported]['needs_review']
@@ -555,9 +555,14 @@ def test_unanswered_optional_fields_do_not_hold_application_review(store):
     required = field('What dates did you attend this training program?', 'text')
     store_axon_card(store, [optional, required])
     card, = deck(store, SCOPE)['cards']
-    assert card['review_question_ids'] == [optional.id, required.id]
+    assert card['review_question_ids'] == [required.id]
+    assert card['answers'][optional.id]['value'] is None
     assert card['answers'][optional.id]['needs_review']
-    assert not card['missing']
+    assert card['missing'] == [[required.id]]
+    accepted = decide(store, SCOPE, 1, action='accept', version=card['version'],
+                      reviewed_answers={required.id: None}, reviewed_snapshot=card['review_snapshot'],
+                      edits={required.id: 'March 2022'})
+    assert accepted['status'] == 'filling' and not accepted['answers'][optional.id]['value']
 
 
 def test_optional_prose_excludes_personal_and_conditional_questions():
@@ -792,10 +797,10 @@ def test_export_and_unrestricted_work_questions_use_confirmed_profile_facts(stor
     path.write_text(json.dumps(dict(profile, standard_answers=[dict(match=['^are you a us citizen$'], answer='Yes')])))
     card, = deck(store, SCOPE)['cards']
     assert [card['answers'][f.id]['value'] for f in (primary, additional, first, full_time, unrestricted, status, attest)] == [
-        'n', 'na', 'na', 'y', 'Yes', 'us', 'Yes']
-    for f in (first, full_time, unrestricted, status):
+        None, None, None, 'y', 'Yes', 'us', 'Yes']
+    for f in (full_time, unrestricted, status):
         assert f.id not in card['review_question_ids']
-    for f in (primary, additional, attest):
+    for f in (primary, additional, first, attest):
         assert f.id in card['review_question_ids'] and card['answers'][f.id]['needs_review']
 
 
@@ -912,8 +917,14 @@ def test_sponsorship_guess_does_not_propagate_across_companies(store, decision):
     job, form = store_axon_card(store, [original])
     (store.app_path.parent / 'apply-profile.json').write_text('{"needs_sponsorship":null}')
     card, = deck(store, SCOPE)['cards']
-    decide(store, SCOPE, 1, action=decision, version=1, edits={original.id: 'no'},
-           reviewed_answers={original.id: card['answers'][original.id]['value']}, reviewed_snapshot=card['review_snapshot'])
+    assert card['answers'][original.id]['value'] is None
+    params = dict(action=decision, version=1, reviewed_answers={original.id: None}, reviewed_snapshot=card['review_snapshot'])
+    if decision == 'accept':
+        with pytest.raises(ValueError, match='required fields'):
+            decide(store, SCOPE, 1, **params)
+    else:
+        decide(store, SCOPE, 1, **params)
+    assert not store.claim()
     later = [
         field('Will you now or in the future require sponsorship for any employment visa status (including but not limited to OPT/CPT, H-1B, H-1B transfer, etc.)?',
               'single_select', options=[dict(value='1', label='Yes'), dict(value='0', label='No')]),
@@ -2579,8 +2590,8 @@ def test_axon_answer_replay_and_cross_employer_reuse(store, action):
     later_job = {**job, 'company': 'Other Studio', 'url': URL + '2'}
     memory_only = ApplyProfile()
     drafted, _ = draft_answers(store, SCOPE, later_form, later_job, profile, files, memory_only)
-    assert [a.value for a in drafted.values()] == ['Yes', 'Yes', 'Yes', None, None, None, None, None]
-    assert drafted[later[2].id].source == 'requirement proposal'
+    assert [a.value for a in drafted.values()] == ['Yes', 'Yes', None, None, None, None, None, None]
+    assert drafted[later[2].id].needs_review
     general_contract = field(
         'Do you have any contractual obligations that would interfere with your ability to join any employer?', 'boolean')
     with store.db() as db:
@@ -2618,9 +2629,8 @@ def test_answer_memory_preserves_current_rules_and_eligibility_context(store):
     form = fixture_schema(parse_posting(URL)).model_copy(update={
         'fields': [travel, able, combined, export, incompatible, missing_context]})
     answers, _ = draft_answers(store, SCOPE, form, job, {}, {}, ApplyProfile())
-    assert [a.value for a in answers.values()] == ['No', 'Yes', None, '1', '1', '1']
-    assert answers[incompatible.id].source == 'requirement proposal' and answers[incompatible.id].needs_review
-    assert answers[missing_context.id].source == 'requirement proposal' and answers[missing_context.id].needs_review
+    assert [a.value for a in answers.values()] == ['No', 'Yes', None, '1', None, None]
+    assert answers[incompatible.id].needs_review and answers[missing_context.id].needs_review
     cfg = ApplyProfile(standard_answers=[dict(match=['travel up to 25%'], answer='Up to 25%', flag=True)])
     answers, _ = draft_answers(store, SCOPE, form, job, {}, {}, cfg)
     assert answers[travel.id].value == 'Yes' and answers[travel.id].needs_review
@@ -2639,9 +2649,9 @@ def test_approval_remembers_edits_but_skips_guesses(store, decision):
     alerts = field('Please email me about future job openings', 'boolean', required=False)
     job, _ = store_axon_card(store, [axon_fields()[0], requirement, city, alerts])
     card, = deck(store, SCOPE)['cards']
-    assert card['review_question_ids'] == [requirement.id, alerts.id]
+    assert card['review_question_ids'] == [requirement.id]
     assert card['answers'][alerts.id]['needs_review']
-    assert card['answers'][requirement.id]['value'] == 'Yes'
+    assert card['answers'][requirement.id]['value'] is None
     assert card['answers'][requirement.id]['needs_review']
     assert not store.all(SCOPE, 'apply_answer')
     seen = {key: card['answers'][key]['value'] for key in card['review_question_ids']}
@@ -2650,13 +2660,13 @@ def test_approval_remembers_edits_but_skips_guesses(store, decision):
             decide(store, SCOPE, 1, action=decision, version=card['version'], reviewed_answers={})
         assert not store.claim()
     decide(store, SCOPE, 1, action=decision, version=card['version'],
-           edits={city.id: 'Sample City', alerts.id: 'Yes'}, reviewed_answers=seen, remember=False)
+           edits={city.id: 'Sample City', alerts.id: 'Yes', requirement.id: 'No'}, reviewed_answers=seen, remember=False)
     entries = store.all(SCOPE, 'apply_answer')
     assert {e['question']: e['answer'] for e in entries} == (
-        {axon_fields()[0].label: 'Yes', city.label: 'Sample City'}
+        {axon_fields()[0].label: 'Yes', city.label: 'Sample City', requirement.label: 'No'}
         if decision == 'accept' else {})
     key = memory_key(requirement, job['company'], job['url'])
-    assert not store.get(SCOPE, 'apply_answer', key)
+    assert bool(store.get(SCOPE, 'apply_answer', key)) == (decision == 'accept')
     assert bool(store.claim()) == (decision == 'accept')
 
 

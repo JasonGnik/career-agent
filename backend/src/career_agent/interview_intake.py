@@ -19,7 +19,7 @@ from .profile_facts import _replace, _save_correction, profile_facts
 from .profile_projection import application_evidence, project_application, usable
 from .store import ident, now
 
-CLEARABLE = {'date_of_birth', 'criminal_history', 'gpa', 'preferred_name', 'languages', 'linkedin_url'}
+CLEARABLE = {'date_of_birth', 'criminal_history', 'ever_held_clearance', 'gpa', 'preferred_name', 'languages', 'linkedin_url'}
 OPTIONAL = set(application_intake.APP_KEYS) | {
     'current_company', 'linkedin_url', 'salary_expectation', 'has_restrictive_agreement',
     'target_roles', 'management_experience', 'skills', 'domains', 'application_story',

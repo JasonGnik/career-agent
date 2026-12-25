@@ -32,8 +32,6 @@ def answer(field, preferences=None, *, rows=(), applied=False, **profile):
     ('Were you referred?', 'No'),
     ('Do any of your relatives work here?', 'No'),
     ('Are you a former government employee?', 'No'),
-    ('Do you hold a security clearance?', 'No'),
-    ('Are you willing to obtain a security clearance?', 'Yes'),
     ('How did you hear about this job?', 'Indeed'),
     ('Address type', 'Home'),
     ('What is your desired salary?', '55000'),
@@ -84,7 +82,7 @@ def test_history_and_review_defaults():
     result = answer(field)
     assert result.value == 'opt0' and result.needs_review and result.source == 'review draft'
     assert answer(field, rows=[dict(key='experience.0.company', value='Example Inc.')]).value == 'opt0'
-    assert answer(control('Are you subject to a non-compete?')).needs_review
+    assert not answer(control('Are you subject to a non-compete?'))
     assert answer(control('Have you previously applied here?'), applied=True).value == 'No'
     assert answer(control('Which city and state will you be working from?'), city='Example', state='AZ').needs_review
 
@@ -345,9 +343,25 @@ def test_applicant_details_use_the_right_identity_and_link():
 @pytest.mark.parametrize('label', [
     'Do you require any form of authorization to work legally in the United States?',
     'Do you need authorization to work in the US?',
-    'Will you require work authorization?',
+
 ])
 def test_needing_authorization_is_the_inverse_of_having_it(label):
     field = control(label, kind='boolean')
     assert answer(field, work_authorization={'United States': True}).value == 'No'
     assert answer(field, work_authorization={'United States': False}).value == 'Yes'
+
+
+@pytest.mark.parametrize('label', [
+    'Will you require work authorization?',
+    'Are you authorized to work in Canada?',
+    'Will you need a visa sponsorship to work in the UK?',
+    'Are you eligible to work in the US and Canada?',
+    'Do you hold a security clearance?',
+    'Are you willing to obtain a security clearance?',
+    'Do you meet the citizenship requirements to obtain a U.S. security clearance?',
+    'Can you confirm you hold the required licenses?',
+    'Are you able to work onsite with a valid driving licence?',
+])
+def test_no_eligibility_answer_without_matching_facts(label):
+    assert not answer(control(label, ['Yes', 'No']), work_authorization={'United States': True},
+                      visa_sponsorship={'United States': False})

@@ -12,7 +12,7 @@ def question(key, label, *labels, kind='single_select', section='Application', r
                      options=options, required=required)
 
 
-def review(profile, fields, *, born=None, rows=()):
+def review(profile, fields, *, born=None, rows=(), expected_missing=()):
     form = ApplicationForm(ats='lever', board='sample', job_id='1', title='Designer',
                            apply_url='', source_url='', fields=fields)
     job = dict(company='Example', location='Seattle, WA', title='Designer')
@@ -20,12 +20,12 @@ def review(profile, fields, *, born=None, rows=()):
     evidence = dict(disclosures=profile.pop('eeo', {}), rule_rows=rows)
     candidate = (profile, ApplyProfile(date_of_birth=born), evidence)
     complete_review(form, dict(answers=answers), job, candidate, applied=True)
-    assert not missing(form, answers)
+    assert missing(form, answers) == [[key] for key in expected_missing]
     return answers
 
 
 @pytest.mark.parametrize(('state', 'born', 'sponsorship', 'languages', 'disability', 'gpa', 'expected'), [
-    ('CA', '2000-01-01', False, '', 'No', '3.6', ('Yes', 'Yes', 'No', 'No', ['languages-1'], 'ada-1')),
+    ('CA', '2000-01-01', False, '', 'No', '3.6', ('Yes', 'Yes', 'No', None, None, 'ada-1')),
     ('OR', '2012-01-01', True, 'French (native), English', 'Yes', '2.8',
      ('No', 'No', 'Yes', 'Yes', ['languages-0', 'languages-1'], 'ada-0')),
 ])
@@ -36,7 +36,7 @@ def test_review_uses_each_applicants_interview(state, born, sponsorship, languag
     fields = [
         question('local', 'Are you a resident of California?', kind='boolean', section=section),
         question('age', 'Are you over the age of 18?', kind='boolean'),
-        question('visa', 'Will you require visa sponsorship in the future?', kind='boolean'),
+        question('visa', 'Will you now or in the future require visa sponsorship?', kind='boolean'),
         question('french', 'Can you speak French fluently?', kind='boolean'),
         question('languages', 'Language skills', 'French (FRA)', 'English (ENG)', kind='multi_select'),
         question('ada', 'DisabilityStatus', 'Yes, I have a disability', 'No, I do not have a disability'),
@@ -44,7 +44,7 @@ def test_review_uses_each_applicants_interview(state, born, sponsorship, languag
         question('share', 'Please share my resume with your partners.', kind='boolean', section=section),
         question('history', 'Have you applied here before?', kind='boolean'),
     ]
-    answers = review(profile, fields, born=born)
+    answers = review(profile, fields, born=born, expected_missing=() if languages else ('french', 'languages'))
     assert tuple(a['value'] for a in answers.values()) == (*expected, gpa, 'Yes', 'No')
     for key in ('age', 'ada', 'gpa'):
         assert not answers[key]['needs_review']
@@ -64,7 +64,8 @@ def test_review_uses_employer_ids_for_proposals():
         question('offers', 'Do you have any outstanding offers?', 'No', 'Yes'),
         question('shift', 'Are you able to commit to a part-time internship?', 'No', 'Yes'),
     ]
-    answers = review(dict(answer_preferences={}), fields, rows=[dict(key='skills.design', value='Sketch')])
+    answers = review(dict(answer_preferences={}), fields, rows=[dict(key='skills.design', value='Sketch')],
+                     expected_missing=('level', 'job'))
     assert [a['value'] for a in answers.values()] == [
-        'commute-1', 'privacy-1', 'level-1', ['tools-1'], 'job-1', 'ties-1', 'offers-0', 'shift-1']
+        'commute-1', 'privacy-1', None, ['tools-1'], None, 'ties-1', 'offers-0', 'shift-1']
     assert all(a['needs_review'] for a in answers.values())

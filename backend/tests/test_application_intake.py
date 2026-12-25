@@ -193,7 +193,7 @@ def test_profile_reuses_application_answers_and_preserves_explicit_opt_out(tmp_p
     for key in ('willing_any_location', 'accept_compensation', 'agree_acknowledgements', 'no_referrals', 'no_conflicts'):
         assert values[key] is False
     answers = dict(date_of_birth='1994-02-14', gpa='3.25', linkedin_url='https://linkedin.com/in/sample',
-                   preferred_name='Sam', languages='English, French', criminal_history=False,
+                   preferred_name='Sam', languages='English, French', criminal_history=False, ever_held_clearance=False,
                    accept_compensation=True, willing_any_location=False, agree_acknowledgements=False,
                    eeo_pronouns='They/them',
                    eeo_transgender='Decline to answer')
@@ -206,11 +206,11 @@ def test_profile_reuses_application_answers_and_preserves_explicit_opt_out(tmp_p
     assert answers.items() <= state['values'].items()
     profile = project_application(profile_facts(store, 'synthetic'))
     assert profile['eeo'] == {'pronouns': 'They/them', 'transgender': 'Decline to answer'}
-    assert {'gpa': '3.25', 'criminal_history': False, 'willing_any_location': False,
+    assert {'gpa': '3.25', 'criminal_history': False, 'ever_held_clearance': False, 'willing_any_location': False,
             'address_type': 'Home', 'accept_compensation': True, 'agree_acknowledgements': False}.items() <= profile['answer_preferences'].items()
-    send(edits={'gpa': None, 'criminal_history': None, 'date_of_birth': None, 'eeo_pronouns': None})
+    send(edits={'ever_held_clearance': None, 'gpa': None, 'criminal_history': None, 'date_of_birth': None, 'eeo_pronouns': None})
     send(confirm=True)
-    assert not {'gpa', 'date_of_birth', 'criminal_history', 'eeo_pronouns'} & interview(store, 'synthetic')['values'].keys()
+    assert not {'ever_held_clearance', 'gpa', 'date_of_birth', 'criminal_history', 'eeo_pronouns'} & interview(store, 'synthetic')['values'].keys()
 
 
 @pytest.mark.parametrize('key,value', [('date_of_birth', '2001-02-29'), ('date_of_birth', '2999-01-01'),
