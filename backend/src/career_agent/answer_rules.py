@@ -15,6 +15,7 @@ from .deck_answers import (NEEDS_AUTHORIZATION, NYC, SF, clearance_answer, confi
                            us_work_status)
 from .deck_screening import residence_answer
 from .employment_history import NEVER
+from .finder.salary import AMOUNT, amount
 from .intake_claims import linkedin_question
 from .profile_import import STATE_ABBREVIATIONS, is_linkedin_profile
 
@@ -49,7 +50,7 @@ CATALOG = {
     'attention': Rule('rule', ATTENTION),
     'sponsorship': Rule('verified', r'sponsor|immigration support'),
     'authorization': Rule('verified', r'authori[sz].*work|work authori[sz]|(?:eligible|permitted) to work|work permit|right to work'),
-    'job_board': Rule('rule', r'^(?:where|how) did you (?:first )?(?:hear|find|learn)|^source of application|^where have you seen .* prior to applying|^(?:please )?tell us how you heard about'),
+    'job_board': Rule('rule', r'^(?:where|how) did you (?:first )?(?:hear|find|learn)|^source of application|^where have you learned about|^where have you seen .* prior to applying|^(?:please )?tell us how you heard about'),
     'consent': Rule('yes', r'\b(?:consent|gdpr)\b|^point of data transfer$|privacy (?:policy|notice)|(?:can|may) we contact|can contact me|'
                     r'\b(?:collect\w*|process\w*|shar\w*)\b.*\b(?:personal (?:data|information)|contact information|my resume|your resume)\b|'
                     r'\b(?:sms|whatsapp messages?|text messages?)\b|(?:willing|agree|submit|undergo|authorize).*(?:background check|drug (?:test|screen))', AGREE),
@@ -75,7 +76,8 @@ CATALOG = {
                  r'ever interviewed|previously interviewed|interviewed (?:at|with|for|here)|'
                  r'(?:outstanding|pending|competing|other|active|current|any) (?:job )?(?:offers?|deadlines?)|'
                  r'offer deadlines?|currently (?:work|working) (?:for|at)|(?:are you|currently) (?:an? )?(?:current )?employee of)\b'),
-    'prior_employment': Rule('draft', r'\b(?:worked (?:for|at|here)|been employed|been an employee|former (?:.+ )?employee|employment history|'
+    'prior_employment': Rule('draft', r'\b(?:worked (?:for|at|here)|been employed|been an employee|former (?:.+ )?employee|employment history$|'
+                             r'(?:ever been a volunteer at|are you a current .+ employee|were you previously an? .+ employee)|'
                              r'previous employee|current or previous .+ employee|previously employed|ever been,? an employee)\b', DRAFT),
     'future_workplace': Rule('draft', r'(?:which|what) city and state .*work(?:ing)? from|where will you (?:be )?work(?:ing)? from', DRAFT),
     'travel': Rule('yes', r'\btravel(?:ling|ing)?\b', LOCATION),
@@ -183,6 +185,7 @@ def disclosure(field, key, saved):
         return unique_option(field, lambda label: veteran(label) == veteran(choice))
     if key == 'disability':
         def disability(label):
+            label = label.replace('’', "'").replace("don't", 'do not')
             if re.match(r'no,? i (?:have never had|do not have) a disability\b', label):
                 return 'no'
             if re.match(r'yes,? i have a disability\b', label):
@@ -257,6 +260,14 @@ def disclosure_fallback(field):
 def work_status_answer(field, question, profile, job, country, cfg, interview):
     if field.type not in ('boolean', 'single_select', 'multi_select'):
         return None
+    if (country == 'United States' and (interview or {}).get('work_authorization.status') in (
+            'us_citizen', 'us_permanent_resident') and (profile.get('visa_sponsorship') or {}).get(country) is False
+            and (profile.get('work_authorization') or {}).get(country) is True
+            and question == ('are you currently eligible to work in the country outlined for this position, '
+                             f"and authorized to work for {normalize(job.get('company', ''))} on an ongoing indefinite basis")
+            and question_context(field).rstrip(' .…') in ('', 'select', 'choose one')):
+        return Answer(value=remembered_choice(field, 'Yes'), source='review draft',
+                      reason='Check your unrestricted US work status against the location of this role.')
     if key := eligibility_key(field, job.get('company', ''), country):
         if text := eligibility_profile_value(profile, key):
             if value := eligibility_choice(field, key, text):
@@ -276,10 +287,19 @@ def location_choice(field, question, profile, job):
     if not field.options:
         return None
     city = normalize(profile.get('city') or '')
-    if re.search(r'which office|which of our offices|which location', question):
-        sites = [normalize(site).split(',')[0].removesuffix(' city') for site in (job.get('location') or '').split(';')]
-        if value := unique_option(field, lambda label: label.removesuffix(' city') in sites):
-            return value
+    if ('commutable' not in question
+            and re.search(r'which office|which of our offices|which location|^office location$|ideal work location', question)):
+        locations = normalize(job.get('location') or '')
+        sites = {site.partition(',')[0].strip().removesuffix(' city') for site in locations.split(';')}
+
+        def listed(label):
+            name = re.sub(r"^i['’]d work (?:hybrid )?from ", '', label).removesuffix(' hq')
+            city, _, state = name.partition(', ')
+            return city.removesuffix(' city') in sites or bool(state and f'{city} ({state})' in locations)
+
+        matches = [o.label for o in field.options if o.value and listed(normalize(o.label))]
+        if matches and (len(matches) == 1 or field.type == 'multi_select'):
+            return remembered_choice(field, '\n'.join(matches))
     if city and not residence_conflict(('city',), profile):
         place = next((pattern for pattern in (NYC, SF) if re.fullmatch(pattern, city)), re.escape(city))
 
@@ -295,8 +315,8 @@ def location_choice(field, question, profile, job):
         if value := unique_option(field, local):
             return value
     return unique_option(field, lambda label: (
-        re.search(r'\b(?:willing to|would|open to) (?:relocat(?:e|ing|ion)|mov(?:e|ing))\b', label)
-        and not re.search(r'\b(?:not willing|not open|would not|already)\b', label)))
+        re.search(r"\b(?:willing to|would|open to|plan to|i['’]d) (?:relocat(?:e|ing|ion)|mov(?:e|ing))\b", label)
+        and not re.search(r'\b(?:not willing|not open|not plan|would not|already|never|cannot)\b', label)))
 
 
 def reusable_edit(field, value, job):
@@ -380,6 +400,80 @@ def applicant_detail(field, question, profile, today, company):
         return Answer(value='None', source='review draft', reason='Used your default for referrals and connections.')
 
 
+def profile_menu(field, question, profile, interview, rows, job, cfg):
+    if field.type not in ('single_select', 'multi_select') or field.survey:
+        return None
+    if normalize(field.section) == 'work authorization & preferences':
+        field = field.model_copy(update={'section': ''})
+    if eligibility_question(field):
+        return None
+    prefs = profile.get('answer_preferences', {})
+    value = None
+    if question in ('earliest start date from offer', 'notice period'):
+        if notice := re.fullmatch(r'(\d+) weeks?', normalize(profile.get('notice_period') or '')):
+            def includes_notice(label):
+                weeks = re.fullmatch(r'(\d+)(?:\s*[-–]\s*(\d+))? weeks?', label)
+                return weeks and int(weeks[1]) <= int(notice[1]) <= int(weeks[2] or weeks[1])
+            value = unique_option(field, includes_notice)
+            reason = 'Check this start window against your saved notice period.'
+    elif question == 'preferred employment type':
+        preferred = job.get('employment_type')
+        if preferred and preferred in interview.get('employment_types', ()):
+            value = unique_option(field, lambda label: label.replace('-', '_').replace(' ', '_') == preferred)
+            reason = 'This position matches one of your preferred employment types.'
+    elif question == 'which type of employment arrangement are you open to for this role':
+        if {'full_time', 'contract'} <= set(interview.get('employment_types', ())):
+            value = remembered_choice(field, 'Open to either W2 or 1099')
+            reason = 'You selected both full-time and contract work. Check the proposed arrangement.'
+    elif question == 'salary expectations' and prefs.get('accept_compensation'):
+        estimate = salary_answer(field.model_copy(update={'type': 'number'}), question, job, cfg)
+        if estimate.value and str(estimate.value).isdigit() and '(USD)' in estimate.reason:
+            def includes_salary(label):
+                band = re.fullmatch(rf'\$({AMOUNT})\s*[-–]\s*\$({AMOUNT})', label)
+                return band and amount(band[1]) <= int(estimate.value) < amount(band[2])
+            value = unique_option(field, includes_salary)
+            reason = estimate.reason
+    elif question == 'gpa (undergraduate)' and interview.get('degree.held') == 'bachelor':
+        degrees = [r for r in rows if r['key'].startswith('education.') and r['key'].endswith('.degree')]
+        saved = str(prefs.get('gpa'))
+        if (len(degrees) == 1 and re.search(r'\bbachelor', degrees[0]['value'], re.I)
+                and re.fullmatch(r'[0-3](?:\.\d+)?|4(?:\.0+)?', saved)):
+            value = remembered_choice(field, f'{float(saved):.1f} out of 4.0')
+            reason = 'Rounded the saved GPA to one decimal. Confirm the degree and scale.'
+    elif question in ('gpa (graduate)', 'gpa (doctorate)') and interview.get('degree.held') == 'bachelor':
+        value = unique_option(field, lambda label: label in (
+            'not applicable', 'other/not applicable', 'not applicable/do not recall'))
+        reason = 'Your highest reported degree is a bachelor’s. Confirm that this GPA does not apply.'
+    if value:
+        return Answer(value=value, source='review draft', reason=reason)
+
+
+def policy_choice(field, question, prefs):
+    if not prefs.get(AGREE) or field.survey or field.type not in ('single_select', 'multi_select', 'boolean'):
+        return None
+    if (question in ('gdpr', 'note to california residents')
+            and re.search(r'personal (?:data|information)', question_context(field))):
+        return unique_option(field, lambda label: label in ('acknowledge', 'acknowledge / confirm'))
+    if question.startswith('please note that some positions may not be authorized or eligible for sponsorship') and (
+            question.endswith('to signify that you have read and understand this notice')):
+        return remembered_choice(field, 'Acknowledge')
+    if question == 'fraud / identity verification':
+        return remembered_choice(field, 'I acknowledge and consent to the fraud/identity-verification biometric check as described.')
+    if question == 'ai policy for interviewers' and 'if you have read and agree' in question_context(field):
+        return remembered_choice(field, 'Yes')
+    if question == ('if yes you will require sponsorship: are you willing to answer questions to help the '
+                    'company evaluate potential sponsorship of a work visa'):
+        return remembered_choice(field, 'Yes')
+
+
+def workplace_requirement(field, question, key, prefs):
+    if key not in ('workplace', 'schedule', 'travel') or not prefs.get(LOCATION):
+        return False
+    wording = re.sub(r'\b(?:please )?confirm you (?:are able to|can) |meet (?:this|these|the) '
+                     r'(?:(?:in-office|travel|scheduling) )?requirements?\b', '', question)
+    return wording != question and not eligibility_question(field.model_copy(update={'label': wording}))
+
+
 def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None, country='', interview=None):
     if field.file_upload or field.type in ('hidden', 'file', 'unsupported') or outside_applicant_section(field):
         return None
@@ -394,19 +488,40 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None, co
     if rule.policy == 'draft' and not prefs.get(DRAFT, True):
         return None
     question = normalize(field.label).rstrip('?.: ')
-    if eligibility_question(field):
+    if prefs.get(DRAFT, True) and (proposal := profile_menu(field, question, profile, interview or {}, rows, job, cfg)):
+        return proposal
+    if value := policy_choice(field, question, prefs):
+        return Answer(value=value, source='review draft', reason='Check the employer’s terms before you agree.')
+    if (prefs.get(LOCATION) and field.type in ('text', 'textarea')
+            and re.fullmatch(r'given we sponsor your visa, are you able to relocate to [a-z, ]+', question)):
+        return Answer(value='Yes, I’m willing to relocate.', source='review draft',
+                      reason='This answers only the relocation question. Check whether sponsorship applies.')
+    if (key == 'other' and question == 'which of the following communities do you belong to? please select all that apply'
+            and (value := remembered_choice(field, 'I prefer not to answer'))):
+        return Answer(value=value, source='review draft', reason='Check whether you’d prefer to share these details.')
+    if eligibility_question(field) and not workplace_requirement(field, question, key, prefs):
         if answer := confirmed_interview_answer(field, question, interview, prefs):
             return answer
         if key not in ('criminal_history', 'noncompete', 'age'):
             return work_status_answer(field, question, profile, job, country, cfg, interview)
     if detail := applicant_detail(field, question, profile, today, job.get('company', '')):
         return detail
+    if key == 'travel' and (match := re.fullmatch(
+            r'do you currently reside in ([a-z ]+), ([a-z]{2}), and can travel on-site to .+', question)):
+        if profile.get('state') and not residence_conflict(('state',), profile) and (
+                normalize(profile['state']) in map(str.lower, STATE_ABBREVIATIONS.values())
+                and normalize(profile['state']) != match[2]):
+            return Answer(value=remembered_choice(field, 'No'), source='review draft',
+                          reason='Your state differs from the required current residence.')
+        return None
     if key == 'workplace':
         question = re.sub(r'\s*/\s*(?=(?:willing|open|able) to (?:relocat|mov))', ' or ', question)
     source, reason = 'standing rule', 'Used your standing application preference.'
     value = None
     if (key == 'residence' and prefs.get(LOCATION) and field.options
-            and question in ('what is your current location status', 'where are you currently located')
+            and (question in ('what is your current location status', 'where are you currently located',
+                              'which location are you applying for', 'which best applies to your ideal work location')
+                 or question.endswith('please indicate your location status'))
             and (site := location_choice(field, question, profile, job))):
         return Answer(value=site, source='review draft', reason='Check the proposed location or relocation option.')
     if (key == 'residence' and prefs.get(LOCATION) and field.type in ('text', 'textarea')
@@ -416,6 +531,10 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None, co
         return Answer(value=f"I’m based in {profile['city']} and willing to relocate to work on site.",
                       source='review draft', reason='Check your location and willingness to relocate.')
     if key == 'residence':
+        if (question == 'what is your location' and field.options and profile.get('country')
+                and not residence_conflict(('country',), profile)):
+            return Answer(value=remembered_choice(field, profile['country']), source='review draft',
+                          reason='Check the country against where you plan to work.')
         return residence_answer(field, question, profile, {}, job)
     if rule.policy == 'interview':
         source, reason = 'profile.interview', 'Matched your saved interview answer.'
@@ -505,7 +624,7 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None, co
             return result.model_copy(update={'source': source, 'needs_review': False})
         value = unique_option(field, lambda label: label in ('other job board', 'online job board', 'job board'))
         if not value:
-            for board in ('LinkedIn', 'Indeed', 'Glassdoor', 'Built In', 'ZipRecruiter'):
+            for board in ('LinkedIn', 'LinkedIn Jobs', 'Indeed', 'Glassdoor', 'Built In', 'ZipRecruiter'):
                 if value := (_choice(field, board) or _choice(field, 'Career Search - ' + board)):
                     break
         if not value:
@@ -519,6 +638,10 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None, co
             return result.model_copy(update={'source': source, 'needs_review': False})
     elif key == 'noncompete':
         agreement = restrictive_agreement_answer(question, profile.get('has_restrictive_agreement'), job.get('company', ''))
+        if profile.get('has_restrictive_agreement') is False and re.fullmatch(
+                r'are you subject to a restrictive covenant, such as a non-compete or a non-solicit, '
+                r'with a current or former employer', question):
+            agreement = 'No'
         if not agreement:
             return None
         source, reason = 'review draft', 'Check whether any agreement limits this role.'
@@ -546,12 +669,23 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None, co
                            and re.search(r'\b(?:government|department of|city of|county of|public schools|authority)\b',
                                          row['value'], re.I)), None)
             if public:
+                broad_history = re.match(
+                    r'have you ever (?:worked for|been (?:directly )?employed by) (?:\(1\) )?(?:any |a )?government\b',
+                    question)
+                agency = re.search(r'\b(?:department of|city of|county of|public schools|state of)\b', public, re.I)
+                authority = 'authority' in normalize(public) and any(
+                    re.search(r'\b' + re.escape(name) + r'\b', public, re.I) for name in STATE_ABBREVIATIONS)
+                if broad_history and (agency or authority) and ' and ' not in question:
+                    return Answer(value=remembered_choice(field, 'Yes'), source='review draft',
+                                  reason=f'Check whether your employment at {public} counts under this definition.')
                 source = 'review draft'
                 reason = f'Your default is No. Check whether your work at {public} counts under this definition.'
         details = key in ('referral', 'family') and re.search(
             r'who (?:referred|were you referred)|their name|referrer name|specify (?:name|who)|list all', question)
         if details and not field.required:
             return None
+        if key == 'referral' and question.startswith('if you were referred'):
+            details = True
         value = _choice(field, 'N/A') if details else negative_choice(field)
     elif rule.policy == 'yes':
         if key == 'consent':
@@ -572,8 +706,8 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None, co
             return None
         if key in ('workplace', 'schedule', 'travel') and not re.search(
                 r'\b(?:willing|open to relocation|excited to be|can you|able(?: and willing)? to|available (?:for|to)|open to|comfortable|'
-                r'would you|acknowledge|does this|work for you|you can accommodate|are you ok(?:ay)?|'
-                r'(?:is (?:it|this|that) )?(?:do-?able|feasible)|excited to work|able to accommodate)\b', question):
+                r'would you|acknowledge|does (?:this|that align)|i understand|work for you|you can accommodate|are you ok(?:ay)?|'
+                r'confirm you can commit|(?:is (?:it|this|that) )?(?:do-?able|feasible)|excited to work|able to accommodate)\b', question):
             return None
         if key == 'acknowledgement' and re.search(r'full name|signature', question):
             if profile.get('first_name') and profile.get('last_name'):
@@ -582,7 +716,8 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None, co
             value = '100'
         else:
             value = _choice(field, 'Yes') or unique_option(field, lambda label: (
-                re.match(AFFIRMATIVE, label) or key == 'acknowledgement' and label.startswith('i will read ')))
+                re.match(AFFIRMATIVE, label) or key == 'acknowledgement'
+                and label.startswith(('i will read ', 'i have read and agree to '))))
 
     if value:
         return Answer(value=value, source=source, reason=reason, needs_review=source == 'review draft')
