@@ -14,6 +14,7 @@ from .monid_connection import monid_available, monid_connected
 from .monid_people import EMAIL, MONID_ORIGIN, PROFILE, SEARCH, MonidError, MonidPeople
 from .profile_facts import profile_facts
 from .profile_projection import application_evidence, usable
+from .recruiter_cache import cached_profile
 from .recruiter_identity import current_identity, identity, posting_identity, proof
 from .recruiter_ranking import (clean, employer_match, linkedin_url, manager_title, profile_person, rank,
                                 search_people, shared_evidence, verified_email)
@@ -191,7 +192,7 @@ class RecruiterWorker:
             db.execute('''INSERT INTO records VALUES (?, 'monid_quota', ?, ?, ?)
                 ON CONFLICT(scope,kind,id) DO UPDATE SET payload=excluded.payload''',
                 (self.scope, day, json.dumps(quota), now()))
-            db.execute("DELETE FROM records WHERE scope=? AND kind='monid_search' AND json_extract(payload,'$.day')<?",
+            db.execute("DELETE FROM records WHERE scope=? AND kind IN ('monid_search','monid_profile') AND json_extract(payload,'$.day')<?",
                        (self.scope, day))
             db.execute("DELETE FROM records WHERE scope=? AND kind='monid_quota' AND id<?", (self.scope, (midnight - timedelta(days=1)).date().isoformat()))
 
@@ -216,7 +217,7 @@ class RecruiterWorker:
             if exc.stop:
                 self.halted_reason = str(exc)
             raise
-        if endpoint != SEARCH or 'keywords' in body:
+        if endpoint == EMAIL or 'keywords' in body:
             self.cache[key] = stamp + 24 * 3600, output
         return output
 
@@ -262,7 +263,8 @@ class RecruiterWorker:
         return list(dict.fromkeys(result))
 
     def verify(self, task, api, url, *, show_email=False):
-        output = self.call(task, api, PROFILE, {'url': url})
+        day = datetime.fromtimestamp(self.clock(), UTC).date().isoformat()
+        output = cached_profile(self.store, self.scope, day, url, lambda: self.call(task, api, PROFILE, {'url': url}))
         current = profile_person(output, url)
         if not current or not employer_match(current['company'], task['company']):
             return None
