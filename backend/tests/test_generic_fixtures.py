@@ -65,3 +65,33 @@ def test_each_fixture_reaches_review_without_submitting(employer, ats, url):
     assert not result['submit_clicked']
     assert sent == ''
     assert all(method == 'GET' for method, _ in employer['requests'])
+
+
+@pytest.mark.parametrize('ats, url, fixture', [
+    ('jobvite', 'https://jobs.jobvite.com/example/job/A12/apply', 'jobvite-custom.html'),
+    ('workable', 'https://apply.workable.com/example/j/A12/apply/', 'workable-custom.html'),
+])
+def test_required_custom_questions_are_drafted_and_reach_review(employer, ats, url, fixture):
+    employer['html'] = (ROOT / fixture).read_text()
+    posting = parse_deck_posting(url)
+    calls = []
+
+    def ask(questions, facts):
+        calls.append([question['label'] for question in questions])
+        return {question['id']: 'Example Editor' for question in questions}, dict(
+            input_tokens=12, output_tokens=4, cache_creation_input_tokens=0, cache_read_input_tokens=0)
+
+    with generic_application.guarded_page() as page:
+        page.goto(url, wait_until='domcontentloaded')
+        result = generic_walk.walk(
+            page, posting, PROFILE, {}, dict(company='Example Studio', title='Engineer', url=url),
+            model=dict(ask=ask), interview={'degree.held': 'bachelor'})
+        values = page.locator('input').evaluate_all('els => els.map(el => el.value)')
+        sent = page.evaluate("() => document.body.dataset.sent || ''")
+    assert result['status'] == 'review', result
+    assert calls == [['Which editor do you use?']]
+    assert 'Example Editor' in values
+    assert all(page_result['readback'] for page_result in result['pages'])
+    assert all(row.get('raw_value') for row in result['pages'][0]['readback'])
+    assert not result['submit_clicked'] and sent == ''
+    assert all(method == 'GET' for method, _ in employer['requests'])

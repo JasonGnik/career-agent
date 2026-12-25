@@ -248,7 +248,12 @@ class Wizard:
         saved = self.card.get('answers', {})
         reviewed = any(':' in key for key in saved)
         if not reviewed:
-            result = walk(self.page, self.posting, self.profile, self.files, self.card['job'], collect=True)
+            from .generic_model import live_model
+            candidate = deck.review_profile(self.store, self.scope)
+            interview = candidate[2].get('interview') if candidate else {}
+            result = walk(self.page, self.posting, self.profile, self.files, self.card['job'], collect=True,
+                          model=live_model(self.store, self.scope, self.card.get('prep_run_id')),
+                          interview=interview)
             if result['status'] == 'needs_manual' and (
                     'sign in' in result['reason'] or 'code' in result['reason']):
                 self.stop(result['reason'])
@@ -263,6 +268,15 @@ class Wizard:
             values = {**saved, **{key: answer.model_dump() for key, answer in answers.items()}}
             staged = dict(answers=values, flags=[], job=self.card['job'])
             deck.complete_review(form, staged, self.card['job'], deck.review_profile(self.store, self.scope), False)
+            from .ats_drafting import Answer, Draft
+            from .generic_model import fill_missing, live_model
+            if model := live_model(self.store, self.scope, self.card.get('prep_run_id')):
+                drafted = fill_missing(
+                    form, Draft(answers={key: Answer.model_validate(value) for key, value in staged['answers'].items()},
+                                **coverage(form.fields, {key for key, value in staged['answers'].items() if value.get('value')})),
+                    self.profile, **model)
+                staged['answers'].update({key: answer.model_dump() for key, answer in drafted.answers.items()
+                                          if answer.source == 'model'})
             reason = 'Review the drafted answers before filling.'
             self.gaps = dict(form=form.model_dump(), answers=staged['answers'],
                              missing=deck.missing(form, staged['answers']), flags=[reason, *staged['flags']],

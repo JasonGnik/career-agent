@@ -1,0 +1,14 @@
+<!doctype html>
+<title>Workable application fixture</title>
+<form id="application">
+  <section id="info">
+    <label>First name<input required></label>
+    <label>Email<input type="email" required></label>
+    <label>Which editor do you use?<input required></label>
+    <button type="button" onclick="info.hidden=true; review.hidden=false">Continue</button>
+  </section>
+  <section id="review" hidden>
+    <p>Review your application</p>
+    <button type="submit" onclick="document.body.dataset.sent='1'">Submit application</button>
+  </section>
+</form>

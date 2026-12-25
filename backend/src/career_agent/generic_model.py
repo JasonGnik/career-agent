@@ -84,3 +84,13 @@ def fill_missing(form, draft, profile, *, store=None, scope='', run_id='', ask=N
 
 def configured():
     return bool(answer_provider(settings()))
+
+
+def live_model(store, scope, run_id):
+    """Ledger settings for a live walk. None when the cheap model is not configured."""
+    if not store or not configured():
+        return None
+    config = settings(store.app_path.parent)
+    return dict(store=store, scope=scope, run_id=run_id or 'generic-walk',
+                run_cap=float(config.get('CAREER_RUN_CAP_USD') or 1),
+                total_cap=float(config.get('CAREER_TOTAL_CAP_USD') or 1))

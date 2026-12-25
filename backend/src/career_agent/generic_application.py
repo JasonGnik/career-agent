@@ -174,14 +174,15 @@ def _offline(page):
     page.context.set_offline(True)
 
 
-def survey_application(posting, profile, files, job, rows=()):
+def survey_application(posting, profile, files, job, rows=(), *, model=None, interview=None):
     """Walk every reachable page and return the questions the review card must show."""
     from .generic_walk import walk
 
     with guarded_page() as page:
         locate(page, posting)
         _offline(page)
-        result = walk(page, posting, profile, files, job, rows, collect=True)
+        result = walk(page, posting, profile, files, job, rows, collect=True,
+                      model=model, interview=interview)
     if 'sign in' in result['reason'] or 'enter a code' in result['reason']:
         raise ValueError(result['reason'])
     if not result['fields']:
