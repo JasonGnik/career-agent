@@ -312,6 +312,26 @@ def advance_step(page, button, step, event, guard, *, retry_transient):
                            arg=step, timeout=STEP_ADVANCE_TIMEOUT_MS)
 
 
+def review_answer_matches(body, row, rows, text):
+    values = row['value'] if isinstance(row['value'], list) else [row['value']]
+    if body.evaluate(REVIEW_ANSWER, {'label':row['label'], 'values':values}):
+        return True
+    # Some tenants fold the device type into the Phone value on Review.
+    if row['id'] != '1/formField-phoneType' or len(values) != 1:
+        return False
+    info = {r['id']:r.get('value') for r in rows if r.get('step') == 'My Information'}
+    code = re.search(r'\(\+(\d+)\)$', info.get('1/formField-countryPhoneCode') or '')
+    number = re.sub(r'\D', '', info.get('1/formField-phoneNumber') or '')
+    if not code or not number:
+        return False
+    for line in text.splitlines():
+        phone = re.fullmatch(r'\+([\d ()-]+) \(([^()]+)\)', line.strip())
+        if (phone and phone[2] == values[0] and re.sub(r'\D', '', phone[1]) == code[1] + number
+                and body.evaluate(REVIEW_ANSWER, {'label':'Phone', 'values':[line]})):
+            return True
+    return False
+
+
 def review_submit_button(page):
     button = action(page, 'Submit')
     if button.count() != 1 or not button.is_enabled():
@@ -485,8 +505,7 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
                                 raise ValueError('Workday did not accept an application step.')
                             for row in result['readback']:
                                 if row.get('candidate_answer'):
-                                    values = row['value'] if isinstance(row['value'], list) else [row['value']]
-                                    if not body.evaluate(REVIEW_ANSWER, {'label':row['label'], 'values':values}):
+                                    if not review_answer_matches(body, row, result['readback'], text):
                                         raise ValueError('Workday Review did not show your answer to ' + row['label'])
                             verify_attachment_names(page, [r['value'] for r in result['readback'] if r.get('sha256')])
                             guard.locked = True
