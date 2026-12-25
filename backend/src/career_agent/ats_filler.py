@@ -210,6 +210,7 @@ def _kind(controls: Locator) -> str:
 def _options(controls: Locator, field: FormField | None) -> list[dict]:
     options = controls.evaluate_all("""els=>els.map(e=>({value:e.dataset.option ?? e.value,
         checked:e.checked || e.getAttribute('aria-pressed')==='true',
+        styled:e.hasAttribute('data-career-field') && !e.offsetWidth && e.labels?.length === 1,
         label:(e.tagName==='BUTTON'?e.innerText:Array.from(e.labels||[],l=>l.innerText).join(' ')).trim()}))""")
     # Native radios without explicit values all report "on". Their labels retain
     # the actual selection on readback, including when it changes after approval.
@@ -469,9 +470,8 @@ def _set(page: Page, controls: Locator, kind: str, field: FormField, value: str 
         expected = _choices(options, kind, field, values)
         for item, option in zip(controls.all(), options, strict=True):
             token = option['key']
-            if kind in ('checkbox', 'radio') and item.evaluate(
-                    "e=>e.hasAttribute('data-career-field') && !e.offsetWidth && e.labels?.length === 1"):
-                if (kind == 'checkbox' or token in expected) and item.is_checked() != (token in expected):
+            if kind in ('checkbox', 'radio') and option['styled']:
+                if (kind == 'checkbox' or token in expected) and option['checked'] != (token in expected):
                     item.evaluate("e=>{if(e.matches('input[type=radio],input[type=checkbox]')) e.click()}")
             elif kind == 'checkbox':
                 item.set_checked(token in expected, timeout=5000)
