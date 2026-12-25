@@ -145,9 +145,10 @@ function step(n) {
       label.textContent=question;answer.textContent=value;pair.append(label,answer);root.appendChild(pair);
     }
     window.submitClicks=0;
-    button('Submit',async()=>{root.querySelector('#clicks').textContent='Submit clicks '+(++window.submitClicks);
+    const submit=button('Submit',async()=>{root.querySelector('#clicks').textContent='Submit clicks '+(++window.submitClicks);
       const response=await write(draft+'finalize');const receipt=await response.json();
       if(receipt.id) root.innerHTML='<h2>Your application was submitted</h2>';});
+    submit.disabled=mode==='disabled_submit';
     // Finalize stays blocked. A draft GET (and draft writes that load the summary) may still run until Python locks after capture.
     write(draft+'address').catch(()=>{});fetch('/review-beacon').catch(()=>{});return;
   }
