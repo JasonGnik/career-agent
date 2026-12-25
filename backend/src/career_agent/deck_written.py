@@ -253,6 +253,24 @@ def story(question, job, work, rows):
             return example(value)
 
 
+def eligibility_draft(field, question, job):
+    if (not field.required or field.type not in ('text', 'textarea')
+            or prohibits_writing(job.get('description') or '', [field.label, field.description])):
+        return
+    topics = (
+        (r'certification|pmp|credentials?', 'the certification requirements'),
+        (r'citizen|nationality', 'the citizenship requirements'),
+        (r'clearance|top secret|ts/sci', 'the clearance requirements'),
+        (r'visa|sponsor|immigration', 'visa sponsorship'),
+        (r'authori[sz]|right to work|work permit', 'work authorization'),
+        (r'licen[cs]', 'the licensing requirements'),
+    )
+    for pattern, topic in topics:
+        if re.search(pattern, question):
+            return draft(f'Could we discuss {topic} for this role?',
+                         'Your profile doesn’t answer this question. This draft asks to discuss it with the employer.')
+
+
 def written_drafts(form, job, answers, candidate):
     if not candidate or job.get('posting_flag'):
         return {}
@@ -270,8 +288,15 @@ def written_drafts(form, job, answers, candidate):
         answer = answers[field.id]
         if (answer.get('value') or answer.get('source') in ('job_answer', 'letter preference') or field.options or field.file_upload
                 or field.type not in ('text', 'textarea', 'number') or field.alternative_group in filled
-                or eligibility_question(field) or outside_applicant_section(field) or ashby_education_part(field) or field.survey
+                or outside_applicant_section(field) or ashby_education_part(field) or field.survey
                 or clean_posting(field.label + ' ' + field.description)[1]):
+            continue
+        if eligibility_question(field):
+            proposal = eligibility_draft(field, normalize(field.label), job)
+            if proposal and valid_value(field, proposal.value):
+                result[field.id] = proposal.model_dump()
+                if field.alternative_group:
+                    filled.add(field.alternative_group)
             continue
         q = normalize(field.label)
         if re.search(r'\b(?:postal code|post ?code|zip(?: code)?|(?:start|end|graduation) (?:date )?(?:month|year))\b', q):

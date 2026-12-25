@@ -60,7 +60,7 @@ def test_record_controls_never_receive_numeric_or_text_placeholders():
         field('seniority', 'What is your seniority level?', 'text'),
         field('accommodation', 'Do you need any accommodations?', 'text'),
         field('aliases', 'List your previous names', 'text'),
-        field('permissions', 'What licenses do you currently hold?', 'text'),
+        field('permissions', 'What licenses do you currently hold?', 'text').model_copy(update={'required': False}),
         field('number', 'What is your driving licence number?', 'number'),
         field('year', 'Education History — End year', 'number').model_copy(update={'raw_type': 'EducationHistory.endDate-year'}),
         field('month', 'Start date month', 'text'),
@@ -88,3 +88,14 @@ def test_work_sample_uses_only_documented_projects():
     assert work_sample(job, ({}, None, {})) is None
     candidate = profile('Designed a wayfinding system for the transit authority.', 'Designer')
     assert work_sample(job, candidate) == 'Selected projects\n\nI designed a wayfinding system for the transit authority.'
+
+
+def test_unconfirmed_eligibility_text_never_asserts_a_credential():
+    candidate = profile('Led a team of project managers.', 'Engineer')
+    form = SimpleNamespace(fields=[field('cert', 'Do you have PMP certification?')])
+    answers = {'cert': {}}
+    response = written_drafts(form, {'company': 'Example'}, answers, candidate)['cert']
+    assert response['value'] == 'Could we discuss the certification requirements for this role?'
+    assert response['needs_review'] and not response['evidence']
+    answers['cert'] = {'source': 'job_answer', 'value': 'No'}
+    assert not written_drafts(form, {'company': 'Example'}, answers, candidate)
