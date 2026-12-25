@@ -4,6 +4,7 @@ from urllib.parse import urljoin, urlsplit
 
 from playwright.sync_api import Error as PlaywrightError
 
+from .ats_schema import parse_deck_posting
 from .deck_browser import submit_enabled
 from .store import now
 from .verification_inbox import approved_workday_link
@@ -53,6 +54,9 @@ class WorkdayGuard:
     def __init__(self, context, page, form, draft_id=None, *, allow_finalize=True):
         self.page = page
         self.origin = urlsplit(form.apply_url)
+        posting = parse_deck_posting(form.apply_url)
+        self.trusted_posting = bool(posting and posting.ats == 'workday' and posting.source_url == form.source_url
+                                    and posting.board == form.board and posting.job_id == form.job_id)
         self.site = re.escape(form.board)
         self.job = re.escape(form.job_id)
         self.req = re.escape(form.job_id.rsplit('/', 1)[-1])
@@ -155,7 +159,7 @@ class WorkdayGuard:
         return re.fullmatch(base + rf'/(?:job/(?:[^/]+/)?{self.req}(?:/apply(?:/applyManually)?)?|login)/?', path)
 
     def can_register(self):
-        return self.origin.hostname in {'127.0.0.1', 'localhost', '::1'}
+        return self.trusted_posting or self.origin.hostname in {'127.0.0.1', 'localhost', '::1'}
 
     def auth_post(self, target):
         return bool(self.auth_action and self.same_origin(target)
