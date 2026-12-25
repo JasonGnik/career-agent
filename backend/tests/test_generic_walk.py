@@ -89,6 +89,22 @@ def test_review_page_still_fills_visible_questions(employer):
     assert not result['submit_clicked']
 
 
+def test_skill_next_label_advances_and_a_new_label_is_only_proposed(employer):
+    employer['html'] = """<form id=application>
+        <section id=one>
+          <label>Email<input type=email required></label>
+          <button type=button onclick="one.hidden=true; review.hidden=false">Save and Continue</button>
+        </section>
+        <section id=review hidden>
+          <button type=submit onclick="document.body.textContent='sent'">Submit application</button>
+        </section>
+    </form>"""
+    result = walk(employer)
+    assert result['status'] == 'review', result
+    assert result['skill'] == 'custom'
+    assert not result['submit_clicked']
+
+
 def test_walker_stops_when_submit_is_already_visible(employer):
     employer['html'] = """<form id=application>
         <label>Email<input type=email required></label>
