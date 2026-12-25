@@ -167,8 +167,11 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     }
   }
   const summary = fieldSummary(fields, values);
+  const eligibility = new Set(card.eligibility_handoffs);
+  const missingAnswer = summary.missing.find(f => !eligibility.has(f.id));
   const reviewIds = new Set(card.review_question_ids);
   for (const field of fields) {
+    if (eligibility.has(field.id)) reviewIds.add(field.id);
     const answer = card.answers?.[field.id];
     if (!field.required && !field.survey && !field.alternative_group && !letterFields.includes(field.id) &&
         field.type !== 'unsupported' && answer?.needs_review && !hasValue(answer.value)) {
@@ -217,10 +220,10 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     if (preparation === 'complete') void refresh();
   }, [preparation, refresh]);
   const canApprove = !busy && !requiresLive && (!preparingAnswers || panel === 'answers') &&
-    (!summary.missing.length || !panel || panel === 'posting' || isLetter);
+    (!missingAnswer || !panel || panel === 'posting' || isLetter);
   function approve() {
     setSkipping(false);
-    if (summary.missing.length) {
+    if (missingAnswer) {
       toggle('review');
       return;
     }
@@ -278,9 +281,11 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
       if (event.target !== event.currentTarget) onEngage?.();
     }}>
     <DossierHeader job={card.job}/>
+    {fields.some(f => eligibility.has(f.id) && !hasValue(values[f.id])) &&
+      <p className="review-note">We left eligibility choices blank because your profile doesn’t answer them. Yes fills the rest. Review these choices before submitting.</p>}
     {dealbreakers?.map(flag => <p className="review-note" key={flag}>{flag}</p>)}
-    {!preparingAnswers && summary.missing.length > 0 && <p className="review-note" role="status">
-      Needs review. The employer requires an answer to “{summary.missing[0].label || summary.missing[0].id}”.
+    {!preparingAnswers && missingAnswer && <p className="review-note" role="status">
+      Needs review. The employer requires an answer to “{missingAnswer.label || missingAnswer.id}”.
     </p>}
     {preparingAnswers && <p className="review-note" role="status">Preparing application answers…</p>}
     {preparation === 'failed' && <p className="review-note" role="alert">Answers couldn’t be prepared. You can enter them now.</p>}
@@ -319,7 +324,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
           {orderedQuestions.map(field => <div className="graphite-question-item" key={field.id} data-review={needsReview(field)}>
             {flagged.includes(field) && <div className="answer-status">
               {!needsReview(field) ? 'Edited' :
-                hasValue(values[field.id]) ? 'Review draft' : field.required ? 'Needs an answer' : 'Optional · Blank'}
+                hasValue(values[field.id]) ? 'Review draft' : eligibility.has(field.id) ? 'Eligibility · Needs review' :
+                  field.required ? 'Needs an answer' : 'Optional · Blank'}
             </div>}
             <h2>{questionLabel(field)}
               {field.required && <small>Required</small>}
@@ -360,7 +366,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
             {showLetter && <button disabled={busy} onClick={editLetter}>Edit cover letter <kbd>E</kbd></button>}
             {isLetter && <Button disabled={busy} onClick={() => setIsLetter(false)}>Back to questions</Button>}
             {dirty && !waiting && <button disabled={busy} onClick={() => decide('save')}>Save edits</button>}
-            {!waiting && !live && !!summary.missing.length && <button disabled={busy} onClick={() => decide('accept', true)}>Preview with blanks</button>}
+            {!waiting && !live && missingAnswer && <button disabled={busy} onClick={() => decide('accept', true)}>Preview with blanks</button>}
           </div>
       </section>}
       </div>}

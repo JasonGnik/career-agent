@@ -490,6 +490,14 @@ def save_pdf(store, content, name='cover-letter.pdf'):
     return str(path)
 
 
+def eligibility_handoffs(form, answers):
+    if not uses_dom(form.ats):
+        return []
+    return [field.id for field in form.fields if field.required and
+            (field.type in ('single_select', 'multi_select') or field.raw_type in ('combobox', 'listbox')) and
+            not answers[field.id]['value'] and eligibility_question(field)]
+
+
 def missing(form, answers):
     present = {f.id for f in form.fields if answers[f.id]['value']
                and (f.type != 'date' or valid_value(f, answers[f.id]['value']))}
@@ -1526,7 +1534,9 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         approving = action == 'accept' or waiting
         blanks = missing(form, answers)
         if action == 'accept' and blanks and (live or draft_only or not anyway):
-            raise ValueError('Complete required fields or explicitly accept anyway.')
+            unresolved = eligibility_handoffs(form, answers)
+            if automatic or any(key not in unresolved for group in blanks for key in group):
+                raise ValueError('Complete required fields or explicitly accept anyway.')
         company = card['job']['company']
         country = eligibility_country(form, card['job'])
         country_fields = selected_sponsorship_fields(form)
@@ -1959,6 +1969,11 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
                         'Answer drafting is off: the model is not configured. Enter your own answer.')).model_dump()
             complete_review(form, card, job, candidate(), applied)
             card['missing'] = missing(form, answers)
+            if handoffs := eligibility_handoffs(form, answers):
+                card['eligibility_handoffs'] = handoffs
+                for key in handoffs:
+                    answers[key].update(needs_review=True, reason=(
+                        'Your profile does not establish which option applies. We left this blank for you to check.'))
             if form.ats != 'workday':
                 card['status'] = 'needs_you' if card['missing'] else 'ready'
             letter_ids = [f['id'] for f in form_to_review['fields'] if writable_letter(FormField.model_validate(f))]

@@ -14,6 +14,7 @@ export type Card = {has_form?: boolean; finder_id: number; version: number; defe
   attachments?: Record<string,string>; resume_source_name?: string | null; flags?: string[]; letter_field_ids?: string[];
   letter_mode?: 'none' | 'blank' | 'pdf' | 'text' | null;
   review_question_ids?: string[];
+  eligibility_handoffs?: string[];
   note_draft_ids?: string[];
   review_snapshot?: string;
   draft_pending?: boolean;

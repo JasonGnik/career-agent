@@ -107,3 +107,37 @@ def test_review_apply_approves_the_displayed_card_once(employer, tmp_path):
     assert result['status'] == 'dry_run_filled', result.get('reason')
     assert result['readback'][-1]['value'] == ['email']
     assert not result['submit_clicked']
+
+
+def test_eligibility_list_is_never_guessed_or_silently_blocked(employer, tmp_path):
+    from career_agent import apply_deck as deck
+    from career_agent.deck_offline import seed
+    from career_agent.finder.backlog import Backlog
+    from career_agent.store import Store
+
+    employer['html'] = """<form id=application>
+        <label>Email<input type=email required></label>
+        <label>Which security clearance do you hold?<select required>
+          <option value="">Choose</option><option>Secret</option><option>Top Secret</option>
+        </select></label><button>Submit application</button></form>"""
+    store = Store(tmp_path / 'deck-offline')
+    scope = 'local-candidate'
+    Backlog(store, scope)
+    seed(store, scope)
+    with store.db() as db:
+        db.execute("UPDATE finder_jobs SET posting=json_set(posting,'$.url',?)", (URL,))
+    deck.enqueue_prep(store, scope, 1)
+    deck.execute_deck(store, store.claim())
+    review = deck.cache_prepared_review(store, scope, 1)
+    key, = review['eligibility_handoffs']
+    answer = review['answers'][key]
+    assert not answer['value'] and answer['needs_review'] and 'left this blank' in answer['reason']
+    reviewed = {k: review['answers'][k]['value'] for k in review['review_question_ids']}
+    accepted = deck.decide(store, scope, 1, action='accept', version=review['version'],
+                           reviewed_snapshot=review['review_snapshot'], reviewed_answers=reviewed)
+    assert accepted['accepted_at'] and not accepted['authorized_submit']
+    result = deck.execute_deck(store, store.claim())
+    assert result['status'] == 'needs_manual' and 'security clearance' in result['reason']
+    assert result['readback'][0]['status'] == 'filled'
+    assert result['readback'][1]['status'] == 'unverified'
+    assert not result['submit_clicked']
