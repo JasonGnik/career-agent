@@ -35,7 +35,7 @@ def test_workday_captcha_without_desktop(tmp_path, monkeypatch, hidden):
     def event(note, *, reason):
         events.append(note)
         if not hidden:
-            assert 'headless' in reason
+            assert 'No browser window' in reason
             return
         assert 'DISPLAY' not in os.environ
         assert re.search(r'display :\d+', reason)
@@ -56,7 +56,7 @@ def test_workday_captcha_without_desktop(tmp_path, monkeypatch, hidden):
             assert result['reason'] == 'Stop at the local challenge.'
         else:
             assert result['status'] == 'needs_manual'
-            assert 'CAPTCHA' in result['reason'] and 'CAREER_WORKDAY_XVFB=1' in result['reason']
+            assert 'CAPTCHA' in result['reason'] and 'CAREER_' not in result['reason']
         assert not result['submit_clicked'] and all(method == 'GET' for method, _ in requests)
     assert not list(tmp_path.glob('xvfb-run.*'))
 
