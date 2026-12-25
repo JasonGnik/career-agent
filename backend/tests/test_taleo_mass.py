@@ -66,3 +66,30 @@ def test_both_fences_allow_only_expected_masscareers_commands(origin, target, fi
         assert not gate.allowed_write(req, POSTING, EMAIL)
         assert not HARNESS['write'](req, JOB)
     assert not gate.allowed_write(request(origin, target, dict(fields, action='submit')), POSTING, EMAIL)
+
+
+def test_signature_payload_is_denied_even_on_shared_save_continue_endpoint():
+    fields = {'jsfCmdId': gate.CONTINUE, 'action': '', 'akAlertCmd': '', 'vmAction': '', 'jsfCmdParams': '',
+              'fields_experience_Employer': 'x', 'fields_experience_JobFunction': 'y',
+              'fields_experience_BeginDate.month': 'Jan', 'fields_experience_BeginDate.year': '2020'}
+    req = request(gate.FLOW, gate.FLOW, fields)
+    assert gate.allowed_write(req, POSTING, EMAIL)
+    assert HARNESS['write'](req, JOB)
+    for changed in ({'cs_esignature_FullName': 'test'}, {'fields_experience_PermissionToContact': 'on'}):
+        req = request(gate.FLOW, gate.FLOW, fields | changed)
+        assert not gate.allowed_write(req, POSTING, EMAIL)
+        assert not HARNESS['write'](req, JOB)
+
+
+def test_mass_resume_selection_only_no_extra_upload():
+    req = request(gate.FLOW, gate.FLOW, {})
+    req.headers['content-type'] = 'multipart/form-data; boundary=X'
+    fields = dict(jsfCmdId=gate.RESUME, vmAction='', action='', jsfCmdParams='', akAlertCmd='')
+    fields.update({'AttachedFilesBlock-uploadedFile': '', 'AttachedFilesBlock-row:0:selectionid': 'on',
+                   'AttachedFilesBlock-row:0:resumeselectionid': 'on'})
+    for delta in ({}, {'jsfCmdId': 'submit'}, {'AttachedFilesBlock-uploadedFile': 'extra'}):
+        body = ''.join(f'--X\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'
+                       for k, v in (fields | delta).items())
+        req.post_data_buffer = (body + '--X--\r\n').encode()
+        assert gate.allowed_write(req, POSTING, EMAIL) is (not delta)
+        assert HARNESS['write'](req, JOB) is (not delta)

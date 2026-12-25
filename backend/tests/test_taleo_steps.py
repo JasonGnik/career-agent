@@ -205,3 +205,40 @@ def test_us_visa_and_current_staff_bind_to_exact_questions(browser, needs, expec
     assert not flow.values['q2']['value']
     assert not flow.page.evaluate('window.clicks')
     flow.page.close()
+
+
+def test_mass_no_filling_or_clicking_mandatory_electronic_signature(browser):
+    from career_agent import gate_taleo
+    controls = '<input id=x_esignature_FullName required><button type=submit>Submit</button>'
+    flow = Fixture(browser, html('Electronic Signature', 8, controls))
+    flow.posting.host = gate_taleo.MASS
+    flow.page.goto(FLOW.replace(HOST, gate_taleo.MASS))
+    with pytest.raises(account_gate.Handoff, match='signature.*background investigation'):
+        steps.run_steps(flow)
+    assert not flow.page.locator('#x_esignature_FullName').input_value()
+    assert not flow.page.evaluate('window.clicks')
+    flow.page.close()
+
+
+def test_profile_role_matches_by_start_month_not_row_order(browser, monkeypatch):
+    from career_agent import apply_deck
+    prefix = 'f-frm-dv_cs_experience_'
+    fields = (f'<input id={prefix}Employer value="Example">'
+              f'<input id={prefix}JobFunction value="Analyst">'
+              f'<input type=checkbox id=f-frm:dv_cs_experience_CurrentEmployer>'
+              + select(prefix + 'BeginDate.month', 'Month', ['Sep', 'Jan'])
+              + select(prefix + 'BeginDate.year', 'Year', ['2022', '2020']))
+    flow = Fixture(browser, html('Employment History', 6, fields))
+    flow.store, flow.scope = None, None
+    rows = [dict(key=f'experience.{n}.{key}', value=value)
+            for n, start in [('one', 'Jan. 2020'), ('two', 'Sep. 2022')]
+            for key, value in dict(start=start, company='Example', title='Analyst', end='Present',
+                                   **{'bullet.0':n}).items()]
+    monkeypatch.setattr(apply_deck, 'review_profile', lambda *args: (None, None, {'rule_rows':rows}))
+    actual = steps._employment(flow)
+    assert actual[prefix + 'Responsibility'][0] == 'two'
+    assert flow.page.locator('input[type=checkbox]').is_checked()
+    rows[0]['value'] = 'Sep. 2022'
+    with pytest.raises(account_gate.Handoff, match='employer and start date'):
+        steps._employment(flow)
+    flow.page.close()
