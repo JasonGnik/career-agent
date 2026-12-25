@@ -14,7 +14,15 @@ LEVER = {'jobs.lever.co', 'jobs.eu.lever.co'}
 ASHBY = 'jobs.ashbyhq.com'
 BOARD = r'[A-Za-z0-9_-]+'
 UUID = r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
-ATS = Literal['greenhouse', 'lever', 'ashby', 'workday']
+DOM_ATS = Literal['icims', 'smartrecruiters', 'taleo', 'successfactors', 'jobvite', 'bamboohr',
+                  'rippling', 'workable', 'oracle', 'paylocity', 'custom']
+ATS = Literal['greenhouse', 'lever', 'ashby', 'workday', DOM_ATS]
+
+
+def uses_dom(ats: ATS) -> bool:
+    return ats not in ('greenhouse', 'lever', 'ashby', 'workday')
+
+
 FieldType = Literal['text', 'textarea', 'email', 'phone', 'date', 'number', 'boolean',
                     'single_select', 'multi_select', 'file', 'hidden', 'location', 'url', 'unsupported']
 
@@ -26,9 +34,12 @@ class Posting:
     job_id: str
     host: str
     locale: str = ''
+    original_url: str = ''
 
     @property
     def apply_url(self) -> str:
+        if uses_dom(self.ats):
+            return self.original_url
         if self.ats == 'workday':
             return f'https://{self.host}/{self.locale}{self.board}/job/{self.job_id}'
         base = f'https://{self.host}/{self.board}'
@@ -39,6 +50,8 @@ class Posting:
 
     @property
     def source_url(self) -> str:
+        if uses_dom(self.ats):
+            return self.original_url
         if self.ats == 'workday':
             tenant = self.host.split('.')[0]
             return f'https://{self.host}/wday/cxs/{tenant}/{self.board}/job/{self.job_id}'

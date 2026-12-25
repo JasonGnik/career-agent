@@ -14,7 +14,7 @@ from .application_judgment import eligibility_question, normalize
 from .ats_consent import pronouns_decline_text
 from .ats_drafting import Draft, required_hispanic_disclosure
 from .ats_education import ASHBY_EDUCATION, ashby_education_part, education_list, select_ashby_school, select_education
-from .ats_schema import GREENHOUSE, GREENHOUSE_DATA_CONSENT, ApplicationForm, FormField, coverage, required_groups
+from .ats_schema import GREENHOUSE, GREENHOUSE_DATA_CONSENT, ApplicationForm, FormField, coverage, required_groups, uses_dom
 from .profile_import import STATE_ABBREVIATIONS, US_CODES
 from .profile_projection import country_name
 
@@ -129,6 +129,11 @@ def _attr(key: str, value: str) -> str:
 
 
 def _controls(page: Page, form: ApplicationForm, field: FormField) -> Locator:
+    if uses_dom(form.ats):
+        matches = page.locator(_attr('data-career-field', field.id))
+        if field.type == 'unsupported' or not matches.count():
+            raise SelectorMissing('The employer changed this question.')
+        return matches
     root = page.locator('#application-form') if form.ats == 'lever' else page
     controls = 'input:not([type=hidden],[type=submit],[type=button],[type=reset],[type=image],[type=password],[type=file]),textarea,select'
     if field.type == 'file':
@@ -205,6 +210,7 @@ def _kind(controls: Locator) -> str:
 def _options(controls: Locator, field: FormField | None) -> list[dict]:
     options = controls.evaluate_all("""els=>els.map(e=>({value:e.dataset.option ?? e.value,
         checked:e.checked || e.getAttribute('aria-pressed')==='true',
+        styled:e.hasAttribute('data-career-field') && !e.offsetWidth && e.labels?.length === 1,
         label:(e.tagName==='BUTTON'?e.innerText:Array.from(e.labels||[],l=>l.innerText).join(' ')).trim()}))""")
     # Native radios without explicit values all report "on". Their labels retain
     # the actual selection on readback, including when it changes after approval.
@@ -464,7 +470,10 @@ def _set(page: Page, controls: Locator, kind: str, field: FormField, value: str 
         expected = _choices(options, kind, field, values)
         for item, option in zip(controls.all(), options, strict=True):
             token = option['key']
-            if kind == 'checkbox':
+            if kind in ('checkbox', 'radio') and option['styled']:
+                if (kind == 'checkbox' or token in expected) and option['checked'] != (token in expected):
+                    item.evaluate("e=>{if(e.matches('input[type=radio],input[type=checkbox]')) e.click()}")
+            elif kind == 'checkbox':
                 item.set_checked(token in expected, timeout=5000)
             elif token in expected:
                 if kind == 'choice':

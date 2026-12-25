@@ -17,7 +17,7 @@ from .autonomy import PolicyBlocked
 from .application_submission import confirmation, verification_required
 from .verification_inbox import VerificationInbox
 from .ats_filler import SUBMIT_GUARD, equivalent, fill_fields, has_invalid_controls, prepare_route, readback
-from .ats_schema import ASHBY, GREENHOUSE, LEVER, required_groups
+from .ats_schema import ASHBY, GREENHOUSE, LEVER, required_groups, uses_dom
 from .deck_writing import letter_pdf
 from .submission_mode import submit_enabled
 
@@ -269,6 +269,9 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
     can_submit = bool(authorized and submit_enabled())
     if authorized and not can_submit:
         return {**result, 'reason': 'Live submission was disabled after approval.'}
+    if uses_dom(form.ats):
+        from .generic_application import fill_application
+        return fill_application(form, draft, files, hashes, screenshot, result, authorized=can_submit, event=event)
     if verify_schema:
         try:
             current = verify_schema()

@@ -110,3 +110,23 @@ def test_hidden_actions_and_custom_choices(page):
     assert submit_button(page) is None
     page.locator('button[type=submit]').evaluate('button => button.hidden = false')
     assert submit_button(page).inner_text() == 'Send Application'
+
+
+def test_job_alert_beside_application_link_is_not_an_application(page):
+    page.set_content("""
+        <label>Select how often (in days) to receive an alert:<input type=number name=frequency></label>
+        <button>Create Alert</button><button>Apply now</button>
+    """)
+    assert not extract_fields(page)
+    assert submit_button(page) is None
+
+
+def test_decorated_contact_and_attachment_labels(page):
+    page.set_content("""
+        <form>
+            <label>Email* Required<input type=email></label>
+            <label>Drop your file or upload, Upload resume<input type=file required></label>
+            <button>Apply</button>
+        </form>
+    """)
+    assert [(f.label, f.required) for f in extract_fields(page)] == [('Email', True), ('resume', True)]
