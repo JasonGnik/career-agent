@@ -1585,6 +1585,15 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         rid = queue(db, scope, job_id, 'fill', card.get('offline', False))
         if draft_only:
             card.update(workday_step=None, screenshot=None, readback=[])
+        if form.ats == 'lever':
+            # Keep the reviewed disclosure local to this run. Never save a signature as answer memory.
+            card['reviewed_disclosure_ids'] = [
+                f.id for f in form.fields
+                if not automatic and reviewed_snapshot and reviewed_answers is not None and f.id in review_ids
+                and f.survey and f.type == 'text' and f.id == f.name
+                and (f.name, f.label) in {('eeo[disabilitySignature]', 'Name'), ('eeo[disabilitySignatureDate]', 'Date')}
+                and answers[f.id]['source'] == 'review draft' and answers[f.id]['value'] == reviewed_answers[f.id]
+            ]
         transition(db, scope, card, 'filling', accepted_at=now(), apply_run_id=rid, missing=blanks,
                    authorized_submit=live and not blanks, workday_draft_only=draft_only, automatic=automatic,
                    submit_clicked=None)
@@ -1643,6 +1652,9 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
                                      for f in current.fields}
                     return current
 
+                if form.ats == 'lever' and not card.get('automatic'):
+                    for key in card.get('reviewed_disclosure_ids', []):
+                        draft.answers[key].source = 'job_answer'
                 updates = filler(form, draft, {k: Path(v) for k,v in card['files'].items()}, card['hashes'],
                                  card['job']['company'], shot, authorized=card['authorized_submit'],
                                  verify_schema=verify_schema,
