@@ -309,7 +309,7 @@ def wait_for_card(store, statuses):
     pytest.fail(f"Timed out waiting for {statuses}, last status {card['status']}")
 
 
-@pytest.mark.parametrize('mode', ['draft_redirect', 'retry_save', 'review_unconfirmed', 'choices'])
+@pytest.mark.parametrize('mode', ['draft_redirect', 'retry_save', 'review_unconfirmed', 'choices', 'disabled_submit'])
 @pytest.mark.timeout(90)
 def test_workday_yes_saves_draft_and_stops_at_review(store, monkeypatch, mode):
     monkeypatch.delenv('CAREER_ALLOW_SUBMIT', raising=False)
@@ -342,12 +342,19 @@ def test_workday_yes_saves_draft_and_stops_at_review(store, monkeypatch, mode):
         assert client.post('/apply-deck/2/decision', json=dict(action='accept', version=ready['version'])).status_code == 200
         assert tick(store, keep_tabs=True)[0]
         result = wait_for_card(store, ['dry_run_filled'])
-        assert result['status'] == 'dry_run_filled', result['reason']
-        assert result['reason'] == 'Reached Workday Review with submission disabled.'
         assert result['readback'][-1]['id'] == 'workday-review'
+        assert 'Submit clicks 0' in result['readback'][-1]['value']
         assert result['screenshot']
         assert not result['submit_clicked']
         assert ('POST', '/en-US/Careers/login') in requests
+        assert not any(path.endswith(('/register', '/finalize')) for _, path in requests)
+        assert not store.get(SCOPE, 'application', 'finder-2').get('submitted_at')
+        if mode == 'disabled_submit':
+            assert result['status'] == 'needs_manual'
+            assert result['reason'] == 'Workday Submit is unavailable.'
+            return
+        assert result['status'] == 'dry_run_filled', result['reason']
+        assert result['reason'] == 'Reached Workday Review with submission disabled.'
         if mode == 'choices':
             digest = hashlib.sha256(pdf.read_bytes()).hexdigest()
             assert ('file_sha256', digest) in requests
@@ -370,8 +377,6 @@ def test_workday_yes_saves_draft_and_stops_at_review(store, monkeypatch, mode):
             assert ('POST', '/wday/cxs/example/jobapplication/fictional/workexperiences') in requests
         if mode != 'choices':
             assert requests.count(('POST', '/wday/cxs/example/jobpostings/fictional/jobapplications')) == 1
-        assert not any(path.endswith(('/register', '/finalize')) for _, path in requests)
-        assert not store.get(SCOPE, 'application', 'finder-2').get('submitted_at')
 
 
 @pytest.mark.parametrize('mode', ['gmail_verification', 'account_exists', 'not_allowlisted'])

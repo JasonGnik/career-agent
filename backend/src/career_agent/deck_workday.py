@@ -303,14 +303,21 @@ def advance_step(page, button, step, event, guard, *, retry_transient):
                            arg=step, timeout=STEP_ADVANCE_TIMEOUT_MS)
 
 
+def review_submit_button(page):
+    button = action(page, 'Submit')
+    if button.count() != 1 or not button.is_enabled():
+        raise ValueError('Workday Submit is unavailable.')
+    return button
+
+
 def submit_review(page, guard, rows, text, result):
     if not guard.observed_draft:
         raise ValueError('Workday application identity could not be verified.')
     resume = [r for r in rows if r.get('sha256') and re.search(r'resume|résumé|\bcv\b', r['label'], re.I)]
     if not resume or not all(r['value'] in text for r in resume):
         raise ValueError('Workday Review did not show the approved resume.')
-    button = action(page, 'Submit')
-    if button.count() != 1 or not button.is_enabled() or not submit_enabled():
+    button = review_submit_button(page)
+    if not submit_enabled():
         raise ValueError('Workday Submit is unavailable.')
     button.evaluate('b => window.__careerSubmitButton = b')
     guard.armed = True
@@ -469,6 +476,7 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
                                 require_dispatch(store, scope, card)
                                 submit_review(page, guard, result['readback'], text, result)
                             elif draft_only:
+                                review_submit_button(page)
                                 result.update(status='dry_run_filled', reason='Reached Workday Review with submission disabled.')
                             else:
                                 result.update(status='dry_run_filled', reason='Reached Workday Review in the offline fixture.')
