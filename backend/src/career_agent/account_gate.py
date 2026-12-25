@@ -99,7 +99,12 @@ def protect(context, gate, posting, email):
             if request.method != 'POST' or not gate.allowed_write(request, posting, *args):
                 return route.abort()
             options = {'headers': {'accept-encoding': 'identity'}} if posting.ats == 'taleo' else {}
-            response = route.fetch(max_redirects=0, **options)
+            try:
+                response = route.fetch(max_redirects=0, **options)
+            except Error as exc:
+                if posting.ats == 'taleo' and (dest := gate.redirect(exc, request, posting)):
+                    return route.fulfill(status=302, headers={'location': dest}, body='')
+                return route.abort()
             try:
                 if 300 <= response.status < 400:
                     dest = urlsplit(urljoin(request.url, response.headers.get('location', '')))
