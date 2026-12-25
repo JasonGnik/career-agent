@@ -380,7 +380,7 @@ def test_workday_yes_saves_draft_and_stops_at_review(store, monkeypatch, mode):
             assert requests.count(('POST', '/wday/cxs/example/jobpostings/fictional/jobapplications')) == 1
 
 
-@pytest.mark.parametrize('mode', ['gmail_verification', 'account_exists', 'not_allowlisted'])
+@pytest.mark.parametrize('mode', ['gmail_verification', 'email_redirect', 'account_exists', 'not_allowlisted'])
 @pytest.mark.timeout(75)
 def test_workday_draft_yes_with_no_saved_account(store, monkeypatch, mode, request):
     from career_agent import deck_workday
@@ -394,7 +394,7 @@ def test_workday_draft_yes_with_no_saved_account(store, monkeypatch, mode, reque
     pdf.write_bytes(letter_pdf('Fixture resume'))
     configure(store, resume_pdf=str(pdf))
     with local_wizard(mode) as (url, requests):
-        if mode == 'gmail_verification':
+        if mode in ('gmail_verification', 'email_redirect'):
             inbox = request.getfixturevalue('fake_gmail')
             original = deck_workday.VerificationInbox.workday
 
@@ -429,8 +429,11 @@ def test_workday_draft_yes_with_no_saved_account(store, monkeypatch, mode, reque
         assert account.status() == 'signed_in'
         assert [path.rsplit('/', 1)[-1] for method, path in requests if method == 'POST'
                 and path.endswith(('/register', '/login', '/finalize'))] == ['register', 'login']
-        if mode == 'gmail_verification':
+        if mode in ('gmail_verification', 'email_redirect'):
             assert inbox.queries and ('GET', '/en-US/Careers/verifyEmail?ticket=fixture') in requests
+        if mode == 'email_redirect':
+            assert ('GET', '/en-US/Careers/login/pending') not in requests
+            assert ('GET', '/Careers/login/ok') in requests
         assert not store.get(SCOPE, 'application', 'finder-2').get('submitted_at')
 
 

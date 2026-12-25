@@ -212,7 +212,7 @@ def authenticate(page, guard, account, event, *, draft_only=False, inbox=None):
             if creating and guard.registration_conflict:
                 state = 'exists'
                 continue
-            if verifying:
+            if verifying or (creating and guard.registration_login_redirect and inbox is not None):
                 state = 'verify'
                 continue
             raise ValueError('Workday account authentication was not confirmed.') from None
