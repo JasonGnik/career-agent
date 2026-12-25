@@ -74,3 +74,25 @@ def test_no_restrictions_requires_explicit_negative_fact():
     assert draft({}, question, extra={'has_restrictive_agreement': False}).value == '0'
     assert draft({}, question, extra={'has_restrictive_agreement': True}).value is None
     assert draft({}, question).value is None
+
+
+@pytest.mark.parametrize('question, expected', [
+    ('Are you legally permitted to work in the country where this job is located without company sponsorship?', 'Yes'),
+    ('Will you now, or in the future require work visa sponsorship (e.g. H-1B, TN, O-1, etc)?', 'No'),
+    ('Will you now, or in the future, require employer visa sponsorship (e.g., H-1B)?', 'No'),
+    ('Do you now, or will you in the future, need sponsorship from an employer in order to obtain, extend or renew '
+     'your authorization to work in the United States? e.g., H-1B, F-1 OPT STEM extension, etc. DISCLAIMER: Any '
+     'untruthful information with respect to your present or future need for visa sponsorship will be grounds '
+     'for termination.', 'No'),
+])
+def test_binary_us_sponsorship_matches_direction_and_requires_exact_facts(question, expected):
+    rights = {'United States': True}
+    for options in (['No', 'Yes'], ['Yes', 'No']):
+        answer = draft(rights, question, options, extra=US_JOB)
+        assert answer.value == str(options.index(expected)) and not answer.needs_review
+    assert not draft(rights, question, extra={**US_JOB, '_posting_country': 'Canada'}).value
+    assert not draft(rights, question, extra={**US_JOB, '_work_status': None}).value
+    assert not draft(rights, question, extra={**US_JOB, 'visa_sponsorship': {}}).value
+    assert not draft({}, question, extra=US_JOB).value
+    assert not draft(rights, question, ['Yes', 'No', 'Other'], extra=US_JOB).value
+    assert not draft(rights, question + ' Do you have a license?', extra=US_JOB).value

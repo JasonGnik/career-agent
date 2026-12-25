@@ -124,7 +124,8 @@ def workday_eligibility(field, profile):
     if field.survey or field.type != 'single_select' or field.raw_type != 'prompt' or field.description or field.placeholder:
         return None
     label = normalize(field.label).rstrip('?')
-    if sorted(normalize(o.label) for o in field.options) == ['no', 'yes']:
+    binary = sorted(normalize(o.label) for o in field.options) == ['no', 'yes']
+    if binary:
         if re.fullmatch(rf'do you currently have a legal right to work in the {US}', label):
             if fact := _country_answer(profile, 'work_authorization', 'United States'):
                 if selected := _choice(field, fact[1]):
@@ -137,7 +138,18 @@ def workday_eligibility(field, profile):
     if (profile.get('_posting_country') != 'United States' or profile.get('_work_status') != 'us_citizen'
             or not us_work_without_sponsorship(profile)):
         return None
-    if re.fullmatch(r'are you legally authorized to work in the country in which this position is located'
+    if binary and label == ('are you legally permitted to work in the country where this job is located '
+                            'without company sponsorship'):
+        choice = 'Yes'
+    elif binary and (re.fullmatch(
+            r'will you now,? or in the future,? require (?:work|employer) visa sponsorship'
+            r'(?: \(e\.g\.,? h-1b(?:, tn, o-1, etc)?\))?', label) or label == (
+            'do you now, or will you in the future, need sponsorship from an employer in order to obtain, '
+            'extend or renew your authorization to work in the united states? e.g., h-1b, f-1 opt stem extension, '
+            'etc. disclaimer: any untruthful information with respect to your present or future need for visa '
+            'sponsorship will be grounds for termination.')):
+        choice = 'No'
+    elif re.fullmatch(r'are you legally authorized to work in the country in which this position is located'
                     r'(?:\?\s*note: you may be required to provide evidence of your right to work prior to or upon '
                     r'starting employment\. this may include but is not limited to a passport, national identity '
                     r'document, visa, work permit, or residency document depending on the country\.)?', label):
