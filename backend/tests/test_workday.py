@@ -803,7 +803,7 @@ def test_workday_source_scrolls_for_configured_job_board():
                 <button role="option" onclick="this.hidden=true;boards.hidden=false">Job Board</button>
                 <div id="boards" hidden style="height:60px;overflow:auto"
                      onscroll="if(this.scrollTop>=40) document.getElementById('wanted').hidden=false">
-                    <button role="option">Other Network</button>
+                    <button role="option">Indeed Sponsored Job</button>
                     <div style="height:80px"></div>
                     <button role="option" hidden id="wanted" onclick="document.title=this.textContent">Example Jobs</button>
                 </div>
@@ -830,6 +830,7 @@ def test_workday_source_uses_only_configured_flat_choices():
         page.set_content("""
             <button data-career-field="source" onclick="menu.hidden=false">Select One</button>
             <div id="menu" hidden>
+                <button role="option">Select One</button>
                 <button role="option" onclick="document.title=this.textContent">Indeed</button>
                 <button role="option" onclick="document.title=this.textContent">LinkedIn</button>
             </div>
@@ -843,5 +844,11 @@ def test_workday_source_uses_only_configured_flat_choices():
             assert result.needs_review and not page.title()
         result = choose_prompt(page, page.locator('[data-career-field=source]'), field, resolve, ['LinkedIn', 'Indeed'])
         assert page.title() == result.value == 'LinkedIn'
+        assert [o.label for o in field.options] == ['Indeed', 'LinkedIn']
+        page.locator('#menu').evaluate("""e=>e.insertAdjacentHTML('beforeend',
+            '<button role="option">American Institute of Certified Public Accountants</button>')""")
+        category = Answer(value='Other Job Board', source='standard answer', needs_review=False)
+        result = choose_prompt(page, page.locator('[data-career-field=source]'), field, lambda _: category, ['Indeed'])
+        assert page.title() == result.value == 'Indeed'
         assert not result.needs_review
         browser.close()

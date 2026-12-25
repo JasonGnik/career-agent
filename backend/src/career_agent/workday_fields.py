@@ -93,8 +93,31 @@ def field_answer(f, answer, step, profile, cfg, facts, *, authorized=True):
         return answer
     if answer.source in ('answer memory', 'requirement proposal', 'saved_answer', 'profile.response') and answer.value:
         return answer
-    if eligibility_question(f):
+    # Some optional screening notices explicitly disclaim an effect on eligibility.
+    screening = re.sub('will not impact your eligibility', '', f.label, flags=re.I)
+    if eligibility_question(f) and not (
+            'hiredscore' in normalize(f.label) and not eligibility_question(f.model_copy(update={'label': screening}))):
         return answer
+    if not answer.value and f.raw_type == 'prompt' and f.required:
+        label = normalize(f.label).rstrip('?.: ')
+        preferences = profile.get('answer_preferences') or {}
+        options = [normalize(o.label) for o in f.options]
+        if (normalize(step) == 'my information' and label == 'phone device type' and profile.get('phone')
+                and preferences.get('draft_unverified') and options.count('mobile') == 1):
+            return Answer(value=f.options[options.index('mobile')].value, source='phone type proposal', needs_review=True,
+                          reason='Assumed the contact number is a mobile phone. Check the device type.')
+        if normalize(step).startswith('application question'):
+            if (label == 'do you have prior work experience' and primary_experience(facts)
+                    and sorted(options) == ['no', 'yes']):
+                return standard(f.options[options.index('yes')].value, 'Work history includes a dated role.',
+                                'profile.experience')
+            participate = 'i would like to participate'
+            if ('hiredscore' in label and 'optional' in label and 'opt out' in label
+                    and preferences.get('agree_acknowledgements') and preferences.get('draft_unverified')
+                    and sorted(options) == ['i would like to opt out', participate]):
+                return Answer(value=f.options[options.index(participate)].value, source='screening preference proposal',
+                              needs_review=True, reason='Check this optional AI screening choice. '
+                              'Participation is inferred from your consent preference.')
     if normalize(step).startswith('application question') and f.name.startswith('dateSection'):
         question, _, part = normalize(f.label).partition(' · ')
         if (question.rstrip('?.: ') in ('when are you available to start work', 'what is your desired start date')
@@ -384,7 +407,7 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
         found = options.evaluate_all("""els=>els.map((e,i)=>[i,e.innerText.trim(),
             !!e.closest('[data-automation-id=selectedItem]') || els.some(p=>p!==e && p.contains(e))])
             .filter(x=>!x[2] && x[1])""")
-        return [x for x in found if not re.fullmatch(r'no items\.?|no results(?: found)?\.?', x[1], re.I)]
+        return [x for x in found if not re.fullmatch(r'select one|no items\.?|no results(?: found)?\.?', x[1], re.I)]
 
     offered = offered_now()
     words = (hint or '').split() if searchable else []
@@ -425,7 +448,16 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
     labels = [label for _, label, _ in offered]
     field.options = [Option(value=s, label=s) for s in labels]
     answer = answer_for(field)
-    if answer.source == 'source proposal' and fallbacks and not (strict or eligibility_question(field)):
+    def eligibility_option(name):
+        # Source menus include sponsored ads and professional associations.
+        if fallbacks and normalize(name) in (
+                'indeed sponsored', 'indeed sponsored job', 'american institute of certified public accountants'):
+            return False
+        return eligibility_text(name)
+
+    category = answer.source == 'standard answer' and normalize(answer.value or '') in (
+        'other job board', 'job board', 'job sites', 'internet')
+    if (category or answer.source == 'source proposal') and fallbacks and not (strict or any(map(eligibility_option, labels))):
         for preferred in fallbacks:
             matches = [i for i, label in enumerate(labels) if normalize(label) == normalize(preferred)]
             if len(matches) == 1:
@@ -440,6 +472,9 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
     strict = strict or eligibility_question(field)
     if strict and labels.count(answer.value) != 1:
         close_popups(page)
+        if eligibility_question(field):
+            return Answer(reason='No saved eligibility fact matches these options. Choose the answer that applies.',
+                          needs_review=True)
         return Answer(reason='Choose an exact match from the employer’s options.')
     pick = closest_option(answer.value, labels) if isinstance(answer.value, str) else None
     if pick is not None and answer.value and not acceptable_prompt_prefill(answer.value, labels[pick]):
@@ -461,7 +496,7 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
             for _ in range(20):
                 names = [x[1] for x in nested]
                 child = None
-                if strict or any(map(eligibility_text, names)):
+                if strict or any(map(eligibility_option, names)):
                     break
                 for preferred in (answer.value, *fallbacks):
                     child = closest_option(preferred, names)
