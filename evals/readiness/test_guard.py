@@ -146,3 +146,41 @@ def test_workday_dom_guard():
         page.evaluate("document.body.insertAdjacentHTML('beforeend','<h2>Review</h2>')")
         page.get_by_text('Next').click()
         assert page.evaluate('window.steps===3')
+
+
+def test_rendered_reader_blocks_writes_and_separates_preparation_evidence(tmp_path, monkeypatch):
+    import json
+    from pathlib import Path
+    import runpy
+    import sys
+
+    import budget
+
+    script = Path(__file__).with_name('attempt.py')
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('CAREER_DATA_DIR', str(tmp_path))
+    monkeypatch.setenv('READINESS_BUDGET', str(tmp_path))
+    monkeypatch.setattr(budget, 'configure', lambda *_: None)
+    monkeypatch.setattr(sys, 'argv', [str(script), json.dumps({'ats': 'icims'})])
+    reader = runpy.run_path(str(script))['guarded_reader']
+    with sync_playwright() as pw:
+        launch = pw.chromium.launch
+        monkeypatch.setattr(pw.chromium, 'launch', lambda **opts: launch(headless=True))
+        with pytest.raises(RuntimeError):
+            reader(pw, live=True)
+        browser, context = reader(pw, live=False)
+        requests = []
+
+        def site(route):
+            requests.append(route.request.method)
+            route.fulfill(content_type='text/html', body='<input required>')
+
+        context.route('**/*', site)
+        page = context.new_page()
+        page.goto('https://synthetic.invalid/job')
+        assert not page.evaluate("fetch('/application', {method:'POST'}).then(() => true, () => false)")
+        browser.close()
+    assert set(requests) == {'GET'}
+    for name in ('dom.json', 'validated.png'):
+        assert (tmp_path / ('reader-' + name)).stat().st_size
+        assert not (tmp_path / name).exists()

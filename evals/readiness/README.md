@@ -36,3 +36,5 @@ python3 evals/readiness/report.py "$BASELINE" "$RUN" > "$RUN/scoreboard.md"
 ```
 
 Pass further round directories in order. Attribute a regression to a PR only after isolating it on matching cases. Add the case ID, PR number including # and replay reference under the header `id,pr,evidence` in the newer run's attribution.csv. Keep all results private.
+
+For adapters that discover questions in a browser, the harness also installs its independent guard before the product opens the preparation page. The latest reader capture uses `reader-dom.json` and `reader-validated.png`. These describe discovery or a schema recheck. Only the final fill can supply pass evidence. A file selected in an offline preview cannot prove a remote upload.
