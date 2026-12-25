@@ -28,6 +28,7 @@ def employer(monkeypatch):
         def serve(route):
             state['requests'].append((route.request.method, route.request.url))
             documents = {URL: '<a href="/positions/39/apply">Apply now</a>', URL + '/apply': state['html']}
+            documents.update(state.get("routes", {}))
             route.fulfill(content_type='text/html; charset=utf-8', body=documents[route.request.url])
 
         context.route('**/*', serve)
@@ -69,6 +70,43 @@ def test_guarded_application(employer, tmp_path, change, expected):
     'https://jobs.example.org/x?gh_jid=12', 'https://foo.local/jobs'])
 def test_no_generic_fallback_for_unsafe_or_ambiguous_postings(url):
     assert parse_deck_posting(url) is None
+
+
+@pytest.mark.parametrize('url,suffix', [
+    ('https://jobs.jobvite.com/acme/job/A12', '/apply'),
+    ('https://apply.workable.com/acme/j/A12', '/apply/'),
+])
+def test_tracking_parameters_follow_the_form_but_do_not_identify_a_new_job(employer, url, suffix):
+    from career_agent.apply_deck import submission_identity
+
+    query = '?fr=false&nl=1'
+    employer['routes'] = {url + suffix + query: HTML}
+    posting = parse_deck_posting(url + query)
+    form = read_deck_form(posting)
+    assert form.source_url == url + suffix + query
+    assert form.apply_url == url + query
+    assert form.job_id == parse_deck_posting(url + suffix).job_id == parse_deck_posting(url).job_id
+    assert submission_identity(form.source_url) == submission_identity(url)
+    assert submission_identity(form.source_url) != submission_identity(url.replace('acme', 'other'))
+    assert submission_identity(form.source_url) != submission_identity(url.replace('A12', 'A13'))
+
+
+def test_other_employer_in_same_host_frame_is_not_the_posting(employer):
+    root = 'https://jobs.jobvite.com'
+    url = root + '/acme/job/A12/apply'
+    employer['routes'] = {
+        url: '<iframe src="/another/job/A12/apply"></iframe>',
+        root + '/another/job/A12/apply': HTML,
+    }
+    with pytest.raises(ValueError, match='does not match this posting'):
+        read_deck_form(parse_deck_posting(url))
+
+
+def test_query_identified_jobs_remain_distinct():
+    from career_agent.apply_deck import submission_identity
+
+    url = 'https://company.taleo.net/careersection/2/jobdetail.ftl?job='
+    assert submission_identity(url + '21') != submission_identity(url + '22')
 
 
 def test_review_apply_approves_the_displayed_card_once(employer, tmp_path):
