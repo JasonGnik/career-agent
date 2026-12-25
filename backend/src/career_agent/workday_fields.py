@@ -16,6 +16,7 @@ from .ats_filler import _attr
 from .ats_schema import FormField, Option, coverage
 from .deck_answers import (confirmed_criteria, draft_answers, eligibility_country, matching_rule, policy_answer,
                            selected_letter_answer, standard, us_work_without_sponsorship, writable_letter)
+from .deck_age import age_answer
 from .deck_browser import dry_run_attachments
 from .deck_profile_answers import education_month, school_name
 from .deck_writing import letter_pdf
@@ -120,6 +121,36 @@ def workday_profile(profile, form, job, store, scope):
                 _work_status=confirmed_criteria(store, scope).get('work_authorization.status'))
 
 
+def application_fact(field, profile, cfg):
+    if field.survey or field.description or field.placeholder or field.alternative_group or human_only(field):
+        return None
+    label = normalize(field.label).rstrip('?.: ')
+    if (field.type in ('text', 'textarea') and profile.get('country') == 'United States'
+            and label == 'which us state do you live in? please answer "n/a" if not applicable'):
+        state = profile.get('state') or ''
+        name = US_STATES.get(state.upper(), state)
+        if name in US_STATES.values():
+            return standard(name, 'Residence from profile state.', 'profile.state')
+    if (field.type != 'single_select' or field.raw_type != 'prompt'
+            or sorted(normalize(o.label) for o in field.options) != ['no', 'yes']):
+        return None
+    if label == 'are you at least 18 years of age; or if under age 18, can you provide work permits':
+        # An adult satisfies the first condition. A minor's permit is a separate fact.
+        if not cfg.date_of_birth and (profile.get('answer_preferences') or {}).get('over_18') is True:
+            return standard(_choice(field, 'Yes'), 'You confirmed you are over 18.', 'profile.age_eligibility')
+        age = age_answer(field.model_copy(update={'label': 'Are you at least 18 years of age?'}),
+                         cfg.date_of_birth)
+        if age and age.value and age.value == _choice(field, 'Yes'):
+            return age
+    if (profile.get('_posting_country') == 'United States' and profile.get('_work_status') == 'us_citizen'
+            and us_work_without_sponsorship(profile)
+            and re.fullmatch(r'will you now or in the future require sponsorship to obtain a us work authorization '
+                             r'for employment with [\w &.-]+\? this includes student visas and visa extensions', label)):
+        return standard(_choice(field, 'No'), 'US citizen with confirmed work authorization and no need for sponsorship.',
+                        'profile.visa_sponsorship')
+    return None
+
+
 def workday_eligibility(field, profile):
     if field.survey or field.type != 'single_select' or field.raw_type != 'prompt' or field.description or field.placeholder:
         return None
@@ -182,7 +213,7 @@ def field_answer(f, answer, step, profile, cfg, facts, *, authorized=True):
     if answer.source in ('answer memory', 'requirement proposal', 'saved_answer', 'profile.response') and answer.value:
         return answer
     if not answer.value and normalize(step).startswith('application question'):
-        if eligibility := workday_eligibility(f, profile):
+        if eligibility := application_fact(f, profile, cfg) or workday_eligibility(f, profile):
             return eligibility
     # Some optional screening notices explicitly disclaim an effect on eligibility.
     screening = re.sub('will not impact your eligibility', '', f.label, flags=re.I)
