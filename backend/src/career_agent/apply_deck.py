@@ -461,6 +461,8 @@ def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note
             transition(db, scope, card, 'needs_you' if blanks else 'ready', missing=blanks, reason='')
             return card
         rid = queue(db, scope, job_id, 'prepare', offline, priority=not from_review)
+        if any(card.get('job', {}).get(k) != job.get(k) for k in ('company', 'title', 'description', 'location')):
+            card.pop('answer_draft_version', None)
         card.update(finder_id=job_id, job=job, prep_run_id=rid, offline=offline)
         if job.get('ats') == 'workday':
             card['workday_on_approval'] = True
@@ -890,7 +892,22 @@ def run_workday(store, scope, card, form, shot):
     return result
 
 
-def restore_preparation(card, form, answers, files, hashes):
+def reusable_narrative(card, field, saved, facts):
+    if (card.get('answer_draft_version') != ANSWER_DRAFT_VERSION or saved['source'] != 'model draft'
+            or not saved.get('needs_review')
+            or not model_question(field, card['job'], {}) or not valid_value(field, saved['value'])):
+        return False
+    refs = saved.get('evidence') or []
+    if not refs and not (motivation_question(field, card['job']['company']) and any(
+            c.get('target') == field.id and c.get('text') == saved['value'] and not c.get('review_issue')
+            and c.get('fact_ids') == [] for c in card.get('citations', []))):
+        return False
+    quotes = {r['id']: ' '.join(r['quote'].split())[:600] for r in facts}
+    return (all(r.get('quote') and quotes.get(r.get('id')) == r['quote'] for r in refs)
+            and not narrative_issue(field.label, saved['value'], [r['quote'] for r in refs]))
+
+
+def restore_preparation(card, form, answers, files, hashes, facts=()):
     if not card.get('form'):
         return
     old = ApplicationForm.model_validate(card['form'])
@@ -899,7 +916,7 @@ def restore_preparation(card, form, answers, files, hashes):
     prior = {field.id: (i, field) for i, field in enumerate(old.fields)}
     for i, field in enumerate(form.fields):
         saved = card['answers'].get(field.id)
-        if not saved or saved['source'] != 'job_answer' or field.id not in prior:
+        if not saved or field.id not in prior:
             continue
         index, previous = prior[field.id]
         if not reviewed_form(form.model_copy(update={'fields': [previous]}), form.model_copy(update={'fields': [field]})):
@@ -907,6 +924,11 @@ def restore_preparation(card, form, answers, files, hashes):
         if adjacent_follow_up(field) or visa_details_follow_up(field):
             if not i or not index or old.fields[index - 1] != form.fields[i - 1]:
                 continue
+        if saved['source'] != 'job_answer':
+            if (field == previous and not answers[field.id].get('value') and saved.get('value')
+                    and reusable_narrative(card, field, saved, facts)):
+                answers[field.id] = saved
+            continue
         role = saved['value']
         if field.file_upload and role and role != 'cover_letter':
             digest = card.get('hashes', {}).get(role)
@@ -1004,13 +1026,17 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
     prepare_education(posting, form.fields, answers, transport)
     values = {k: a.model_dump() for k, a in answers.items()}
     hashes = {k: hashlib.sha256(Path(v).read_bytes()).hexdigest() for k, v in files.items()}
-    restore_preparation(card, form, values, files, hashes)
+    restore_preparation(card, form, values, files, hashes, facts)
     prepared = prepared_letter(store, card, job, form, profile, policy, answers=values, flags=form.risk_flags)
     questions = draft_questions(form, dict(job=job, answers=values))
     citations = []
     if questions and (card.get('offline') or not can_draft()):
         _, proposals, citations, _ = write_materials(None, job, facts, questions, include_letter=False)
         values.update({key: proposal.model_dump() for key, proposal in proposals.items()})
+    citations.extend(c for c in card.get('citations', [])
+                     if (answer := values.get(c.get('target'))) and answer['source'] == 'model draft'
+                     and answer is card['answers'].get(c['target'])
+                     and answer['value'] == c.get('text') and not c.get('review_issue'))
     blanks = missing(form, values)
     return ('needs_you' if blanks else 'ready'), dict(job=job, form=form.model_dump(), files=files,
         hashes=hashes, citations=citations, missing=blanks, **prepared)
@@ -1830,7 +1856,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
             reconcile_employer(card)
         applied = bool(company_tags(history, card['job']['company'], job_id))
         if card['status'] in ('ready', 'needs_you', 'awaiting_answer') or (card['status'] == 'needs_manual' and eligible):
-            fingerprint = digest('applicant-prompts-v20', shared_inputs(), card, applied, eligible, assessments.get(job_id))
+            fingerprint = digest('applicant-prompts-v21', shared_inputs(), card, applied, eligible, assessments.get(job_id))
             if job_id in cached and cached[job_id]['fingerprint'] == fingerprint:
                 cards[index] = json.loads(cached[job_id]['payload'])
                 continue
