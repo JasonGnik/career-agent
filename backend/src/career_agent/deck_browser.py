@@ -11,6 +11,8 @@ from urllib.parse import parse_qs, urljoin, urlsplit
 from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout, sync_playwright
 
 from . import greenhouse_guard
+from .challenge import (CAPTCHA, DESKTOP_WAIT_MS, HEADLESS_CHALLENGE, INSTRUCTIONS, desktop_browser, minimize,
+                        show_challenge, wait_for_clearance)
 from .autonomy import PolicyBlocked
 from .application_submission import confirmation, verification_required
 from .verification_inbox import VerificationInbox
@@ -48,28 +50,14 @@ UPLOAD_ERROR = re.compile(
     r"r[eé]sum[eé] (?:parsing failed|rejected|could not be (?:read|parsed|uploaded))", re.I)
 
 
-CAPTCHA = r"""() => {
-    const visible = frame => frame.checkVisibility({visibilityProperty: true, opacityProperty: true})
-        && frame.offsetWidth && frame.offsetHeight;
-    if ([...document.querySelectorAll('iframe[src*="/recaptcha/"][src*="bframe"], iframe[title*="captcha challenge" i]')]
-        .some(visible)) return true;
-    // A solved checkbox can remain visible after the employer receives its response.
-    if ([...document.querySelectorAll('[name="g-recaptcha-response"],[name="h-captcha-response"],[name="cf-turnstile-response"]')]
-        .some(input => input.value)) return false;
-    return [...document.querySelectorAll('iframe[title*="recaptcha" i]:not(.grecaptcha-badge iframe,[src*="size=invisible"]),'
-        + 'iframe[src*="hcaptcha.com"][title*="checkbox" i],iframe[src*="challenges.cloudflare.com"]')].some(visible)
-        || /^security check$/im.test(document.body?.innerText || '')
-        || /verify (?:that )?(?:you are|you.re) human|complete the captcha|captcha required/i.test(document.body?.innerText || '');
-}"""
 CHALLENGE_WAIT_S = 10
-HEADLESS_CHALLENGE = 'A CAPTCHA needs a visible browser. This headless run will stop if it stays blocked.'
 RECEIPT_WAIT_S = 25
 EMAIL_VERIFICATION_REASON = 'Greenhouse requested an email security code before showing a submission receipt.'
 UNCONFIRMED_REASON = 'The submission request was attempted. Check for an employer receipt before taking further action.'
 
 
 def browser_mode(*, live):
-    headed = live and os.getenv('CAREER_BROWSER_HEADED') == '1' and bool(os.getenv('DISPLAY'))
+    headed = live and (desktop_browser() or os.getenv('CAREER_BROWSER_HEADED') == '1' and bool(os.getenv('DISPLAY')))
     return {'headed': headed, 'persistent_profile': bool(live and profile_dir())}
 
 
@@ -179,17 +167,14 @@ def wait_for_captcha(page, result, event):
         return False
     result['captcha'] = 'image_challenge'
     headed = result['browser']['headed']
+    if headed:
+        show_challenge(page)
     if event:
-        event('needs_captcha', reason='' if headed else HEADLESS_CHALLENGE)
-    timeout = 0 if headed else CHALLENGE_WAIT_S * 1000
-    if headed and 'CAREER_CAPTCHA_WAIT_MS' in os.environ:
-        timeout = int(os.environ['CAREER_CAPTCHA_WAIT_MS'])
-        if not 0 < timeout <= 2_147_483_647:
-            raise ValueError('CAREER_CAPTCHA_WAIT_MS must be a positive 32-bit integer.')
-    try:
-        page.wait_for_function(f'() => !({CAPTCHA})()', timeout=timeout)
-    except PlaywrightTimeout:
-        raise ValueError('Complete the CAPTCHA on the employer site. For future live runs, use CAREER_BROWSER_HEADED=1 on a desktop.') from None
+        event('needs_captcha', reason=INSTRUCTIONS if headed else HEADLESS_CHALLENGE)
+    timeout = int(os.getenv('CAREER_CAPTCHA_WAIT_MS', DESKTOP_WAIT_MS)) if headed else CHALLENGE_WAIT_S * 1000
+    if not 0 < timeout <= 2_147_483_647:
+        raise ValueError('The time limit for the security check is invalid.')
+    wait_for_clearance(page, timeout)
     result['captcha'] = 'image_challenge_cleared'
     if event:
         event('captcha_cleared')
@@ -292,7 +277,9 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
             context = browser.new_context(service_workers='block')
         result['browser'] = browser_mode(live=can_submit)
         try:
-            page = context.new_page()
+            page = context.pages[0] if context.pages else context.new_page()
+            if can_submit:
+                minimize(page)
             inflight = set()
             page.on('request', lambda r: r.method != 'GET' and inflight.add(r))
             page.on('requestfinished', lambda r: inflight.discard(r))
@@ -475,7 +462,7 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                     clicked = monotonic()
                     deadline = clicked + RECEIPT_WAIT_S
                     while monotonic() < deadline:
-                        if not sent and wait_for_captcha(page, result, event):
+                        if wait_for_captcha(page, result, event):
                             deadline = monotonic() + RECEIPT_WAIT_S
                         text = page.locator('body').inner_text(timeout=3000)
                         if (sent and form.ats == 'greenhouse' and result['status'] == 'submission_unconfirmed'

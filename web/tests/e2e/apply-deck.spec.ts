@@ -144,7 +144,7 @@ test('posting drawer uses opportunity headings and leaves out pay and policies w
 });
 
 test('CAPTCHA alert follows the paused application while another card stays open', async ({page}) => {
-  const reason = 'Solve the CAPTCHA in the Workday browser on display :99. This application will resume automatically.';
+  const reason = 'Complete the security check in the browser window. We’ll continue automatically.';
   const paused = {finder_id:1, status:'captcha_pending', reason,
     job:{company:'Example Instruments', title:'Engineer', ats:'workday'}};
   const ready:Card = {finder_id:2, version:1, status:'ready', reason:'',
@@ -155,7 +155,7 @@ test('CAPTCHA alert follows the paused application while another card stays open
   }}));
   await page.goto('/apply');
   await page.route('**/api/apply-deck/version', r => r.fulfill({json:{version:paused.status}}));
-  const alert = page.getByRole('alert').filter({hasText:'CAPTCHA needs you'});
+  const alert = page.getByRole('alert').filter({hasText:'Security check needed'});
   await expect(alert).toBeInViewport();
   await expect(alert).toContainText('Example Instruments');
   await expect(alert).toContainText(reason);
@@ -504,6 +504,23 @@ test('a prepared Greenhouse card shows every review question and the decision in
   expect(footer!.y + footer!.height).toBeLessThanOrEqual(page.viewportSize()!.height);
   expect(cardBox!.width).toBe(760);
   expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(900);
+});
+
+test('review activity follows a security check and explains older failures', async ({page}) => {
+  const job = {title:'Engineer', company:'Sample Studio', ats:'workday'};
+  let status = 'captcha_pending';
+  await page.route(/\/api\/apply-deck(?:\?|$)/, route => route.fulfill({json:{cards:[], pipeline:[
+    {id:'pending', status, job},
+    {id:'older', status:'needs_manual', job, reason:'Workday requires a CAPTCHA. Retry with CAREER_WORKDAY_XVFB=1.'},
+  ]}}));
+  await page.goto('/apply/activity');
+  await expect(page.getByText(/Security check needed/)).toBeVisible();
+  await page.getByText(/Security check incomplete/).click();
+  await expect(page.getByText(/receipt before trying again/)).toBeVisible();
+  await expect(page.getByText(/CAREER_/)).toHaveCount(0);
+  status = 'submitted';
+  await expect(page.getByRole('heading', {name:'Submitted (1)'})).toBeVisible();
+  await expect(page.getByText(/Security check needed/)).toHaveCount(0);
 });
 
 test('review activity separates dry runs, unconfirmed attempts and confirmed submissions', async ({page}) => {

@@ -32,7 +32,7 @@ function ApplyWorkspace() {
 function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecruiter: string | null}) {
   const [data,setData] = useState<Deck|null>(null);
   const [lastYes, setLastYes] = useState<string>();
-  const { lookups, refreshLookups, findRecruiter, recruiterDialog } = useRecruiterLookups();
+  const { lookups, refreshLookups, recruiterControls, recruiterDialog } = useRecruiterLookups();
   const latestRecruiter = lookups.find(item => item.job_id === (requestedRecruiter || lastYes));
   const [detail, setDetail] = useState<Card>();
   const [preview, setPreview] = useState<Card>();
@@ -217,7 +217,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
     </ReviewBar>
       {!!pauses.length && <div className="graphite-pauses">
         {pauses.map(item => <p key={item.id ?? item.finder_id} role="alert">
-          <strong>{item.status === 'captcha_pending' ? 'CAPTCHA needs you' : 'Verification required'} · {item.job.company} · {item.job.title}</strong>
+          <strong>{item.status === 'captcha_pending' ? 'Security check needed' : 'Verification required'} · {item.job.company} · {item.job.title}</strong>
           <span>{followUpStep(item)}</span>
           {dismiss(item)}
         </p>)}
@@ -248,7 +248,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
           onClick={() => void retryPreparation(recoverable)}>{queuing ? 'Queuing…' : 'Retry all'}</button>}
       </section>}
       <div ref={deckStart} className="graphite-deck">
-        {lastApproved && approval && <section className="fill-progress" aria-label="Last approved application">
+        {lastApproved && approval && !pauses.includes(lastApproved) && <section className="fill-progress" aria-label="Last approved application">
           <div role="status">
             <strong>{lastApproved.status === 'filling' ? 'Filling the application…' :
               lastApproved.status === 'dry_run_filled' && !lastApproved.missing_labels?.length ? 'Filled, not submitted' : approval.status}</strong>
@@ -263,8 +263,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
         {requestedRecruiter && latestRecruiter && <RecruiterContacts lookup={latestRecruiter} showJob />}
         {card ? <ApplyCard key={card.finder_id + '-' + card.version} card={card} live={live} workdayDraft={workdayDraft} saveDecision={saveDecision} refresh={refresh}
           onEngage={() => setSelectedId(card.finder_id)}
-          onFindRecruiter={() => findRecruiter({id: 'finder-' + card.finder_id, job: card.job})}
-          canLeave={canLeave} recruiter={lookups.find(item => item.job_id === String(card.finder_id) && item.job_id !== requestedRecruiter)}/> :
+          canLeave={canLeave} recruiterControls={recruiterControls}/> :
           summary ? <article className="graphite-card" aria-busy="true">
             <header className="dossier-heading" role="status">
               <div className="g-label">{summary.job.company}</div>

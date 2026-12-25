@@ -187,7 +187,11 @@ class WorkdayGuard:
                 same_origin and path.startswith('/cdn-cgi/challenge-platform/') or
                 target.netloc == 'challenges.cloudflare.com' and
                 path.startswith(('/cdn-cgi/challenge-platform/', '/turnstile/'))):
+            if self.locked and request.is_navigation_request() and request.frame == self.page.main_frame:
+                return False
             return method in ('GET', 'HEAD', 'POST', 'OPTIONS')
+        if self.locked and (method not in ('GET', 'HEAD', 'OPTIONS') or request.is_navigation_request()):
+            return False
         if not same_origin:
             return (method in ('GET', 'HEAD') and not request.is_navigation_request() and target.scheme == 'https'
                     and target.hostname and re.fullmatch(r'(?:wd\d+|www)\.myworkday(?:cdn)?\.com', target.netloc)
@@ -252,13 +256,10 @@ class WorkdayGuard:
             if re.search(r'/(?:finalize|submit(?:application)?|completesubmission)\b', target.path, re.I):
                 route.abort()
                 return
-            if self.locked and (req.method not in ('GET', 'HEAD', 'OPTIONS') or req.is_navigation_request()):
-                route.abort()
-                return
             if self.verifying_link and req.method not in ('GET', 'HEAD', 'OPTIONS'):
                 route.abort()
                 return
-            if (self.verification_url and req.url == self.verification_url and req.method == 'GET'
+            if (not self.locked and self.verification_url and req.url == self.verification_url and req.method == 'GET'
                     and req.is_navigation_request() and req.frame == self.page.main_frame):
                 self.verification_url = None
                 route.continue_(headers={k: v for k, v in req.headers.items() if k != 'referer'})

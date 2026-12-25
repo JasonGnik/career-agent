@@ -32,7 +32,7 @@ export default function ReviewActivity() {
         const next = deck.pipeline ?? deck.cards;
         setItems(next);
         setError('');
-        if (next.some(item => item.status === 'filling' || item.status === 'preparing' || item.draft_pending)) {
+        if (next.some(item => ['filling', 'preparing', 'captcha_pending', 'awaiting_verification'].includes(item.status) || item.draft_pending)) {
           timer = setTimeout(load, interval);
           interval = Math.min(4000, interval * 2);
         }

@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
 
-from .application_judgment import confirmed_equivalent, normalize, question_category
+from .application_judgment import confirmed_equivalent, eligibility_question, normalize, question_category
 from .ats_consent import hispanic_or_latino_question, human_only, restrictive_agreement_answer
 from .ats_locations import posting_country
 from .ats_schema import ApplicationForm, FormField, coverage
@@ -629,13 +629,15 @@ def _choice(field: FormField, value: str, *, country_options=False) -> str | lis
         return value
     # Allow an exact option containing a comma. Use newlines for multiple saved choices.
     selected = []
+    labels_only = eligibility_question(field)
     for entry in value.splitlines():
         if country_options:
             name = country_name(entry).casefold()
             matches = [o for o in field.options if o.value and country_name(o.label).casefold() == name]
         else:
-            matches = [o for o in field.options if o.value and normalize(entry) in (normalize(o.label), normalize(o.value))]
-        if len(matches) != 1:
+            matches = [o for o in field.options if o.value and (
+                normalize(entry) == normalize(o.label) or not labels_only and normalize(entry) == normalize(o.value))]
+        if len(matches) != 1 or sum(o.value == matches[0].value for o in field.options) != 1:
             return None
         selected.append(matches[0].value)
     if field.type == 'multi_select':
@@ -703,7 +705,7 @@ def _profile_choice(field: FormField, text: str, source: str, evidence: dict, pr
                     labels.add('i do currently (or will eventually) require sponsorship in order to work in the us')
                 labels.add('yes, i will require visa sponsorship now or in the future')
         choices = [o.value for o in field.options if o.value and normalize(o.label).rstrip('.') in labels]
-        if len(choices) != 1:
+        if len(choices) != 1 or sum(o.value == choices[0] for o in field.options) != 1:
             return None
         return choices if field.type == 'multi_select' else choices[0]
     return _choice(field, text)
@@ -830,7 +832,7 @@ def draft_form(form: ApplicationForm, profile: dict, files: dict[str, str], *, j
         elif fact_evidence and (confirmed := confirmed_form_answer(form, f, fact_evidence, selected=selected)):
             answer = confirmed
         elif (f.type in ('text', 'textarea') and f.label and not f.alternative_group
-              and question_category(f.label) in ('qualification', 'motivation')
+              and not eligibility_question(f) and question_category(f.label) in ('qualification', 'motivation')
               and re.search(r'\b(why|describe|tell us|what interests|what is something)\b', f.label, re.I)):
             prose.append(f)
         if answer.source.startswith(('saved_answer.', 'confirmed_equivalent.')):

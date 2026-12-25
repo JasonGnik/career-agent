@@ -7,7 +7,7 @@ from pathlib import Path
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
-from .application_judgment import normalize
+from .application_judgment import eligibility_question, eligibility_text, normalize
 from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement,
                          hispanic_or_latino_question, human_only,
                          privacy_read_acknowledgement, restrictive_agreement_answer)
@@ -91,6 +91,8 @@ def field_answer(f, answer, step, profile, cfg, facts, *, authorized=True):
     if answer.source == 'job_answer' and answer.value:
         return answer
     if answer.source in ('answer memory', 'requirement proposal', 'saved_answer', 'profile.response') and answer.value:
+        return answer
+    if eligibility_question(f):
         return answer
     if normalize(step).startswith('application question') and f.name.startswith('dateSection'):
         question, _, part = normalize(f.label).partition(' · ')
@@ -311,11 +313,13 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
     hint = answer_for(field.model_copy(update={'type':'text'})).value
     # Keep a prefilled choice (e.g. Country, phone code) unless policy asks for a different value.
     current = observed(control.first, field)
-    if acceptable_prompt_prefill(hint, current) or current and any(
-            normalize(current) == normalize(fallback) for fallback in fallbacks):
+    strict = (normalize(field.section).startswith('application question') or eligibility_question(field)
+              or eligibility_text(current or ''))
+    if not strict and (acceptable_prompt_prefill(hint, current) or current and any(
+            normalize(current) == normalize(fallback) for fallback in fallbacks)):
         return Answer(value=current, source='prefilled', reason='Workday prefilled this choice.', needs_review=False)
     open_prompt(page, target)
-    searchable = bool(hint) and not fallbacks and target.evaluate("e=>e.tagName === 'INPUT' && !e.readOnly")
+    searchable = not strict and bool(hint) and not fallbacks and target.evaluate("e=>e.tagName === 'INPUT' && !e.readOnly")
     if searchable:
         target.fill(hint)
         target.press('Enter')  # Workday prompt searches run on Enter
@@ -331,15 +335,11 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
             options.first.wait_for(timeout=timeout)
         except PlaywrightTimeout:
             pass
-        # Selected values elsewhere (e.g. the phone-code pill) are also promptOption nodes; skip them.
-        found = options.evaluate_all(
-            "els=>els.map((e,i)=>[i,e.innerText.trim(),!!e.closest('[data-automation-id=selectedItem]')]).filter(x=>!x[2] && x[1])")
-        # Nested nodes (leaf node > promptOption) match more than one selector; keep one per label.
-        unique = {}
-        found = [x for x in found if not re.fullmatch(r'no items\.?|no results(?: found)?\.?', x[1], re.I)]
-        for item in found:
-            unique.setdefault(item[1], item)
-        return list(unique.values())
+        # Count nested wrappers only once. Equal labels on sibling controls are ambiguous.
+        found = options.evaluate_all("""els=>els.map((e,i)=>[i,e.innerText.trim(),
+            !!e.closest('[data-automation-id=selectedItem]') || els.some(p=>p!==e && p.contains(e))])
+            .filter(x=>!x[2] && x[1])""")
+        return [x for x in found if not re.fullmatch(r'no items\.?|no results(?: found)?\.?', x[1], re.I)]
 
     offered = offered_now()
     words = (hint or '').split() if searchable else []
@@ -385,6 +385,10 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
         if searchable:
             target.fill('')
         return answer
+    strict = strict or eligibility_question(field)
+    if strict and labels.count(answer.value) != 1:
+        close_popups(page)
+        return Answer(reason='Choose an exact match from the employer’s options.')
     pick = closest_option(answer.value, labels) if isinstance(answer.value, str) else None
     if pick is not None and answer.value and not acceptable_prompt_prefill(answer.value, labels[pick]):
         pick = None
@@ -403,11 +407,12 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
             nested = nested_now(5000)
         if nested:
             names = [x[1] for x in nested]
-            child = closest_option(answer.value, names)
-            for preferred in fallbacks:
-                if child is not None:
-                    break
-                child = closest_option(preferred, names)
+            child = None
+            if not strict and not any(map(eligibility_text, names)):
+                for preferred in (answer.value, *fallbacks):
+                    child = closest_option(preferred, names)
+                    if child is not None:
+                        break
             if child is None:
                 close_popups(page)
                 field.options = [Option(value=x[1], label=x[1]) for x in nested]
@@ -527,7 +532,10 @@ def write_control(control, field, answer, paths, hashes, *, originals):
     elif field.type == 'boolean':
         control.set_checked(value == 'Yes')
     elif field.raw_type == 'select':
-        control.select_option(value)
+        values = value if isinstance(value, list) else [value]
+        if any(sum(o.value == v for o in field.options) != 1 for v in values):
+            raise ValueError('Workday selection does not identify exactly one option.')
+        control.select_option(value=value)
     elif field.name.startswith('dateSection'):
         # Workday date parts are spin inputs that only accept typed digits.
         # Clear first so leftover digits do not shift a later day or year (e.g. 2026 -> 2006).
@@ -695,15 +703,17 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
         control = page.locator(_attr('data-career-field', f.id))
         value = observed(control, f)
         matches = value == expected or f.type == 'boolean' and expected == 'No' and value is None
-        if (not human_only(f) and not f.file_upload and not expected and answer.source != 'profile.previous_employers'
-                and isinstance(value, str) and value.strip() and value.strip() != 'Select One'):
+        prefilled = not expected and bool(value) and value != 'Select One'
+        unverified = prefilled and (normalize(step).startswith('application question') or eligibility_question(f))
+        if (prefilled and not unverified and not human_only(f) and not f.file_upload
+                and answer.source != 'profile.previous_employers' and isinstance(value, str) and value.strip()):
             expected, matches = value, True
             answer = standard(value, 'Workday prefilled this control.', 'prefilled')
         if f.type == 'boolean' and expected == 'No' and matches:
             value = 'No'
         status = 'filled' if expected and matches else 'blank'
-        if expected and (not matches or answer.needs_review) or f.required and (not expected or not answer.value):
-            status = 'proposed' if answer.value and answer.needs_review else 'mismatch' if expected else 'blank-required'
+        if unverified or expected and (not matches or answer.needs_review) or f.required and (not expected or not answer.value):
+            status = 'proposed' if answer.value and answer.needs_review else 'mismatch' if expected or unverified else 'blank-required'
             gaps.append(f)
             answer.needs_review = True
         key = step + '/' + f.id

@@ -207,3 +207,20 @@ def test_recovers_after_transient_errors_and_delayed_indexing(tmp_path, monkeypa
     assert [row['outcome'] for row in events[:3]] == ['lookup_failed', 'lookup_failed', 'waiting']
     assert events[-1]['outcome'] == 'matched' and events[-1]['errors'] == 1
     assert CODE not in caplog.text + repr(events)
+
+
+@pytest.mark.parametrize('sender,site,redirect,valid', [
+    ('example@otp.workday.com', 'Careers', '/en-US/Careers/job/Engineer/apply', True),
+    ('other@otp.workday.com', 'Careers', '/Careers/job/Engineer/apply', False),
+    ('example@otp.workday.com', 'Wrong', '/Wrong/job/Engineer/apply', False),
+    ('example@otp.workday.com', 'Careers', '//unrelated.example', False),
+])
+def test_tenant_activation_after_retry(tmp_path, fake_gmail, monkeypatch, sender, site, redirect, valid):
+    monkeypatch.setattr(verification_inbox, 'MAIL_TIMEOUT', 0.2)
+    monkeypatch.setattr(verification_inbox, 'POLL_INTERVAL', 0.01)
+    stamp = datetime.now(timezone.utc) - timedelta(minutes=20)
+    origin = urlsplit('https://example.wd5.myworkdayjobs.com/Careers/job/Engineer')
+    link = f'https://{origin.netloc}/{site}/activate/{"a" * 100}/?redirect={redirect}'
+    fake_gmail.add(sender, 'Activate your account', link, received=stamp + timedelta(seconds=1))
+    result, _ = VerificationInbox(tmp_path).workday(origin, stamp)
+    assert result == (link if valid else None)

@@ -183,6 +183,7 @@ def test_workday_public_posting_retries_timeout_and_http_500(store, monkeypatch,
     ('saved', 'registration_pending', ['login'], ['account_created']),
     ('new', None, ['register'], ['account_created']),
     ('email', None, ['register', 'login'], ['account_created', 'needs_email_verification', 'email_verified']),
+    ('before_login', 'signed_in', ['login'], ['needs_captcha', 'captcha_cleared']),
     ('captcha', 'signed_in', ['login'], ['needs_captcha', 'captcha_cleared']),
 ])
 def test_workday_authentication_from_saved_pages(store, monkeypatch, mode, saved_status, auth_posts, events):
@@ -577,6 +578,32 @@ def test_legacy_failed_dry_run_can_prepare_but_not_a_live_attempt():
     card = {'job':{'ats':'workday'}, 'accepted_at':'yesterday', 'status':'needs_manual', 'authorized_submit':False}
     assert apply_deck.legacy_workday_draft(card)
     assert not apply_deck.legacy_workday_draft({**card, 'authorized_submit':True})
+
+
+def test_rejected_activation_stops_after_one_sign_in(store):
+    from types import SimpleNamespace
+    from playwright.sync_api import sync_playwright
+    from career_agent import deck_workday
+    from career_agent.ats_schema import ApplicationForm
+    from career_agent.workday_guard import WorkdayGuard
+
+    account = WorkdayAccount(store.app_path.parent, HOST, 'fixture@example.invalid')
+    form = ApplicationForm.model_validate(
+        prepare(store, offline=False, transport=httpx.MockTransport(workday_offline.posting_response))['form'])
+    fixture = Path(__file__).parent / 'fixtures/workday/auth.html'
+    with local_wizard('email', html=fixture.read_text()) as (url, requests), sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        context = browser.new_context()
+        page = context.new_page()
+        guard = WorkdayGuard(context, page, form.model_copy(update={'apply_url': url}), allow_finalize=False)
+        link = urljoin(url, '/en-US/Careers/verifyEmail?ticket=expired')
+        inbox = SimpleNamespace(workday=lambda *a, **kw: (link, ''))
+        page.goto(url)
+        with pytest.raises(ValueError, match='still requires email verification'):
+            deck_workday.open_wizard(page, guard, account, lambda note: None, inbox=inbox)
+        assert [path.rsplit('/', 1)[-1] for method, path in requests if method == 'POST'] == ['register', 'login']
+        assert account.status() == 'needs_email_verification'
+        browser.close()
 
 
 def test_workday_account_reads_utf8(tmp_path):

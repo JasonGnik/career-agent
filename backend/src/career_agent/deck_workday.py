@@ -12,7 +12,9 @@ from playwright.sync_api import Error as PlaywrightError, TimeoutError as Playwr
 from .letter_policy import get_policy
 from .deck_answers import load_profile
 from .autonomy import PolicyBlocked, require_dispatch
-from .deck_browser import CAPTCHA, CHALLENGE_WAIT_S, HEADLESS_CHALLENGE, dry_run_placeholder_files, submit_enabled
+from .challenge import (CAPTCHA, DESKTOP_WAIT_MS, HEADLESS_CHALLENGE, INSTRUCTIONS, desktop_browser, minimize,
+                        show_challenge, wait_for_clearance)
+from .deck_browser import CHALLENGE_WAIT_S, dry_run_placeholder_files, submit_enabled
 from .finder.profile import profile_summary
 from .verification_inbox import VerificationInbox, approved_workday_link
 from .workday_accounts import WorkdayAccount
@@ -80,11 +82,7 @@ def auth_state(page, *, after='', timeout=18000):
 
 def wait_for_captcha(page, event):
     if page.evaluate(CAPTCHA):
-        timeout = event('needs_captcha') or 0
-        try:
-            page.wait_for_function(f'() => !({CAPTCHA})()', timeout=timeout)
-        except PlaywrightTimeout:
-            raise ValueError('Workday requires a CAPTCHA. Retry with a desktop or CAREER_WORKDAY_XVFB=1.') from None
+        wait_for_clearance(page, event('needs_captcha') or DESKTOP_WAIT_MS)
         event('captcha_cleared')
 
 
@@ -105,22 +103,18 @@ def send_credentials(page, guard, account, creating):
     guard.registration_conflict = False
     guard.auth_action = 'register' if creating else 'login'
     guard.reserve_registration = (lambda: account.mark('registration_pending')) if creating else None
-    try:
-        button = action(page, label, automation)
-        # Retry only until the first request leaves the browser or a challenge appears.
-        for _ in range(3):
-            button.click()
-            for _ in range(16):
-                if guard.auth_sent or page.evaluate(CAPTCHA):
-                    return
-                page.wait_for_timeout(500)
-    finally:
-        if not guard.auth_sent:
-            guard.auth_action = guard.reserve_registration = None
+    button = action(page, label, automation)
+    for _ in range(3):
+        button.click()
+        for _ in range(16):
+            if guard.auth_sent or page.evaluate(CAPTCHA):
+                return
+            page.wait_for_timeout(500)
 
 
 def authenticate(page, guard, account, event, *, draft_only=False, inbox=None):
     verifying = False
+    activation_attempted = False
     login_url = None
     state = auth_state(page)
     create_hosts = {host.strip().casefold() for host in os.getenv('CAREER_WORKDAY_CREATE_HOSTS', '').split(',')}
@@ -135,6 +129,8 @@ def authenticate(page, guard, account, event, *, draft_only=False, inbox=None):
             continue
         status = account.status()
         if state == 'verify':
+            if activation_attempted:
+                raise ValueError('Workday still requires email verification after activation. The link may have expired.')
             if not verifying:
                 if status:
                     account.mark('needs_email_verification')
@@ -148,12 +144,11 @@ def authenticate(page, guard, account, event, *, draft_only=False, inbox=None):
                     if link:
                         # Visiting the link can replace this tab. Resume the same approved posting
                         # in the same context, and confirm verification by signing in successfully.
-                        opened = guard.open_verification(link)
-                        page.goto(login_url or guard.origin.geturl(), wait_until='domcontentloaded')
+                        activation_attempted = True
+                        guard.open_verification(link)
+                        page.goto(guard.origin.geturl(), wait_until='domcontentloaded')
                         state = auth_state(page)
-                        if opened:
-                            continue
-                        reason = 'Workday did not accept the verification link.'
+                        continue
                     if link_file:
                         raise ValueError(f'Workday needs email verification. {reason} Verify your email before retrying.')
                     event('needs_email_verification', reason=reason)
@@ -205,7 +200,11 @@ def authenticate(page, guard, account, event, *, draft_only=False, inbox=None):
             continue
         try:
             send_credentials(page, guard, account, creating)
-            state = auth_state(page, after='verify' if verifying and page.evaluate(VERIFY) else state)
+            previous = 'verify' if verifying and page.evaluate(VERIFY) else state
+            state = auth_state(page, after=previous)
+            if state == 'captcha':
+                wait_for_captcha(page, event)
+                state = auth_state(page, after=previous)
         except PlaywrightTimeout:
             if page.evaluate(CAPTCHA):
                 state = 'captcha'
@@ -310,7 +309,7 @@ def review_submit_button(page):
     return button
 
 
-def submit_review(page, guard, rows, text, result):
+def submit_review(page, guard, rows, text, result, event):
     if not guard.observed_draft:
         raise ValueError('Workday application identity could not be verified.')
     resume = [r for r in rows if r.get('sha256') and re.search(r'resume|résumé|\bcv\b', r['label'], re.I)]
@@ -331,6 +330,7 @@ def submit_review(page, guard, rows, text, result):
             return
         if guard.finalize_answered:
             return
+        wait_for_captcha(page, event)
         page.wait_for_timeout(250)
 
 
@@ -366,7 +366,7 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
     result = dict(status='needs_manual', reason='', readback=[], submit_clicked=False,
                   attachment_mode='original' if live else 'placeholder' if placeholders else 'skipped')
     with TemporaryDirectory(dir=screenshot.parent) as tmp, workday_display(live) as env, sync_playwright() as pw:
-        desktop = os.getenv('DISPLAY') or os.getenv('WAYLAND_DISPLAY')
+        desktop = desktop_browser() or os.getenv('DISPLAY') or os.getenv('WAYLAND_DISPLAY')
         headed = bool(live and (env or desktop))
         # A background application tab still needs compositor frames for Workday's controls.
         flags = ['--disable-gpu', '--disable-gpu-vsync', '--disable-frame-rate-limit'] if headed else []
@@ -374,6 +374,8 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
         try:
             context = browser.new_context(service_workers='block', accept_downloads=False)
             page = context.new_page()
+            if headed and not env:
+                minimize(page)
             page.set_default_timeout(8000)
             screenshots_available = True
 
@@ -391,13 +393,19 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
             def report(note, *, reason=''):
                 if draft_only and note in ('needs_captcha', 'needs_email_verification'):
                     capture(screenshot)
+                if note == 'captcha_cleared':
+                    result['captcha'] = 'image_challenge_cleared'
                 if note == 'needs_captcha':
+                    result['captcha'] = 'image_challenge'
                     if env:
                         reason = (f'Open a local viewer on Workday display {env["DISPLAY"]} and solve the CAPTCHA. '
                                   'This application will resume automatically.')
                     elif not headed:
                         event(note, reason=HEADLESS_CHALLENGE)
                         return CHALLENGE_WAIT_S * 1000
+                    else:
+                        show_challenge(page)
+                        reason = INSTRUCTIONS
                 event(note, reason=reason)
 
             guard = WorkdayGuard(context, page, form, card.get('workday_draft_id'), allow_finalize=not draft_only)
@@ -474,7 +482,7 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
                             guard.locked = True
                             if submit:
                                 require_dispatch(store, scope, card)
-                                submit_review(page, guard, result['readback'], text, result)
+                                submit_review(page, guard, result['readback'], text, result, report)
                             elif draft_only:
                                 review_submit_button(page)
                                 result.update(status='dry_run_filled', reason='Reached Workday Review with submission disabled.')
@@ -534,6 +542,8 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
                     if guard.sent:
                         result['submit_clicked'] = True
                     if result['status'] == 'verification_pending':
+                        if not guard.sent and isinstance(exc, ValueError):
+                            result.update(status='needs_manual', reason=str(exc))
                         break
                     failure = guard.transient_failure
                     if not failure and isinstance(exc, PlaywrightTimeout):
