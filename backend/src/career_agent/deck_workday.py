@@ -432,10 +432,10 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
                     result['captcha'] = 'image_challenge_cleared'
                 if note == 'needs_captcha':
                     result['captcha'] = 'image_challenge'
-                    if env:
+                    if env and os.getenv('CAREER_WORKDAY_XVFB') == '1':
                         reason = (f'Open a local viewer on Workday display {env["DISPLAY"]} and solve the CAPTCHA. '
                                   'This application will resume automatically.')
-                    elif not headed:
+                    elif env or not headed:
                         event(note, reason=HEADLESS_CHALLENGE)
                         return CHALLENGE_WAIT_S * 1000
                     else:

@@ -1,6 +1,7 @@
 import os
 import re
 import shutil
+import sys
 
 import pytest
 
@@ -12,17 +13,22 @@ from career_agent.store import Store
 from career_agent.workday_offline import URL, local_wizard
 
 
-@pytest.mark.parametrize('hidden', [True, False])
+@pytest.mark.parametrize('hidden', [True, False, None])
 @pytest.mark.timeout(30)
 def test_workday_captcha_without_desktop(tmp_path, monkeypatch, hidden):
-    if hidden and not shutil.which('xvfb-run'):
+    if hidden is None and sys.platform != 'linux':
+        pytest.skip('Linux worker only')
+    if hidden is not False and not all(shutil.which(tool) for tool in ('xvfb-run', 'Xvfb', 'xauth')):
         pytest.skip('Needs xvfb-run')
     scope = 'local-candidate'
     store = Store(tmp_path / 'deck-offline')
     Backlog(store, scope)
     seed(store, scope)
     monkeypatch.setenv('CAREER_WORKDAY_DRAFT_ONLY', '1')
-    monkeypatch.setenv('CAREER_WORKDAY_XVFB', '1' if hidden else '0')
+    if hidden is None:
+        monkeypatch.delenv('CAREER_WORKDAY_XVFB', raising=False)
+    else:
+        monkeypatch.setenv('CAREER_WORKDAY_XVFB', '1' if hidden else '0')
     monkeypatch.setattr(deck_workday, 'DRAFT_AUTH_PACING_MS', 0)
     monkeypatch.setattr(deck_workday, 'CHALLENGE_WAIT_S', .1)
     monkeypatch.delenv('DISPLAY', raising=False)
@@ -44,7 +50,7 @@ def test_workday_captcha_without_desktop(tmp_path, monkeypatch, hidden):
         raise ValueError('Stop at the local challenge.')
 
     html = '<h1>CAPTCHA required</h1>'
-    if hidden:
+    if hidden is not False:
         html += '''<script>if (navigator.userAgent.includes('HeadlessChrome'))
                     document.body.innerText = 'This job is no longer available';</script>'''
     with local_wizard(html=html) as (url, requests):
@@ -64,6 +70,7 @@ def test_workday_captcha_without_desktop(tmp_path, monkeypatch, hidden):
 @pytest.mark.parametrize('live,setting', [(True, None), (True, '0'), (False, '1')])
 def test_workday_inherits_display_by_default_and_offline(monkeypatch, live, setting):
     monkeypatch.delenv('CAREER_WORKDAY_XVFB', raising=False)
+    monkeypatch.setenv('DISPLAY', ':987')
     if setting:
         monkeypatch.setenv('CAREER_WORKDAY_XVFB', setting)
     with deck_workday.workday_display(live) as env:
@@ -99,3 +106,11 @@ def test_review_permits_only_challenge_writes_and_subframes():
     assert not guard.permitted(post, widget._replace(netloc='example.invalid'))
     assert not guard.permitted(post, widget._replace(path='/other'))
     assert not guard.permitted(post, guard.origin._replace(path='/wday/cxs/example/jobapplication/fixture/address'))
+
+
+def test_worker_without_xvfb_keeps_existing_browser_fallback(monkeypatch, tmp_path):
+    for key in ('DISPLAY', 'WAYLAND_DISPLAY', 'CAREER_WORKDAY_XVFB'):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv('PATH', str(tmp_path))
+    with deck_workday.workday_display(True) as env:
+        assert env is None
