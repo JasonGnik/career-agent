@@ -170,7 +170,7 @@ def test_late_upload_removal_blocks_click(tmp_path, monkeypatch):
     form = ApplicationForm(ats='greenhouse', board='example', job_id='1', title='Engineer',
                            apply_url='https://example.invalid/apply', source_url='', fields=[RESUME])
     draft = Draft(answers={'resume': {'value': 'resume'}}, **coverage(form.fields, {'resume'}))
-    context = MagicMock()
+    context = MagicMock(pages=[])
     page = context.new_page.return_value
     page.url = form.apply_url
     page.goto.return_value.status = 200
