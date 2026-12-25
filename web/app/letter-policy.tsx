@@ -21,7 +21,6 @@ export function LetterPolicy({ children, onDirty }: { children?: ReactNode; onDi
   const [file, setFile] = useState<File>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [done, setDone] = useState(false);
   const dirty = draft !== undefined;
 
   useEffect(() => {
@@ -36,9 +35,9 @@ export function LetterPolicy({ children, onDirty }: { children?: ReactNode; onDi
     return () => onDirty?.(false);
   }, [dirty, onDirty]);
 
-  const current = draft ?? saved;
-  if (!current) return error ? <p role="alert">Could not load cover letter settings. Reload to try again.</p>
+  if (!saved) return error ? <p role="alert">Could not load cover letter settings. Reload to try again.</p>
     : <p role="status">Loading cover letter settings…</p>;
+  const current = draft ?? saved;
   const { mode, optional, text, has_pdf } = current;
   const ready = (mode !== 'pdf' || file || has_pdf) && (mode !== 'text' || text.trim());
 
@@ -47,10 +46,15 @@ export function LetterPolicy({ children, onDirty }: { children?: ReactNode; onDi
     setFile(upload);
     if (!upload && uploadInput.current) uploadInput.current.value = '';
     setError('');
-    setDone(false);
   }
 
-  async function save() {
+  function choose(next: Policy, upload?: File) {
+    change(next, upload);
+    const needsContent = next.mode === 'text' || next.mode === 'pdf';
+    if (!needsContent || (!dirty && next.mode === mode)) void save(next);
+  }
+
+  async function save({ mode, optional, text }: Policy, file?: File) {
     setBusy(true);
     setError('');
     try {
@@ -63,10 +67,9 @@ export function LetterPolicy({ children, onDirty }: { children?: ReactNode; onDi
         await api('/documents?kind=cover_letter&optional=' + optional, { method: 'POST', body });
         setSaved(await api<Policy>(endpoint));
       } else {
-        setSaved(await api<Policy>(endpoint, { method: 'PUT', body: JSON.stringify({ mode, optional, text }) }));
+        setSaved(await api<Policy>(endpoint, { method: 'PUT', keepalive: true, body: JSON.stringify({ mode, optional, text }) }));
       }
       change();
-      setDone(true);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not save cover letter settings.');
     } finally {
@@ -77,7 +80,7 @@ export function LetterPolicy({ children, onDirty }: { children?: ReactNode; onDi
   return <>
     <div className="letter-policy">
       <select aria-label="Cover letter choice" disabled={busy} value={mode} onChange={event =>
-        change({ ...current, mode: event.target.value as Policy['mode'], optional: false })}>
+        choose({ ...saved, mode: event.target.value as Policy['mode'], optional: false })}>
         {Object.entries(options).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select>
       {mode === 'legacy' && <p>To skip the template, choose a blank page, your own PDF or text, or no letter.</p>}
@@ -97,17 +100,19 @@ export function LetterPolicy({ children, onDirty }: { children?: ReactNode; onDi
       </>}
       {mode !== 'none' && mode !== 'legacy' && <label className="letter-optional">
         <input type="checkbox" disabled={busy} checked={optional}
-          onChange={event => change({ ...current, optional: event.target.checked }, file)} />
+          onChange={event => choose({ ...current, optional: event.target.checked }, file)} />
         Also include it when optional
       </label>}
-      {dirty && <div className="letter-actions">
-        <button type="button" className="primary-button" disabled={busy || !ready} onClick={save}>
-          {busy ? 'Saving…' : 'Save choice'}
+      {busy && <p role="status">Saving choice…</p>}
+      {!dirty && mode !== 'legacy' && <p role="status">Cover letter choice saved.</p>}
+      {dirty && !busy && <p role="status"><strong>Unsaved cover letter choice</strong></p>}
+      {dirty && !busy && <div className="letter-actions">
+        <button type="button" className="primary-button" disabled={!ready} onClick={() => save(current, file)}>
+          Save choice
         </button>
-        <button type="button" disabled={busy} onClick={() => change()}>Cancel</button>
+        <button type="button" onClick={() => change()}>Cancel</button>
       </div>}
       {error && <p role="alert">{error}</p>}
-      {done && <p role="status">Cover letter choice saved.</p>}
       {!dirty && (mode === 'blank' || mode === 'pdf') &&
         <a href={accountUrl(endpoint + '/pdf')} download="cover-letter.pdf">Download PDF</a>}
     </div>

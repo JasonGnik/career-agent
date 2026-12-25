@@ -1055,6 +1055,15 @@ test('only an attached letter offers a PDF download', async ({ page }) => {
   await page.keyboard.press('e');
   await expect(page.getByRole('textbox', { name: 'Cover letter' })).toHaveCount(0);
 
+  card.letter_mode = 'text';
+  card.letter = 'Dear Studio,';
+  await page.reload();
+  await page.getByRole('button', { name: 'Application answers' }).click();
+  await page.getByText('Your text · PDF · Preview').click();
+  await expect(page.getByText('Dear Studio,')).toBeVisible();
+  await expect(download).toHaveCount(0);
+
+  card.letter_mode = 'blank';
   card.form!.fields[0].required = false;
   card.answers!.letter.value = null;
   await page.reload();
