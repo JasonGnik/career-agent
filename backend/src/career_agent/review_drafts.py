@@ -4,6 +4,7 @@ import re
 from .application_judgment import eligibility_question, normalize
 from .ats_drafting import Answer, _choice, _profile_choice
 from .ats_consent import human_only
+from .deck_age import age_requirement
 from .deck_profile_answers import education_month, education_records, evidence_rows
 from .intake_claims import previous_interview
 from .interview_resume import experience_years, history
@@ -260,6 +261,67 @@ def review_draft(field, profile, rows, today, category, *, company='') -> Answer
         return draft(value, 'Related experience suggests this answer. Check the scope and proficiency.', related[:2])
     if choices:
         return missing_experience(field, question, rows)
+
+
+OWNER = re.compile(r'\b(?:founder|owner|director|partner)\b', re.I)
+
+
+def required_draft(field, profile, evidence) -> Answer | None:
+    """Last resort for a required question nothing else answered. Only answers that claim nothing new, always flagged."""
+    interview = evidence.get('interview')
+    if not interview or field.survey or field.file_upload or human_only(field) and len(field.options) != 1:
+        return None
+    question = normalize(field.label).rstrip('?.: *')
+    rows = evidence.get('rule_rows', [])
+    graduate = interview.get('degree.held') in ('bachelor', 'master', 'doctorate')
+    disability = normalize((evidence.get('disclosures') or {}).get('disability') or '')
+
+    def pick(label, reason):
+        if value := _choice(field, label):
+            return draft(value, reason)
+
+    def only(pattern, reason):
+        found = [o.label for o in field.options if o.value and re.fullmatch(pattern, normalize(o.label).rstrip('.'))]
+        if len(found) == 1:
+            return pick(found[0], reason)
+
+    if len(field.options) == 1:
+        if (profile.get('answer_preferences', {}).get('agree_acknowledgements', True)
+                and re.search(r'\b(?:acknowledge|agree|consent|certify|confirm)\b', normalize(field.options[0].label))):
+            return pick(field.options[0].label, 'This is the only choice. Read the terms before you agree.')
+        return None
+    if re.search(r'\b(?:act|sat|gre|gmat|lsat)\b.{0,20}\bscores?\b', question):
+        return only(r'(?:i )?(?:did not take|have not taken|not taken|not applicable|n/a).*',
+                    'No score is saved. Pick yours if you took this test.')
+    if disability.startswith('no') and re.match(
+            r'(?:can|are) you\b.{0,40}\b(?:perform|do) (?:all of )?the essential (?:functions|duties)\b', question):
+        return pick('Yes', 'You said you have no disability. Check that you can do the duties listed.')
+    if graduate and (age := age_requirement(field)) and age['years'] == '18' and age['comparison'] not in ('under', 'younger than'):
+        return pick('Yes', 'You hold a degree but no date of birth is saved. Check that you are 18 or older.')
+    if interview.get('degree.held') == 'bachelor' and re.match(r'is your (?:academic )?advisor supportive\b', question):
+        return pick('No', 'Your profile shows a finished bachelor’s degree and no advisor. Change this if one has agreed.')
+    if re.match(r'have you ever been (?:separated|terminated|dismissed|discharged|fired|asked to resign)\b', question):
+        return pick('No', 'Nothing in your profile says so. Check this.')
+    if re.match(r'do you (?:currently )?(?:hold|have)\b.{0,30}\b(?:directorships?|board (?:memberships?|seats?))\b', question):
+        owns = any(r['key'].endswith('.title') and OWNER.search(r['value']) and any(
+            end['key'] == r['key'].removesuffix('title') + 'end' and end['value'].casefold() == 'present'
+            for end in rows) for r in rows)
+        return None if owns else pick('No', 'No current board or owner role is on your résumé. Check this.')
+    if field.type == 'text' and re.search(r'\b(?:aliases|other names?)\b', question) and 'n/a' in question:
+        return draft('N/A', 'No other names are saved. Add any you have used.')
+    if (interview.get('clearance.held') == 'none' and 'clearance' in question
+            and not re.search(r'\b(?:obtain|willing|eligible)\b', question)):
+        return only(r'never held (?:a )?(?:security )?clearance|none',
+                    'You said you hold no clearance. Check that you never held one.')
+    if (re.search(r'\b(?:licen[cs]es?|certifications?|professional organizations)\b', question)
+            and field.type == 'multi_select' and not evidence.get('certifications')):
+        return only(r'none', 'None are on your résumé. Add any you hold.')
+    if re.match(r'can you speak [a-z]+ fluently\b', question):
+        return pick('No', 'This language is not on your résumé or interview. Change this if you speak it.')
+    if (interview.get('work_authorization.status') == 'us_citizen'
+            and profile.get('visa_sponsorship', {}).get('United States') is False
+            and re.match(r'(?:do|will) you\b.{0,60}\b(?:require|need) immigration sponsorship to work at [\w .&-]+', question)):
+        return pick('No', 'You are a US citizen. If this role is outside the US, you may need sponsorship.')
 
 
 def unanswered_prompt(field):
