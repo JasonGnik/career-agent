@@ -62,10 +62,12 @@ SCAN = r"""() => {
     if (widget && widget !== e || !visible(e) && !(e.type === 'file' && visible(e.parentElement))) continue;
     if (e.matches('input:is([type=button],[type=hidden],[type=password],[type=submit],[type=reset],[type=image])')) continue;
     if (e.matches('[aria-required=true], [role=combobox]') && !widget && e.querySelector('input,select,textarea,[role=radio],[role=checkbox]')) continue;
-    const raw = e.tagName === 'SELECT' ? 'select' : widget || e.getAttribute('role') === 'combobox' || e.hasAttribute('aria-haspopup') ? 'prompt'
-      : e.getAttribute('role') || (e.tagName === 'INPUT' ? e.type : e.tagName.toLowerCase());
-    const group = raw === 'radio' && (e.closest('fieldset,[role=radiogroup]') || box || e.name);
     const outer = e.closest('[data-automation-id^="formField-"]');
+    // CC-305 asks for one choice, but Workday renders each option as a required checkbox.
+    const disabilityChoice = auto(outer) === 'formField-disabilityStatus' && e.matches('input[type=checkbox],[role=checkbox]');
+    const raw = disabilityChoice ? 'radio' : e.tagName === 'SELECT' ? 'select' : widget || e.getAttribute('role') === 'combobox' || e.hasAttribute('aria-haspopup') ? 'prompt'
+      : e.getAttribute('role') || (e.tagName === 'INPUT' ? e.type : e.tagName.toLowerCase());
+    const group = disabilityChoice ? outer : raw === 'radio' && (e.closest('fieldset,[role=radiogroup]') || box || e.name);
     let key = (widget ? auto(outer) : auto(e)) || auto(outer) || e.name || e.id || raw;
     if (raw === 'radio') key = auto(outer) || e.name || key;
     const heading = box?.querySelector('legend,[data-automation-id="formLabel"],label');
@@ -79,7 +81,7 @@ SCAN = r"""() => {
     const datePart = /^dateSection(Month|Day|Year)-input$/.exec(key);
     const question = datePart && labelText(heading).replace(/\s*\*\s*$/, '');
     const dateLabel = question && question !== datePart[1] && question + ' · ' + datePart[1];
-    const label = clean(dateLabel || groupName || uploadLabel || own || name(e) || labelText(heading) || key)
+    const label = disabilityChoice ? 'Disability status' : clean(dateLabel || groupName || uploadLabel || own || name(e) || labelText(heading) || key)
       .replace(/\s+(?:Select One\s+)?Required$/i, '');
     const required = !!(e.required || e.getAttribute('aria-required') === 'true' || box?.getAttribute('aria-required') === 'true'
       || widget?.querySelector('[aria-required=true],input:required') || /\*\s*$/.test(label)

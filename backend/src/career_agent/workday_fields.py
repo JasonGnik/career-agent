@@ -20,6 +20,9 @@ from .deck_browser import dry_run_attachments
 from .deck_profile_answers import education_month, school_name
 from .deck_writing import letter_pdf
 from .employment_history import previous_employer_answer
+from .answer_rules import disclosure
+from .profile_facts import profile_facts
+from .profile_projection import usable
 from .submitted_voice import narrative_category
 from .workday_dom import SCAN
 
@@ -67,6 +70,32 @@ def required_private_eeo(field, profile):
 
 def _self_identify_step(step):
     return normalize(step).startswith(('self identify', 'self-identif', 'self identif'))
+
+
+DISCLOSURE_KEYS = {'formField-gender': 'gender', 'formField-ethnicity': 'ethnicity',
+                   'formField-veteranStatus': 'veteran', 'formField-hispanicOrLatino': 'hispanic_or_latino'}
+
+
+def interview_disclosure(field, rows):
+    key = DISCLOSURE_KEYS.get(field.name)
+    if not key or not field.required or not field.survey or not field.options:
+        return None
+    records = [r for r in rows if r['key'] == 'application.eeo.' + key and usable(r)]
+    if len(records) != 1 or records[0]['source_kind'] != 'interview' or not isinstance(records[0]['value'], str):
+        return None
+    options = [o.model_copy(update={'label': re.sub(r'\s*\(United States of America\)$', '', o.label, flags=re.I)})
+               for o in field.options]
+    if value := disclosure(field.model_copy(update={'options': options}), key, records[0]['value']):
+        return standard(value, 'Matched your interview answer.', 'profile.interview.eeo.' + key)
+    return None
+
+
+def disability_answer(field, rows):
+    choices = [r for r in rows if r['key'] == 'application.eeo.disability' and usable(r)]
+    if len(choices) == 1 and choices[0]['source_kind'] == 'interview' and isinstance(choices[0]['value'], str):
+        if value := disclosure(field, 'disability', choices[0]['value']):
+            return standard(value, 'Matched your interview answer.', 'profile.interview.eeo.disability')
+    return Answer(reason='Choose a disability status or decline to answer.', needs_review=True)
 
 
 def self_identify_metadata(field, profile, today=None):
@@ -427,6 +456,8 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
     current = observed(control.first, field)
     strict = (normalize(field.section).startswith('application question') or eligibility_question(field)
               or eligibility_text(current or ''))
+    if field.survey and field.required and field.name in DISCLOSURE_KEYS:
+        strict = True
     if not strict and (acceptable_prompt_prefill(hint, current) or current and any(
             normalize(current) == normalize(fallback) for fallback in fallbacks)):
         return Answer(value=current, source='prefilled', reason='Workday prefilled this choice.', needs_review=False)
@@ -586,10 +617,8 @@ def observed(control, f):
     if not control.count():
         return None
     if f.raw_type == 'radio':
-        for index, item in enumerate(control.all()):
-            if item.is_checked():
-                return str(index)
-        return None
+        selected = [str(index) for index, item in enumerate(control.all()) if item.is_checked()]
+        return selected[0] if len(selected) == 1 else None
     if f.raw_type == 'checkbox':
         return 'Yes' if control.is_checked() else None
     if f.raw_type == 'file':
@@ -679,6 +708,9 @@ def write_control(control, field, answer, paths, hashes, *, originals):
             pass
     elif field.raw_type == 'radio':
         control.nth(int(value)).check()
+        if _self_identify_step(field.section) and field.name == 'formField-disabilityStatus':
+            # Workday can restore the previous checkbox state after the first render.
+            control.page.wait_for_timeout(900)
     elif field.type == 'boolean':
         control.set_checked(value == 'Yes')
     elif field.raw_type == 'select':
@@ -697,6 +729,15 @@ def write_control(control, field, answer, paths, hashes, *, originals):
         box.press_sequentially(value.zfill(4 if year else 2))
         box.press('Tab')
     elif field.type not in ('unsupported','file'):
+        if _self_identify_step(field.section) and field.name == 'formField-name' and field.type == 'text':
+            control.focus()
+            control.press('Control+A')
+            control.press_sequentially(value)
+            control.press('Tab')
+            # The signature blur autosaves the entire CC-305. Let that save settle
+            # before checking an option or the older response can undo the choice.
+            control.page.wait_for_timeout(1800)
+            return
         control.fill(value)
         control.blur()
 
@@ -805,6 +846,10 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
             hashes['cover_letter'] = hashlib.sha256(letter_path.read_bytes()).hexdigest()
         def resolve_field(field):
             answer = draft.answers[field.id]
+            if (_self_identify_step(step) and field.name == 'formField-disabilityStatus'
+                    and field.raw_type == 'radio' and (
+                        answer.source != 'job_answer' or answer.reason == 'Required survey decline option.')):
+                return disability_answer(field, profile_facts(store, scope))
             if answer.source in ('job_answer', 'letter preference'):
                 return answer
             return field_answer(field, answer, step, profile, cfg, facts, authorized=True)
@@ -851,8 +896,12 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
                 continue
             if f.raw_type == 'prompt' and control.count() and not control.first.is_disabled():
                 def resolve(field):
-                    if draft.answers[field.id].source == 'job_answer':
-                        return draft.answers[field.id]
+                    prior = draft.answers[field.id]
+                    if prior.source == 'job_answer' and prior.reason != 'Required survey decline option.':
+                        return prior
+                    if field.survey and field.name in DISCLOSURE_KEYS and field.options:
+                        if matched := interview_disclosure(field, profile_facts(store, scope)):
+                            return matched
                     current = dynamic.model_copy(update={'fields':[field]})
                     supplied, _ = draft_answers(store, scope, current, job, profile, documents, cfg, facts, authorized=True)
                     return field_answer(field, supplied[field.id], step, profile, cfg, facts, authorized=True)
