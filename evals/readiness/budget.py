@@ -46,6 +46,7 @@ def configure(data: Path, root: Path):
         try:
             ledger_ids[charge] = reserve(meter, scope, run_id, amount, CAP, run_cap)
         except Exception:
+            Path('budget-denied').touch()
             settle(store, scope, charge, 0)
             raise
         return charge

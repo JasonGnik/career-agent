@@ -180,7 +180,10 @@ def install(context, ats, log, origin=None):
         except (Error, ValueError, TypeError):
             allowed = None
         if allowed != 'read':
-            log({'guard': allowed or 'blocked', 'method': request.method})
+            entry = {'guard': allowed or 'blocked', 'method': request.method}
+            if not allowed and urlsplit(request.url).path.startswith(('/cdn-cgi/challenge-platform/', '/turnstile/')):
+                entry['challenge_request'] = True
+            log(entry)
         if not allowed:
             route.abort('blockedbyclient')
             return

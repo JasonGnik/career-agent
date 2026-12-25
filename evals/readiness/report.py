@@ -39,6 +39,8 @@ def load(root):
                 or (grade['reason'] == 'missing_answer' and grade['bucket'] != 'product')):
             raise ValueError(f'Invalid grade for {key}')
         case = root / key / 'complete'
+        if (case / 'budget-denied').exists():
+            raise ValueError(f'Incomplete measurement for {key}, shared provider reservation denied')
         result = read(case / 'outcome.json')
         if not result or result.get('submit_clicked'):
             raise ValueError(f'Missing outcome or unsafe action for {key}')

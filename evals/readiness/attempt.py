@@ -224,6 +224,7 @@ def run():
         return draft, files, hashes
 
     with patch.object(deck_browser, 'prepare_route', prepare_route), \
+         patch.object(deck_browser, 'browser_mode', return_value={'headed': True, 'persistent_profile': False}), \
          patch.object(deck_browser, 'open_browser', open_browser), \
          patch.object(deck_browser, 'dry_run_attachments', originals):
         result = deck_browser.fill_approved(form, draft, files, hashes, card['job']['company'],

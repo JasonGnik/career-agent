@@ -29,7 +29,7 @@ Supply grades.csv with one row per frozen ID. Use the exact header below.
 id,verdict,correctness,reason,detail,challenge,bucket
 ```
 
-Use pass/fail for readiness, correct/wrong/unverified for draft accuracy and yes/no/unknown for visible challenges. Give a single primary reason, supporting observations and a bucket from verified, dead, security, unsupported, fact or product. Missing required drafts are product failures. Use fact only when the candidate must supply an unsupported eligibility fact and the card explains the need for review. A challenge event counts a handoff. A passive widget does not. Submit-time checks and server acceptance remain unknown.
+Use pass/fail for readiness, correct/wrong/unverified for draft accuracy and yes/no/unknown for visible challenges. Give a single primary reason, supporting observations and a bucket from verified, dead, security, unsupported, fact or product. Missing required drafts are product failures. Use fact only when the candidate must supply an unsupported eligibility fact and the card explains the need for review. A challenge event counts a handoff. A blocked challenge request can affect progression, so check challenge_request in the event log. A budget-denied marker invalidates the round. A passive widget does not. Submit-time checks and server acceptance remain unknown.
 
 ```bash
 python3 evals/readiness/report.py "$BASELINE" "$RUN" > "$RUN/scoreboard.md"

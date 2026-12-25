@@ -108,3 +108,10 @@ def test_capture_rechecks_conditional_questions_after_blur():
         assert page.evaluate('window.validated')
         assert sum(bool(f['invalid']) for f in snapshot['fields']) == 2
         assert snapshot['fields'][1]['disabled']
+
+
+def test_budget_denial_is_not_missing_answer(tmp_path):
+    root = prepare_round(tmp_path, [FAIL])
+    (root / 'a/complete/budget-denied').touch()
+    with pytest.raises(ValueError, match='reservation denied'):
+        summarize(root)
