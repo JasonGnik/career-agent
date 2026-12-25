@@ -112,10 +112,13 @@ def fill_combobox(page,target,answer,country_code=None):
     options=scope.get_by_role('option',name=option_pattern,exact=True)
     options.first.wait_for(state='visible',timeout=8000)
     labels=options.all_inner_texts()
-    if len({normalize(x) for x in labels})!=1: raise ValueError('Dropdown answer is ambiguous')
+    if len(labels)!=1:
+        if normalize(target['label']).rstrip('* ') not in ('location (city)', 'city') or len(set(labels))!=1:
+            raise ValueError('Dropdown answer is ambiguous')
+        options=options.first
     option_text=labels[0]
-    option_flag=options.first.evaluate("e=>e.querySelector('.iti__flag')?.className||''")
-    options.first.click(timeout=5000,force=True)
+    option_flag=options.evaluate("e=>e.querySelector('.iti__flag')?.className||''")
+    options.click(timeout=5000,force=True)
     field=element_at(page,target['index'])
     if urlsplit(page.url).hostname=='jobs.ashbyhq.com':
         page.wait_for_function("({element,values})=>values.includes((element.value||'').trim().toLowerCase())",arg={'element':field,'values':[answer.strip().lower(),option_text.strip().lower()]},timeout=3000,polling=100)
@@ -314,7 +317,10 @@ def verified_answer(target, profile):
     if target['type']=='radio':
         if normalize(target.get('option_label',''))!=normalize(answer): raise ValueError('Radio option does not match the supported answer')
     elif target['tag']=='select':
-        if len([o for o in target.get('options',[]) if normalize(o['label'])==normalize(answer)])!=1: raise ValueError('No unique supported dropdown option')
+        options=target.get('options',[])
+        selected=[o['value'] for o in options if normalize(o['label'])==normalize(answer)]
+        if len(selected)!=1 or not selected[0] or sum(o['value']==selected[0] for o in options)!=1:
+            raise ValueError('No unique supported dropdown option')
     elif target['tag'] not in ('input','textarea') or target['type'] not in ('text','number','textarea',''):
         raise ValueError('Unsupported question field')
     return q,answer
