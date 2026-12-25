@@ -23,7 +23,7 @@ from .finder.preferences import CLEARANCE_REQUIRED, mandatory
 from .ats_consent import policy_read_confirmation
 from .deck_written import work_sample, written_drafts, writing_sample
 from .answer_rules import CATALOG, category, disclosure_fallback, rule_answer, reusable_edit
-from .review_drafts import review_draft, unanswered_prompt
+from .review_drafts import required_draft, review_draft, unanswered_prompt
 from .profile_projection import project_application, usable
 from .answer_sheet import fact_sheet, form_questions
 from .application_judgment import eligibility_question, normalize
@@ -816,9 +816,13 @@ def complete_review(form, card, job, candidate, applied):
         answers.update(written_drafts(form, job, answers, candidate))
     for field in form.fields:
         answer = answers[field.id]
-        if (field.required and field.type != 'hidden' and not answer.get('value')
-                and not field.alternative_group and not outside_applicant_section(field)
-                and not answer.get('source') and (prompt := unanswered_prompt(field))):
+        if (not field.required or field.type == 'hidden' or answer.get('value') or field.alternative_group
+                or outside_applicant_section(field) or answer.get('source') not in (None, '', 'draft unavailable')):
+            continue
+        if (candidate and preferences.get('draft_unverified', True)
+                and (proposal := required_draft(field, candidate[0], evidence))):
+            answers[field.id] = proposal.model_dump()
+        elif not answer.get('source') and (prompt := unanswered_prompt(field)):
             answer.update(needs_review=True, reason=prompt)
 
 

@@ -1,0 +1,70 @@
+"""Required questions nothing else answers get a flagged draft that claims nothing new."""
+import pytest
+
+from career_agent.apply_deck import complete_review, missing
+from career_agent.ats_drafting import Answer
+from career_agent.ats_schema import ApplicationForm, FormField
+from career_agent.deck_answers import ApplyProfile
+
+INTERVIEWED = {'degree.held': 'bachelor', 'clearance.held': 'none', 'work_authorization.status': 'us_citizen'}
+
+
+def question(label, *labels, kind='single_select', survey=False, section='Application'):
+    options = [dict(label=text, value=str(n)) for n, text in enumerate(labels)]
+    return FormField(id='q', name='q', type=kind, raw_type=kind, label=label, options=options,
+                     required=True, survey=survey, section=section)
+
+
+def review(field, *, interview=INTERVIEWED, eeo=None, rows=()):
+    form = ApplicationForm(ats='greenhouse', board='sample', job_id='1', title='Analyst',
+                           apply_url='', source_url='', fields=[field])
+    answers = {field.id: Answer().model_dump()}
+    profile = dict(answer_preferences={}, visa_sponsorship={'United States': False})
+    evidence = dict(disclosures=eeo or {}, rule_rows=list(rows), interview=interview)
+    complete_review(form, dict(answers=answers), dict(company='Example', title='Analyst'),
+                    (profile, ApplyProfile(), evidence), applied=False)
+    answer = answers[field.id]
+    labels = {o.value: o.label for o in field.options}
+    value = answer['value']
+    if isinstance(value, list):
+        value = [labels[v] for v in value]
+    return labels.get(value, value) if not isinstance(value, list) else value, answer, missing(form, answers)
+
+
+@pytest.mark.parametrize('field, expected', [
+    (question('ACT Score', 'Did not take/Do not recall', '36 out of 36'), 'Did not take/Do not recall'),
+    (question('Active Security Clearance(s)', 'Secret', 'Never held a clearance', kind='multi_select'),
+     ['Never held a clearance']),
+    (question('Can you perform all of the essential functions of this role with or without reasonable '
+              'accommodations?', 'Yes', 'No'), 'Yes'),
+    (question('Are you over the age of 18?', 'Yes', 'No'), 'Yes'),
+    (question('Is your advisor supportive of you taking on a residency?', 'Yes', 'No'), 'No'),
+    (question('Do you currently hold any active directorships or board memberships?', 'Yes', 'No'), 'No'),
+    (question('Have you ever been separated from a previous employer under disciplinary action?', 'Yes', 'No'), 'No'),
+    (question('List any aliases you have used or indicate N/A.', kind='text'), 'N/A'),
+    (question('Certification and Consent:', 'Yes, I acknowledge and consent to the statements below.'),
+     'Yes, I acknowledge and consent to the statements below.'),
+    (question('Do you now or will you in the future require immigration sponsorship to work at Example?', 'Yes', 'No'),
+     'No'),
+])
+def test_required_question_gets_a_flagged_draft(field, expected):
+    value, answer, blanks = review(field, eeo={'disability': 'No, I have never had a disability'})
+    assert value == expected
+    assert answer['needs_review'] and answer['reason']
+    assert not blanks
+
+
+@pytest.mark.parametrize('field', [
+    question('Which best describes your virology focus?', 'Arbovirology', 'Viral immunology'),
+    question('Which security clearance do you hold?', 'Secret', 'Top Secret'),
+    question('Do you require sponsorship to work in this location?', 'Yes', 'No'),
+])
+def test_no_honest_choice_stays_blank(field):
+    value, answer, blanks = review(field)
+    assert value is None and answer['needs_review'] and blanks
+
+
+@pytest.mark.parametrize('label', ['Are you over the age of 18?', 'ACT Score', 'Active Security Clearance(s)'])
+def test_nothing_is_assumed_before_the_interview(label):
+    value, _, blanks = review(question(label, 'Yes', 'No', 'None', 'Did not take'), interview={})
+    assert value is None and blanks
