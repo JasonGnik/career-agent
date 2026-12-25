@@ -142,9 +142,10 @@ SCAN = r"""() => {
 # Match a candidate-supplied answer to its own visible question on the Review page.
 REVIEW_ANSWER = r"""(root, {label, values}) => {
   const clean = s => (s || '').trim().replace(/\s+/g,' ').toLowerCase();
-  const question = s => clean(s).replace(/[:* ]+$/,'');
+  // The wizard joins rich text paragraphs. Review renders their line breaks.
+  const question = s => clean(s).replace(/([.!?]) +/g, '$1').replace(/[:* ]+$/,'');
   const visible = e => !!e.getClientRects().length;
-  const nodes = [...root.querySelectorAll('dt,th,label,p,span,div,h3,h4,h5')].filter(visible);
+  const nodes = [...root.querySelectorAll('*')].filter(visible);
   const labels = nodes.filter(e => question(e.innerText) === question(label) &&
     ![...e.children].some(c => visible(c) && question(c.innerText) === question(label)));
   if (labels.length !== 1) return false;
