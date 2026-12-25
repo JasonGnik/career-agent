@@ -307,13 +307,13 @@ test('Monid can show verified work email for manual searches with automatic look
   });
   await page.goto('/settings#monid');
   const monid = page.getByRole('region', { name: 'Monid' });
-  await expect(monid.getByRole('switch')).not.toBeChecked();
+  await expect(monid.getByRole('switch')).toHaveCount(0);
   const email = monid.getByRole('checkbox', { name: 'Show verified work email' });
   await email.check();
   await expect(email).toBeEnabled();
   await page.reload();
   await expect(email).toBeChecked();
-  await expect(monid.getByRole('switch')).not.toBeChecked();
+  await expect(monid.getByRole('switch')).toHaveCount(0);
 });
 
 for (const [name, url] of [

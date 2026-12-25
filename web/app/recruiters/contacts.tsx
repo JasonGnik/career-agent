@@ -7,11 +7,14 @@ type Contact = Person & {
   kind: 'recruiter' | 'hiring_manager';
   confidence: 'possible' | 'likely';
   verified_email?: string;
-  draft: string;
+  confirmed?: boolean;
+  draft?: string;
   connected_at?: string;
 };
 export type Lookup = {
   job_id: string;
+  enabled: boolean;
+  needs_proof?: boolean;
   company: string;
   job_title: string;
   status: 'queued' | 'searching' | 'waiting' | 'found' | 'needs_company' | 'no_match' | 'paused' | 'error';
@@ -41,8 +44,11 @@ function lookupId(id: string) {
 
 export function useRecruiterLookups(trackConnections = false) {
   const [lookups, setLookups] = useState<Lookup[]>([]);
+  const [loadState, setLoadState] = useState<'loading' | 'loaded' | 'failed'>('loading');
+  const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    if (busy) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     let running = false;
@@ -55,13 +61,16 @@ export function useRecruiterLookups(trackConnections = false) {
         const rows = await api<Lookup[]>('/recruiters', { signal: controller.signal });
         if (controller.signal.aborted) return;
         setLookups(rows);
+        setLoadState('loaded');
         if (rows.some(row => row.status === 'queued' || row.status === 'searching' || row.status === 'waiting')) {
           timer = setTimeout(load, rows.some(row => row.status === 'queued' || row.status === 'searching') ? 2000 : 15000);
         } else if (trackConnections && rows.some(row => row.contacts.length)) {
           timer = setTimeout(load, 15_000);
         }
       } catch {
-        if (!controller.signal.aborted) timer = setTimeout(load, 15000);
+        if (controller.signal.aborted) return;
+        setLoadState('failed');
+        timer = setTimeout(load, 15000);
       } finally {
         running = false;
       }
@@ -73,27 +82,25 @@ export function useRecruiterLookups(trackConnections = false) {
       clearTimeout(timer);
       window.removeEventListener('focus', load);
     };
-  }, [attempt, trackConnections]);
+  }, [attempt, trackConnections, busy]);
 
   const dialog = useRef<HTMLDialogElement>(null);
   const [target, setTarget] = useState<Job>();
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
   const refreshLookups = () => setAttempt(value => value + 1);
   const selected = target && lookups.find(row => row.job_id === lookupId(target.id));
 
-  async function search(id: string, company_url = '') {
-    dialog.current?.querySelector('button')?.focus();
+  async function setEnabled(id: string, enabled: boolean, company_url = '') {
+    if (busy) return;
     setError('');
     setBusy(true);
     try {
       const result = await api<Lookup>('/recruiters/' + encodeURIComponent(id), {
-        method: 'POST', body: JSON.stringify({company_url}),
+        method: 'POST', body: JSON.stringify({enabled, company_url}),
       });
       setLookups(rows => [result, ...rows.filter(row => row.job_id !== result.job_id)]);
-      refreshLookups();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not start recruiter lookup.');
+      setError(cause instanceof Error ? cause.message : 'Could not update recruiter lookup.');
     } finally {
       setBusy(false);
     }
@@ -103,41 +110,65 @@ export function useRecruiterLookups(trackConnections = false) {
     setTarget(job);
     setError('');
     dialog.current?.showModal();
-    if (!lookups.some(row => row.job_id === lookupId(job.id))) void search(job.id);
+  }
+
+  function recruiterControls(job: Job) {
+    const lookup = lookups.find(row => row.job_id === lookupId(job.id));
+    const count = lookup?.contacts.length ?? 0;
+    return <div className="recruiter-controls">
+      <button type="button" aria-haspopup="dialog" disabled={busy} onClick={() => findRecruiter(job)}>
+        {count ? contactCount(count) : 'Find recruiter'}
+      </button>
+      <button type="button" className="recruiter-switch" role="switch" aria-label="Find recruiter"
+        aria-checked={!!lookup?.enabled} disabled={busy || loadState !== 'loaded'} onClick={() => {
+          findRecruiter(job);
+          void setEnabled(job.id, !lookup?.enabled);
+        }}/>
+    </div>;
   }
 
   const recruiterDialog = <dialog ref={dialog} className="recruiter-dialog" aria-label="Recruiter lookup"
     onClose={() => setTarget(undefined)}>
     <header>
-      <span>Recruiter outreach</span>
+      <span>Find recruiter</span>
       <button type="button" onClick={() => dialog.current?.close()}>Close <kbd>Esc</kbd></button>
     </header>
     {target && <>
       <h2>{target.job.company} · {target.job.title}</h2>
-      {busy ? <p role="status">Checking the employer…</p> : selected && <>
-        <RecruiterContacts lookup={selected}/>
-        {selected.status === 'needs_company' ? <form onSubmit={event => {
-          event.preventDefault();
-          void search(target.id, String(new FormData(event.currentTarget).get('company')).trim());
-        }}>
-          <label>Employer website or LinkedIn company page from the posting
-            <input name="company" inputMode="url" maxLength={512} required placeholder="company.com" />
-          </label>
-          <button type="submit">Check employer</button>
-        </form> : ['error', 'no_match', 'paused'].includes(selected.status) &&
-          <button type="button" onClick={() => void search(target.id)}>Try again</button>}
-      </>}
+      <button type="button" className="recruiter-switch" role="switch" aria-label="Find recruiter"
+        aria-checked={!!selected?.enabled} disabled={busy || (loadState !== 'loaded' && !selected?.enabled)}
+        onClick={() => void setEnabled(target.id, !selected?.enabled)}>
+        Find recruiter <span>{busy ? 'Saving…' : selected?.enabled ? 'On' : 'Off'}</span>
+      </button>
+      {loadState === 'loading' && <p role="status">Loading saved contacts…</p>}
+      {loadState === 'failed' && <p role="alert">Couldn’t refresh saved contacts. <button onClick={refreshLookups}>Reload</button></p>}
       {error && <p role="alert">{error} <Link href="/settings#monid">Monid settings</Link></p>}
-      {!selected?.contacts.length && <p className="recruiter-disclosure">We check the employer before drafting. Nothing is sent.</p>}
+      {!busy && !error && loadState === 'loaded' && !selected?.enabled && <p className="recruiter-disclosure">Turn on to find people for this job using free Monid calls. Nothing is sent.</p>}
+      {selected?.enabled && (selected.status === 'needs_company' || selected.needs_proof) &&
+        <details className="recruiter-proof" open={selected.status === 'needs_company'}>
+          <summary>Add a company link to confirm where people work</summary>
+          <form onSubmit={event => {
+            event.preventDefault();
+            void setEnabled(target.id, true, String(new FormData(event.currentTarget).get('company')).trim());
+          }}>
+            <label>Employer website or LinkedIn company page from the posting
+              <input name="company" inputMode="url" maxLength={512} required placeholder="company.com" />
+            </label>
+            <button type="submit" disabled={busy}>Check employer</button>
+          </form>
+        </details>}
+      {selected && <RecruiterContacts lookup={selected}/>}
+      {selected?.enabled && ['error', 'no_match', 'paused'].includes(selected.status) &&
+        <button type="button" disabled={busy} onClick={() => void setEnabled(target.id, true)}>Try again</button>}
     </>}
   </dialog>;
 
-  return { lookups, refreshLookups, findRecruiter, recruiterDialog, busy };
+  return { lookups, refreshLookups, findRecruiter, recruiterControls, recruiterDialog, busy };
 }
 
 function LinkedIn({ person }: { person: Person }) {
   if (!/^https:\/\/(www\.)?linkedin\.com\/in\/[\w%.-]+\/?$/i.test(person.linkedin_url)) return null;
-  return <a href={person.linkedin_url} target="_blank" rel="noopener noreferrer" aria-label={person.name + ' on LinkedIn'}>{person.linkedin_url} ↗</a>;
+  return <a href={person.linkedin_url} target="_blank" rel="noopener noreferrer" aria-label={person.name + ' on LinkedIn'}>LinkedIn ↗</a>;
 }
 
 function CopyButton({ label, text }: { label: string; text: string }) {
@@ -163,10 +194,10 @@ function Connected({ at }: { at: string }) {
 }
 
 function Outreach({ person }: { person: Contact }) {
-  const [draft, setDraft] = useState(person.draft);
+  const [draft, setDraft] = useState(person.draft ?? '');
   return <div className="recruiter-draft">
     {person.connected_at && <strong>Next, message them</strong>}
-    <label>Draft outreach
+    <label>
       <textarea aria-label={`Draft for ${person.name}`} rows={5} value={draft} onChange={event => setDraft(event.target.value)} />
     </label>
     <CopyButton key={draft} label="Copy draft" text={draft} />
@@ -176,8 +207,10 @@ function Outreach({ person }: { person: Contact }) {
 
 export function RecruiterContacts({ lookup, showJob = false }: { lookup: Lookup; showJob?: boolean }) {
   const heading = useId();
+  const confirmed = lookup.contacts.filter(person => person.confirmed !== false).length;
   return <section className="recruiter-contacts" aria-labelledby={heading}>
     <h2 id={heading}>{showJob ? lookup.company + ' · ' + lookup.job_title : 'Recruiter contacts'}</h2>
+    {!!lookup.contacts.length && <strong>Current employer · {confirmed} confirmed · {lookup.contacts.length - confirmed} unconfirmed</strong>}
     {lookup.calls !== undefined && <small>Monid · {lookup.calls === 0 && lookup.status === 'found' ? 'Cached' :
       lookup.calls + (lookup.calls === 1 ? ' call' : ' calls')} · {lookup.cost_usd == null ? 'Cost unavailable' :
       '$' + lookup.cost_usd.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 6})}</small>}
@@ -186,20 +219,24 @@ export function RecruiterContacts({ lookup, showJob = false }: { lookup: Lookup;
     {lookup.contacts.map(person => <div className="recruiter-person" key={lookup.job_id + person.linkedin_url}>
       <div className="recruiter-person-heading">
         <strong>{person.name}</strong>
+        <span className="recruiter-confirmation">{person.confirmed === false ? 'Unconfirmed' : 'Confirmed'}</span>
         <LinkedIn person={person} />
       </div>
       {person.connected_at && <Connected at={person.connected_at} />}
       <p>{person.title}</p>
-      <p>{person.confidence === 'likely' ? 'Likely' : 'Possible'} {person.kind === 'recruiter' ? 'recruiter' : 'hiring manager'} match</p>
-      {person.verified_email && <div className="recruiter-email">
+      {person.confirmed !== false && person.verified_email && <div className="recruiter-email">
         <span>{person.verified_email} <small>Verified by Monid</small></span>
         <CopyButton label="Copy work email" text={person.verified_email} />
       </div>}
-      {!!person.evidence.length && <details className="recruiter-evidence">
+      <details className="recruiter-evidence">
         <summary>Why this person</summary>
-        <ul>{person.evidence.map(line => <li key={line}>{line}</li>)}</ul>
+        <p>{person.confidence === 'likely' ? 'Likely' : 'Possible'} {person.kind === 'recruiter' ? 'recruiter' : 'hiring manager'} match</p>
+        {!!person.evidence.length && <ul>{person.evidence.map(line => <li key={line}>{line}</li>)}</ul>}
+      </details>
+      {person.confirmed !== false && person.draft && <details className="recruiter-evidence">
+        <summary>Draft outreach</summary>
+        <Outreach person={person} />
       </details>}
-      <Outreach person={person} />
     </div>)}
     {!!lookup.shared_background.length && <div className="recruiter-person">
       <h3>Shared background</h3>
@@ -213,14 +250,19 @@ export function RecruiterContacts({ lookup, showJob = false }: { lookup: Lookup;
   </section>;
 }
 
-export type FindRecruiter = (job: Job) => void;
+type FindRecruiter = (job: Job) => void;
+export type RecruiterControls = ReturnType<typeof useRecruiterLookups>['recruiterControls'];
+
+function contactCount(count: number) {
+  return count + (count === 1 ? ' contact' : ' contacts');
+}
 
 function LookupSummary({ lookup }: { lookup: Lookup }) {
   const dates = lookup.contacts.flatMap(person => person.connected_at ? [person.connected_at] : []);
   const latest = dates.sort().at(-1);
   if (latest) return <Connected at={latest} />;
   const count = lookup.contacts.length;
-  return count ? count + (count === 1 ? ' match' : ' matches') : lookup.message || states[lookup.status];
+  return count ? contactCount(count) : lookup.message || states[lookup.status];
 }
 
 export function TrackedRecruiters({ lookups, jobs, findRecruiter, busy }: {
@@ -230,7 +272,7 @@ export function TrackedRecruiters({ lookups, jobs, findRecruiter, busy }: {
   if (!lookups.length && !jobs.length) return null;
   const job = jobs.find(item => item.id === id);
   return <section className="tracked-recruiters" aria-labelledby="tracked-recruiters-title">
-    <h2 id="tracked-recruiters-title">Recruiter outreach</h2>
+    <h2 id="tracked-recruiters-title">Recruiter contacts</h2>
     {!!jobs.length && <div className="recruiter-picker">
       <select aria-label="Job for recruiter lookup" value={id} onChange={event => setId(event.target.value)}>
         <option value="">Choose a saved job</option>
@@ -244,11 +286,10 @@ export function TrackedRecruiters({ lookups, jobs, findRecruiter, busy }: {
         <small><LookupSummary lookup={lookup} /></small>
       </summary>
       <RecruiterContacts lookup={lookup} />
-      {['needs_company', 'paused', 'error', 'no_match'].includes(lookup.status) &&
-        <button className="recruiter-retry" type="button" disabled={busy} onClick={() => findRecruiter({
-          id: lookup.job_id.startsWith('application:') ? lookup.job_id.slice(12) : 'finder-' + lookup.job_id,
-          job: {company: lookup.company, title: lookup.job_title},
-        })}>Find recruiter</button>}
+      <button className="recruiter-retry" type="button" disabled={busy} onClick={() => findRecruiter({
+        id: lookup.job_id.startsWith('application:') ? lookup.job_id.slice(12) : 'finder-' + lookup.job_id,
+        job: {company: lookup.company, title: lookup.job_title},
+      })}>Manage lookup</button>
       <Link className="recruiter-review-link" href={'/apply?recruiter=' + encodeURIComponent(lookup.job_id)}>View in Review ↗</Link>
     </details>)}
   </section>;

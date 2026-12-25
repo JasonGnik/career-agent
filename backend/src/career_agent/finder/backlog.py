@@ -405,10 +405,7 @@ class Backlog:
             if status == 'skipped' and feedback == 'no':
                 record_feedback(db, self.scope, job_id, 'finder_skip')
             elif feedback == 'yes':
-                from ..recruiter_lookup import enqueue as enqueue_recruiter_lookup
-
                 record_feedback(db, self.scope, job_id, 'finder_save')
-                enqueue_recruiter_lookup(self.store, self.scope, job_id, json.loads(row['posting']), db=db)
 
     def agreement(self):
         with self.store.db() as db:

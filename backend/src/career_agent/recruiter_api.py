@@ -12,6 +12,7 @@ from .recruiter_lookup import KIND, SEND_LIMITS, enqueue, list_lookups, lookup_p
 
 
 class RecruiterRequest(StrictModel):
+    enabled: StrictBool
     company_url: str = Field(default='', max_length=512)
 
 
@@ -33,7 +34,7 @@ def recruiter_router(store, scope):
         values = lookup_preferences(store, scope)
         connected = monid_connected(store.app_path.parent)
         quota = store.get(scope, 'monid_quota', datetime.now(UTC).date().isoformat()) or {}
-        return {'enabled': connected and values.get('enabled', False), 'connected': connected,
+        return {'enabled': False, 'connected': connected,
                 'shared_background': values.get('shared_background', False),
                 'verify_work_email': values.get('verify_work_email', False),
                 'searches_used': len(quota.get(SEARCH, [])), 'search_limit': SEND_LIMITS[SEARCH],
@@ -45,23 +46,31 @@ def recruiter_router(store, scope):
             raise HTTPException(409, 'Recruiter lookups are available in the local workspace.')
         if body.enabled and not monid_connected(store.app_path.parent):
             raise HTTPException(409, 'Connect Monid in Settings or set MONID_API_KEY before enabling outreach.')
-        store.put(scope, 'settings', KIND, body.model_dump())
+        store.put(scope, 'settings', KIND, body.model_dump(exclude={'enabled'}))
         return preferences()
 
     @router.post('/{application_id}')
-    def find(application_id: str, body: RecruiterRequest = RecruiterRequest()):
+    def find(application_id: str, body: RecruiterRequest):
         if not monid_available():
             raise HTTPException(409, 'Recruiter lookups are available in the local workspace.')
-        if not monid_connected(store.app_path.parent):
+        if body.enabled and not monid_connected(store.app_path.parent):
             raise HTTPException(409, 'Connect Monid in Settings to find a recruiter.')
+        match = re.fullmatch(r'finder-(\d+)', application_id)
+        key = match[1] if match else 'application:' + application_id
+        if not body.enabled:
+            enqueue(store, scope, key, {}, enabled=False)
+            if result := lookup_view(store, scope, key):
+                return result
         record = store.get(scope, 'apply_card', application_id) or store.get(scope, 'application', application_id)
         if not record or not record.get('job'):
             raise HTTPException(404, 'This job is no longer available.')
+        job = record['job']
+        if not body.enabled:
+            return {'job_id': key, 'enabled': False, 'status': 'paused', 'contacts': [], 'shared_background': [],
+                    'company': job.get('company'), 'job_title': job.get('title')}
         if body.company_url and not identity(body.company_url):
             raise HTTPException(422, 'Use the employer’s website or LinkedIn company page from the posting.')
-        match = re.fullmatch(r'finder-(\d+)', application_id)
-        key = match[1] if match else 'application:' + application_id
-        enqueue(store, scope, key, record['job'], manual=True, company_url=body.company_url)
+        enqueue(store, scope, key, job, company_url=body.company_url)
         result = lookup_view(store, scope, key)
         if not result:
             raise HTTPException(409, 'We couldn’t identify the employer on this posting.')

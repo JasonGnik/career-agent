@@ -67,12 +67,12 @@ def test_desktop_uses_only_the_current_accounts_monid_key(client, tmp_path, monk
     assert client.get('/recruiters/preferences').json()['available']
     job = {'company': 'Example Studio', 'company_url': 'https://www.example.test/', 'title': 'Engineer'}
     client.app.state.store.put('local-candidate', 'application', 'example', {'job': job})
-    assert client.post('/recruiters/example').json()['status'] == 'queued'
+    assert client.post('/recruiters/example', json={'enabled': True}).json()['status'] == 'queued'
 
     monkeypatch.delenv('CAREER_DESKTOP')
     assert not client.get(PATH).json()['connected']
     assert not client.get('/recruiters/preferences').json()['available']
-    assert client.post('/recruiters/example').status_code == 409
+    assert client.post('/recruiters/example', json={'enabled': True}).status_code == 409
 
 
 def test_oauth_checks_state_uses_pkce_selects_workspace_and_refreshes(client, tmp_path, monkeypatch):

@@ -75,11 +75,13 @@ test('Tracker lets me edit and copy outreach without sending it', async ({ page,
   });
   await page.goto('/tracker');
   await page.getByText('Example Studio · Engineer').click();
+  await page.getByText('Why this person').click();
   await expect(page.getByText('Possible hiring manager match')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Copy work email' })).toHaveCount(0);
   await expect(page.getByText('Monid · 1 call · $0.00')).toBeVisible();
   await expect(page.getByRole('link', { name: 'Taylor Fixture on LinkedIn' }))
     .toHaveAttribute('href', 'https://www.linkedin.com/in/fixture');
+  await page.getByText('Draft outreach').click();
   const draft = page.getByLabel('Draft for Taylor Fixture');
   await expect(draft).toHaveValue(/Hi Taylor,\s+.*Engineer role at Example Studio.*tackle first/);
   const edited = 'Hi Taylor, what would my first project be?';
@@ -91,37 +93,82 @@ test('Tracker lets me edit and copy outreach without sending it', async ({ page,
   expect(writes).toEqual([]);
 });
 
-test('Review and Finder share opt-in outreach with a clear setup path and search limit', async ({ page }) => {
-  await mockWorkspace(page);
-  const prefs = {enabled: false, available: true, connected: false, shared_background: false,
-    verify_work_email: false, search_limit: 30, searches_used: 0};
-  const writes: boolean[] = [];
-  await page.route('**/api/recruiters/preferences', route => {
-    if (route.request().method() === 'PUT') {
-      const changes = route.request().postDataJSON();
-      expect(changes).toEqual({ enabled: true, shared_background: false, verify_work_email: false });
-      prefs.enabled = changes.enabled;
-      writes.push(changes.enabled);
+test('Tracker switches one job at a time and keeps all contacts visible at the free daily limit', async ({ page }) => {
+  const { writes } = await mockWorkspace(page);
+  const changes: boolean[] = [];
+  const lookup = {
+    job_id: 'application:tracker-1', company: 'Northwind Labs', job_title: 'AI Engineer',
+    enabled: false, status: 'waiting', message: 'Daily limit reached. Profile checks resume tomorrow.',
+    calls: 4, cost_usd: 0, shared_background: [],
+    contacts: Array.from({length: 10}, (_, i) => ({
+      name: 'Contact ' + (i + 1), title: 'Recruiter', kind: 'recruiter', confidence: 'possible',
+      linkedin_url: 'https://www.linkedin.com/in/fixture-' + i, evidence: [], confirmed: i < 3,
+    })),
+  };
+  await page.route('**/api/recruiters', route => route.fulfill({json: changes.length ? [lookup] : []}));
+  await page.route('**/api/recruiters/tracker-1', route => {
+    expect(route.request().method()).toBe('POST');
+    lookup.enabled = route.request().postDataJSON().enabled;
+    changes.push(lookup.enabled);
+    if (!lookup.enabled) {
+      lookup.status = 'paused';
+      lookup.message = 'Recruiter lookup is turned off.';
     }
-    return route.fulfill({json: prefs});
+    return route.fulfill({json: lookup});
   });
-  await page.goto('/apply');
-  const toggle = page.getByRole('switch', {name: 'Auto recruiter outreach'});
-  await expect(toggle).toBeDisabled();
-  await toggle.focus();
-  await expect(page.getByText(/MONID_API_KEY/)).toBeVisible();
+  await page.goto('/tracker');
+  const row = page.getByRole('row', {name: /Northwind Labs/});
+  const toggle = row.getByRole('switch', {name: 'Find recruiter'});
+  await expect(toggle).toBeEnabled();
   await toggle.press('Space');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('switch')).toBeChecked();
+  await expect(dialog.getByRole('status')).toContainText('Daily limit reached');
+  await expect(dialog.getByText('Confirmed', {exact: true})).toHaveCount(3);
+  await expect(dialog.getByText('Unconfirmed', {exact: true})).toHaveCount(7);
+  await expect(dialog.getByRole('link')).toHaveCount(10);
+  await page.reload();
+  await expect(toggle).toBeChecked();
+  await expect(page.getByRole('row', {name: /Maple Systems/}).getByRole('switch')).not.toBeChecked();
+  await row.getByRole('button', {name: '10 contacts'}).click();
+  await expect(dialog.getByText('Contact 10')).toBeVisible();
+  expect(changes).toEqual([true]);
+  await dialog.getByRole('switch').click();
+  await expect(dialog.getByRole('switch')).not.toBeChecked();
+  await expect(dialog.getByRole('link')).toHaveCount(10);
+  await page.reload();
+  await expect(row.getByRole('button', {name: '10 contacts'})).toBeVisible();
+  await expect(toggle).not.toBeChecked();
+  expect(changes).toEqual([true, false]);
   expect(writes).toEqual([]);
-  prefs.connected = true;
-  await page.goto('/finder');
-  await toggle.click();
-  await expect(toggle).toBeChecked();
-  await page.goto('/apply');
-  await expect(toggle).toBeChecked();
-  prefs.searches_used = 30;
-  await toggle.hover();
-  await expect(page.getByText(/30 of 30 free Monid searches used today/)).toBeVisible();
-  expect(writes).toEqual([true]);
+});
+
+test('A tenant result can be checked against a company link without trusting the name alone', async ({ page }) => {
+  const { writes } = await mockWorkspace(page);
+  const contact = {name: 'Alex Example', title: 'Recruiter', kind: 'recruiter', confidence: 'possible',
+    linkedin_url: 'https://www.linkedin.com/in/alex-example', evidence: [], confirmed: false};
+  const lookup = {
+    job_id: 'application:tracker-1', company: 'Northwind Labs', job_title: 'AI Engineer',
+    enabled: true, status: 'found', needs_proof: true, shared_background: [], contacts: [contact],
+  };
+  await page.route('**/api/recruiters', route => route.fulfill({json: [lookup]}));
+  await page.route('**/api/recruiters/tracker-1', route => {
+    expect(route.request().postDataJSON()).toEqual({enabled: true, company_url: 'northwind.example'});
+    lookup.needs_proof = false;
+    contact.confirmed = true;
+    return route.fulfill({json: lookup});
+  });
+  await page.goto('/tracker');
+  await page.getByRole('row', {name: /Northwind Labs/}).getByRole('button', {name: '1 contact'}).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('Unconfirmed', {exact: true})).toBeVisible();
+  await expect(dialog.getByText('Draft outreach')).toHaveCount(0);
+  await dialog.getByText(/Add a company link/).click();
+  await dialog.getByLabel(/Employer website/).fill('northwind.example');
+  await dialog.getByRole('button', {name: 'Check employer'}).click();
+  await expect(dialog.getByText('Confirmed', {exact: true})).toBeVisible();
+  await expect(dialog.getByText(/Add a company link/)).toHaveCount(0);
+  expect(writes).toEqual([]);
 });
 
 test('Find recruiter checks one saved job without approving it or enabling automatic outreach', async ({page}) => {
@@ -129,19 +176,17 @@ test('Find recruiter checks one saved job without approving it or enabling autom
   const job = {company: 'Example Studio', title: 'Backend Engineer', location: 'Remote', url: 'https://jobs.lever.co/example/42'};
   const card = {finder_id: 42, version: 1, status: 'ready', reason: '', job,
     form: {fields: [{id: 'name', label: 'Name', type: 'text', required: true, options: []}]}, answers: {}};
-  const lookup = {job_id: '42', company: job.company, job_title: job.title, status: 'needs_company',
+  const lookup = {job_id: '42', enabled: true, company: job.company, job_title: job.title, status: 'needs_company',
     contacts: [], shared_background: [], message: 'We couldn’t confirm the company from this posting.'};
   await page.route('**/api/apply-deck', route => route.fulfill({json: {
     cards: [card], counts: {}, cost_usd: 0, unprepared: 0, submit_enabled: false,
-  }}));
-  await page.route('**/api/recruiters/preferences', route => route.fulfill({json: {
-    enabled: false, available: true, connected: true, searches_used: 0, search_limit: 30,
   }}));
   const calls: string[] = [];
   await page.route('**/api/recruiters', route => route.fulfill({json: calls.length ? [lookup] : []}));
   await page.route('**/api/recruiters/finder-42', route => {
     expect(route.request().method()).toBe('POST');
-    const { company_url } = route.request().postDataJSON();
+    const { company_url, enabled } = route.request().postDataJSON();
+    expect(enabled).toBe(true);
     calls.push(company_url);
     if (company_url) {
       lookup.status = 'no_match';
@@ -152,6 +197,10 @@ test('Find recruiter checks one saved job without approving it or enabling autom
   await page.goto('/apply');
   await page.getByRole('button', {name: 'Find recruiter'}).click();
   const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('switch')).not.toBeChecked();
+  expect(calls).toEqual([]);
+  await page.keyboard.press('Escape');
+  await page.getByRole('article').getByRole('switch', {name: 'Find recruiter'}).click();
   await expect(dialog).toContainText('couldn’t confirm the company');
   await dialog.getByLabel(/Employer website/).fill('example.test');
   await dialog.getByRole('button', {name: 'Check employer'}).click();
@@ -165,7 +214,7 @@ test('Find recruiter checks one saved job without approving it or enabling autom
   await page.keyboard.press('a');
   await page.keyboard.press('Escape');
   await expect(page.getByRole('button', {name: 'Application answers'})).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.getByRole('switch', {name: 'Auto recruiter outreach'})).not.toBeChecked();
+  await expect(page.getByRole('switch', {name: 'Find recruiter'})).toBeChecked();
   await expect(page.getByRole('article')).toContainText('Backend Engineer');
   expect(calls).toEqual(['', 'example.test']);
   expect(writes).toEqual([]);
@@ -183,6 +232,7 @@ test('Tracker starts recruiter lookup for the selected application and explains 
   await row.getByRole('button', {name: 'Find recruiter'}).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('Northwind Labs · AI Engineer');
+  await dialog.getByRole('switch').click();
   await expect(dialog.getByRole('link', {name: 'Monid settings'})).toHaveAttribute('href', '/settings#monid');
   expect(writes).toEqual([]);
 });
@@ -203,9 +253,10 @@ test('Gmail sync shows a new LinkedIn connection and preserves the draft without
     return route.fulfill({ json: { connected: 1, updated: 0, skipped: 0, unmatched: [], truncated: false } });
   });
   await page.goto('/tracker');
-  const summary = page.locator('.tracked-recruiters summary');
-  await expect(summary).toContainText('1 match');
+  const summary = page.locator('.tracked-recruiters > details > summary');
+  await expect(summary).toContainText('1 contact');
   await summary.click();
+  await page.getByText('Draft outreach').click();
   const draft = page.getByLabel('Draft for Alex Example');
   await draft.fill('Thanks for connecting!');
   await page.getByRole('button', { name: 'Sync Gmail' }).click();

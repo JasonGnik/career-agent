@@ -1,7 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowUpRight, ContactRound } from 'lucide-react';
 import { api } from '../api';
-import { preferencesPath, saveOutreach, type LookupPreferences } from '../recruiters/toggle';
+
+type LookupPreferences = {
+  available: boolean;
+  shared_background: boolean;
+  verify_work_email: boolean;
+  search_limit: number;
+  searches_used: number;
+};
 
 type Connection = {
   connected: boolean;
@@ -11,6 +18,7 @@ type Connection = {
 };
 
 const endpoint = '/settings/monid';
+const preferencesPath = '/recruiters/preferences';
 
 export function Monid() {
   const [connection, setConnection] = useState<Connection>();
@@ -48,12 +56,15 @@ export function Monid() {
     }
   }
 
-  function savePreferences(changes: Partial<Pick<LookupPreferences, 'enabled' | 'shared_background' | 'verify_work_email'>>) {
+  function savePreferences(changes: Partial<Pick<LookupPreferences, 'shared_background' | 'verify_work_email'>>) {
     if (!preferences) return;
     setPreferences({ ...preferences, ...changes });
     void act(async () => {
       try {
-        setPreferences(await saveOutreach({ ...preferences, ...changes }));
+        const { shared_background, verify_work_email } = { ...preferences, ...changes };
+        setPreferences(await api<LookupPreferences>(preferencesPath, {
+          method: 'PUT', body: JSON.stringify({ enabled: false, shared_background, verify_work_email }),
+        }));
       } catch (cause) {
         setPreferences(preferences);
         throw cause;
@@ -78,7 +89,7 @@ export function Monid() {
         {connection.connected ? 'Connected' : 'Not connected'}
       </strong>}
     </header>
-    <p>Choose <strong>Find recruiter</strong> in Review or Tracker to check one job. Career Agent never sends your draft.</p>
+    <p>Turn on <strong>Find recruiter</strong> for individual jobs in Review or Tracker. Nothing is sent.</p>
     {connection?.managed && <p>Your installation manages this connection.</p>}
     {connection && !connection.managed && <>
       {!!connection.workspaces.length && <form className="settings-fields" onSubmit={event => {
@@ -117,10 +128,7 @@ export function Monid() {
       </details>}
     </>}
     {preferences?.available && <fieldset className="settings-fields" disabled={busy}>
-      <label><input type="checkbox" role="switch" checked={preferences.enabled}
-        disabled={!connection?.connected && !preferences.enabled}
-        onChange={event => savePreferences({ enabled: event.target.checked })} /> Automatically find recruiters when I choose Yes</label>
-      <p>{preferences.searches_used} of {preferences.search_limit} free searches used today. The limit resets at midnight UTC. Optional checks use extra free calls.</p>
+      <p>{preferences.searches_used} of {preferences.search_limit} free searches used today. Profile and email checks each have a separate daily limit of 30 free calls.</p>
       <label><input type="checkbox" checked={preferences.verify_work_email} disabled={!connection?.connected}
         onChange={event => savePreferences({ verify_work_email: event.target.checked })} /> Show verified work email</label>
       <p>Monid can return a work email when checking an employer. Career Agent saves it only if you turn this on.</p>
