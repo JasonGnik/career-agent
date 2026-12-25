@@ -32,7 +32,7 @@ function ApplyWorkspace() {
 function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecruiter: string | null}) {
   const [data,setData] = useState<Deck|null>(null);
   const [lastYes, setLastYes] = useState<string>();
-  const { lookups, refreshLookups, findRecruiter, recruiterDialog } = useRecruiterLookups();
+  const { lookups, refreshLookups, recruiterControls, recruiterDialog } = useRecruiterLookups();
   const latestRecruiter = lookups.find(item => item.job_id === (requestedRecruiter || lastYes));
   const [detail, setDetail] = useState<Card>();
   const [preview, setPreview] = useState<Card>();
@@ -263,8 +263,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
         {requestedRecruiter && latestRecruiter && <RecruiterContacts lookup={latestRecruiter} showJob />}
         {card ? <ApplyCard key={card.finder_id + '-' + card.version} card={card} live={live} workdayDraft={workdayDraft} saveDecision={saveDecision} refresh={refresh}
           onEngage={() => setSelectedId(card.finder_id)}
-          onFindRecruiter={() => findRecruiter({id: 'finder-' + card.finder_id, job: card.job})}
-          canLeave={canLeave} recruiter={lookups.find(item => item.job_id === String(card.finder_id) && item.job_id !== requestedRecruiter)}/> :
+          canLeave={canLeave} recruiterControls={recruiterControls}/> :
           summary ? <article className="graphite-card" aria-busy="true">
             <header className="dossier-heading" role="status">
               <div className="g-label">{summary.job.company}</div>

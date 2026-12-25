@@ -1,5 +1,5 @@
 """Local recruiter research queue, independent of application preparation and fill."""
-from contextlib import nullcontext
+from uuid import uuid4
 from datetime import UTC, datetime, timedelta
 from .file_io import lock_exclusive
 import json
@@ -9,13 +9,13 @@ import time
 
 import httpx
 
-from .finder.job_key import board_employer, employer_name
+from .finder.job_key import board_employer
 from .monid_connection import monid_available, monid_connected
 from .monid_people import EMAIL, MONID_ORIGIN, PROFILE, SEARCH, MonidError, MonidPeople
 from .profile_facts import profile_facts
 from .profile_projection import application_evidence, usable
 from .recruiter_cache import cached_profile
-from .recruiter_identity import current_identity, identity, posting_identity, proof
+from .recruiter_identity import current_identity, identity, posting_company, posting_identity, proof
 from .recruiter_ranking import (clean, employer_match, linkedin_url, manager_title, profile_person, rank,
                                 search_people, shared_evidence, verified_email)
 from .store import now
@@ -28,14 +28,8 @@ LOOKUP_FIELDS = ('status', 'job_id', 'company', 'job_title', 'contacts', 'shared
                  'calls', 'cost_usd')
 
 
-def lookup_preferences(store, scope, *, db=None):
-    if db is None:
-        row = store.get(scope, 'settings', KIND)
-    else:
-        raw = db.execute("SELECT payload FROM records WHERE scope=? AND kind='settings' AND id=?",
-                         (scope, KIND)).fetchone()
-        row = json.loads(raw['payload']) if raw else None
-    return row or {}
+def lookup_preferences(store, scope):
+    return store.get(scope, 'settings', KIND) or {}
 
 
 def draft_context(job, facts):
@@ -61,34 +55,46 @@ def outreach(task, person):
     return f"{greeting}{connection} {question}{signature}"
 
 
-def enqueue(store, scope, job_id, job, *, db=None, manual=False, company_url=''):
-    company = employer_name(clean(job.get('company')), clean(job.get('employer')))
-    title = clean(job.get('title'))
-    if not company or not title or board_employer(company) or not monid_available():
-        return
+def enqueue(store, scope, job_id, job, *, enabled=True, company_url=''):
     job_id = str(job_id)
-    with (store.db() if db is None else nullcontext(db)) as connection:
-        automatic = lookup_preferences(store, scope, db=connection).get('enabled', False)
-        if not manual and not automatic:
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        row = db.execute('SELECT payload FROM records WHERE scope=? AND kind=? AND id=?',
+                         (scope, KIND, job_id)).fetchone()
+        previous = json.loads(row['payload']) if row else {}
+        if not enabled:
+            if previous.get('enabled'):
+                db.execute('''UPDATE records SET payload=json_set(payload, '$.enabled', json('false'))
+                              WHERE scope=? AND kind=? AND id=?''', (scope, KIND, job_id))
             return
-        if not monid_connected(store.app_path.parent):
+        if not monid_available() or not monid_connected(store.app_path.parent):
             return
-        employer = posting_identity(job) or identity(company_url)
-        record = dict(job_id=job_id, company=company, job_title=title, status='queued', manual=manual, employer=employer,
-                      job={'company': company, 'title': title, 'location': clean(job.get('location')),
-                           'team': clean(job.get('department')) or clean(job.get('category'))},
-                      draft_context=draft_context(job, profile_facts(store, scope, db=connection)),
-                      calls=0, cost_usd=0, stage='search', ready_at=0, updated_at=now(), contacts=[], shared_background=[])
-        if not employer:
-            record.update(status='needs_company', stage=None,
-                          message='We couldn’t confirm the company from this posting. No contact or draft was saved.')
-        connection.execute('''INSERT INTO records VALUES (?,?,?,?,?)
-            ON CONFLICT(scope,kind,id) DO UPDATE SET payload=excluded.payload, created_at=excluded.created_at
-            WHERE ? AND (json_extract(records.payload,'$.employer') IS NULL
-                OR json_extract(records.payload,'$.status') IN ('needs_company','error','no_match')
-                OR (NOT ? AND NOT json_extract(records.payload,'$.manual')
-                    AND json_extract(records.payload,'$.stage') IS NOT NULL))''',
-            (scope, KIND, job_id, json.dumps(record), record['updated_at'], manual, automatic))
+        company = posting_company(job)
+        title = clean(job.get('title'))
+        if not company or not title or board_employer(company):
+            return
+        employer = posting_identity(job)
+        if not employer or 'tenant' in employer:
+            employer = identity(company_url) or employer
+        if (previous.get('revision') and previous.get('status') not in ('needs_company', 'error', 'no_match')
+                and (not company_url or previous['employer'] == employer)):
+            if previous['enabled']:
+                return
+            record = previous
+        else:
+            record = dict(job_id=job_id, company=company, job_title=title, status='queued', employer=employer,
+                          job={'company': company, 'title': title, 'location': clean(job.get('location')),
+                               'team': clean(job.get('department')) or clean(job.get('category'))},
+                          draft_context=draft_context(job, profile_facts(store, scope, db=db)),
+                          calls=previous.get('calls', 0), cost_usd=previous.get('cost_usd', 0),
+                          stage='search', ready_at=0, contacts=[], shared_background=[])
+            if not employer:
+                record.update(status='needs_company', stage=None,
+                              message='Add the employer’s website or LinkedIn company page to search.')
+        record.update(enabled=True, revision=uuid4().hex, updated_at=now())
+        db.execute('''INSERT INTO records VALUES (?,?,?,?,?)
+            ON CONFLICT(scope,kind,id) DO UPDATE SET payload=excluded.payload, created_at=excluded.created_at''',
+            (scope, KIND, job_id, json.dumps(record), record['updated_at']))
 
 
 def connection_dates(store, scope):
@@ -97,6 +103,8 @@ def connection_dates(store, scope):
 
 def public_lookup(row, settings, connection, dates):
     result = {field: row[field] for field in LOOKUP_FIELDS if field in row}
+    result['enabled'] = row.get('enabled', False)
+    result['needs_proof'] = 'tenant' in (row.get('employer') or {})
     if 'employer' not in row:
         result.update(status='no_match', contacts=[], shared_background=[],
                       message='This older lookup did not verify the company. Run a new lookup to check it.')
@@ -108,7 +116,7 @@ def public_lookup(row, settings, connection, dates):
             contact['connected_at'] = date
         if not settings.get('verify_work_email') and contact.pop('verified_email', None):
             contact['evidence'] = [line for line in contact['evidence'] if line != EMAIL_PROOF]
-    if not row.get('manual') and not settings.get('enabled') and row.get('stage'):
+    if not result['enabled']:
         result.update(status='paused', message='Recruiter lookup is turned off.')
     elif row.get('stage') and connection.get('message'):
         result.update(status='paused', message=connection['message'])
@@ -128,6 +136,14 @@ def list_lookups(store, scope):
     connection = store.get(scope, KIND + '_connection', 'status') or {}
     dates = connection_dates(store, scope)
     return [public_lookup(row, settings, connection, dates) for row in store.all(scope, KIND)]
+
+
+class EmployerMismatch(Exception):
+    pass
+
+
+class LookupPaused(Exception):
+    pass
 
 
 class WaitForBudget(Exception):
@@ -153,22 +169,24 @@ class RecruiterWorker:
 
     def save(self, task):
         task['updated_at'] = now()
-        self.store.put(self.scope, KIND, task['job_id'], task)
+        with self.store.db() as db:
+            return db.execute('''UPDATE records SET payload=? WHERE scope=? AND kind=? AND id=?
+                AND json_extract(payload,'$.enabled') AND json_extract(payload,'$.revision')=?''',
+                (json.dumps(task), self.scope, KIND, task['job_id'], task['revision'])).rowcount
 
     def next_task(self):
-        automatic = lookup_preferences(self.store, self.scope).get('enabled', False)
         with self.store.db() as db:
             row = db.execute('''SELECT payload FROM records WHERE scope=? AND kind=?
                 AND json_extract(payload,'$.employer') IS NOT NULL
-                AND (? OR json_extract(payload,'$.manual'))
+                AND json_extract(payload,'$.enabled')
                 AND json_extract(payload,'$.stage') IS NOT NULL AND json_extract(payload,'$.ready_at')<=?
                 ORDER BY CASE WHEN json_extract(payload,'$.stage') IN ('shared','shared_profile') THEN 2
                     WHEN json_extract(payload,'$.stage')='fallback' THEN 1 ELSE 0 END,
                     json_extract(payload,'$.updated_at'), id LIMIT 1''',
-                (self.scope, KIND, automatic, self.clock())).fetchone()
+                (self.scope, KIND, self.clock())).fetchone()
         return json.loads(row['payload']) if row else None
 
-    def reserve(self, tool):
+    def reserve(self, tool, task=None):
         stamp = self.clock()
         instant = datetime.fromtimestamp(stamp, UTC)
         midnight = instant.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -176,13 +194,22 @@ class RecruiterWorker:
         tomorrow = (midnight + timedelta(days=1)).timestamp()
         with self.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
+            if task:
+                updated = db.execute('''UPDATE records SET payload=json_set(payload, '$.calls', ?)
+                    WHERE scope=? AND kind=? AND id=? AND json_extract(payload,'$.enabled')
+                    AND json_extract(payload,'$.revision')=?''',
+                    (task['calls'] + 1, self.scope, KIND, task['job_id'], task['revision']))
+                if not updated.rowcount:
+                    raise LookupPaused
             rows = db.execute('''SELECT id,payload FROM records WHERE scope=? AND kind='monid_quota'
                 AND id>=? ORDER BY id''', (self.scope, (midnight - timedelta(days=1)).date().isoformat())).fetchall()
             ledger = {row['id']: json.loads(row['payload']) for row in rows}
             quota = ledger.get(day, {})
             calls = quota.setdefault(tool, [])
             if len(calls) >= SEND_LIMITS[tool]:
-                raise WaitForBudget(tomorrow, 'Free daily lookup limit reached. Resumes at midnight UTC.')
+                label = {SEARCH: 'searches', PROFILE: 'profile checks', EMAIL: 'work email checks'}[tool]
+                raise WaitForBudget(tomorrow, f'You’ve used all {SEND_LIMITS[tool]} free {label} today. '
+                                              'Lookup resumes at midnight UTC.')
             limit, seconds, tools = (3, 60, (EMAIL,)) if tool == EMAIL else (50, 3600, (SEARCH, PROFILE))
             recent = sorted(ts for bucket in ledger.values() for kind in tools
                             for ts in bucket.get(kind, []) if ts > stamp - seconds)
@@ -204,16 +231,17 @@ class RecruiterWorker:
             return self.cache[key][1]
         if self.halted_reason:
             raise MonidError(self.halted_reason, stop=True)
-        if (retry_at := self.retry_times.get(endpoint, 0)) > stamp:
-            raise WaitForBudget(retry_at, 'Waiting for Monid to accept more free calls.')
-        self.reserve(endpoint)
+        retry_at, message = self.retry_times.get(endpoint, (0, ''))
+        if retry_at > stamp:
+            raise WaitForBudget(retry_at, message)
+        self.reserve(endpoint, task)
         task['calls'] = task.get('calls', 0) + 1
         try:
             output = api.run(endpoint, body)
         except MonidError as exc:
             task['cost_usd'] = exc.cost_usd
             if exc.rate_limited:
-                self.retry_times[endpoint] = exc.retry_at
+                self.retry_times[endpoint] = (exc.retry_at, str(exc))
             if exc.stop:
                 self.halted_reason = str(exc)
             raise
@@ -263,66 +291,86 @@ class RecruiterWorker:
         return list(dict.fromkeys(result))
 
     def verify(self, task, api, url, *, show_email=False):
+        """Keep the search hit when a profile is unavailable. Reject conflicting evidence."""
         day = datetime.fromtimestamp(self.clock(), UTC).date().isoformat()
         output = cached_profile(self.store, self.scope, day, url, lambda: self.call(task, api, PROFILE, {'url': url}))
         current = profile_person(output, url)
-        if not current or not employer_match(current['company'], task['company']):
+        if not current:
             return None
+        if not employer_match(current['company'], task['company']):
+            raise EmployerMismatch
         employer = task['employer']
-        actual = current_identity(output.get('profile', output))
+        actual = current_identity(output)
         match = proof(employer, actual)
         if not match and actual.keys() & employer.keys():
-            return None
+            raise EmployerMismatch
         if show_email or (not match and 'domain' in employer):
             data = self.call(task, api, EMAIL, {'url': url})
             work = data.get('employer') if isinstance(data, dict) else None
             if isinstance(work, dict):
                 name = clean(work.get('name'))
                 if name and not employer_match(name, task['company']):
-                    return None
+                    raise EmployerMismatch
                 domain = identity(work.get('domain'))
                 if 'domain' in employer and 'domain' in domain and not proof(employer, domain):
-                    return None
+                    raise EmployerMismatch
                 match = match or proof(employer, domain)
                 if show_email and match and (email := verified_email(data, task['company'], employer.get('domain'))):
                     current['verified_email'] = email
-        if match:
-            return {**current, 'profile_checked': True, 'matched_employer': match}
-        return None
+        return {**current, 'profile_checked': True, 'matched_employer': match}
+
+    def update_contact(self, task, current, settings):
+        job = task['job']
+        matches = rank(job, [current])
+        if not matches:
+            raise EmployerMismatch
+        contact = matches[0][1]
+        contact['confirmed'] = bool(current['matched_employer'])
+        if contact['confirmed']:
+            contact['evidence'].insert(0, f"Current employer matches {current['matched_employer']}.")
+            if email := current.get('verified_email'):
+                contact['verified_email'] = email
+                contact['evidence'].append(EMAIL_PROOF)
+            contact['draft'] = outreach(task, contact)
+            if settings.get('shared_background'):
+                evidence = shared_evidence(current, self.background(job['company']), job['company'])
+                if evidence:
+                    person = {k: current[k] for k in ('name', 'title', 'linkedin_url')}
+                    task['shared_background'].append({**person, 'evidence': evidence})
+        task['contacts'] = [contact if row['linkedin_url'] == current['linkedin_url'] else row
+                            for row in task['contacts']]
+        task['contacts'].sort(key=lambda row: not row['confirmed'])
 
     def advance(self, task, api, settings):
         stage, job = task['stage'], task['job']
         if stage in ('search', 'fallback'):
             title = 'Recruiter' if stage == 'search' else task['fallback_title']
             ranked = rank(job, self.search(task, api, title))
-            if ranked:
-                task['candidates'] = [row['linkedin_url'] for _, _, row in ranked[:3]]
-                task['stage'] = 'profile'
-            else:
+            if not ranked:
                 self.fallback(task, settings)
+                return
+            task['contacts'] = [dict(contact, confirmed=False) for _, contact, _ in ranked]
+            if 'tenant' in task['employer']:
+                task['message'] = 'The job board identifies the company by name only. Add its website to check profiles.'
+                self.stop(task)
+                return
+            task['candidates'] = [contact['linkedin_url'] for contact in task['contacts']]
+            task['stage'] = 'profile'
         elif stage == 'profile':
             url, *others = task['candidates']
-            current = self.verify(task, api, url, show_email=settings.get('verify_work_email'))
-            confirmed = rank(job, [current]) if current else []
-            if not confirmed:
+            try:
+                current = self.verify(task, api, url, show_email=settings.get('verify_work_email'))
+                if current:
+                    self.update_contact(task, current, settings)
+            except EmployerMismatch:
+                task['contacts'] = [row for row in task['contacts'] if row['linkedin_url'] != url]
+            if others:
+                task['candidates'] = others
+            elif task['contacts']:
+                self.finish_contacts(task, settings)
+            else:
                 task['unverified'] = True
-                if others:
-                    task['candidates'] = others
-                else:
-                    self.fallback(task, settings)
-                return
-            contact = confirmed[0][1]
-            contact['evidence'].insert(0, f"Current employer matches {current['matched_employer']}.")
-            if email := current.get('verified_email'):
-                contact['verified_email'] = email
-                contact['evidence'].append(EMAIL_PROOF)
-            task['contacts'] = [contact]
-            if settings.get('shared_background'):
-                evidence = shared_evidence(current, self.background(job['company']), job['company'])
-                if evidence:
-                    task['shared_background'] = [{**{k: current[k] for k in ('name', 'title', 'linkedin_url')},
-                                                  'evidence': evidence}]
-            self.finish_contacts(task, settings)
+                self.fallback(task, settings)
         elif stage == 'shared':
             if not settings.get('shared_background'):
                 self.stop(task)
@@ -341,8 +389,11 @@ class RecruiterWorker:
         elif stage == 'shared_profile':
             if settings.get('shared_background'):
                 url = task['shared_candidate']
-                current = self.verify(task, api, url)
-                if current:
+                try:
+                    current = self.verify(task, api, url)
+                except EmployerMismatch:
+                    current = None
+                if current and current['matched_employer']:
                     evidence = shared_evidence(current, task['background'], job['company'])
                     if evidence:
                         task['shared_background'] = [{**{k: current[k] for k in ('name', 'title', 'linkedin_url')},
@@ -358,7 +409,7 @@ class RecruiterWorker:
             self.finish_contacts(task, settings)
 
     def finish_contacts(self, task, settings):
-        if settings.get('shared_background') and not task['shared_background']:
+        if 'tenant' not in task['employer'] and settings.get('shared_background') and not task['shared_background']:
             task['stage'] = 'shared'
         else:
             self.stop(task)
@@ -367,16 +418,19 @@ class RecruiterWorker:
         settings = lookup_preferences(self.store, self.scope)
         if self.pause_reason or not (task := task or self.next_task()):
             return False
-        if not task.get('manual') and not settings.get('enabled'):
+        if not task.get('enabled'):
             return False
         if not settings.get('shared_background'):
             task['shared_background'] = []
         task.update(status='searching', ready_at=0)
         task.pop('message', None)
-        self.save(task)
+        if not self.save(task):
+            return False
         try:
             self.advance(task, api, settings)
             task.pop('tries', None)
+        except LookupPaused:
+            return False
         except WaitForBudget as exc:
             task.update(status='waiting', ready_at=exc.retry_at, message=str(exc))
         except MonidError as exc:
@@ -386,8 +440,6 @@ class RecruiterWorker:
                 task.update(status='waiting', ready_at=exc.retry_at, message=str(exc), tries=task.get('tries', 0) + 1)
             else:
                 self.stop(task, error=exc)
-        for person in task['contacts']:
-            person['draft'] = outreach(task, person)
         self.save(task)
         return True
 

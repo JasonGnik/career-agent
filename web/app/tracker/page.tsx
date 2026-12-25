@@ -8,7 +8,7 @@ import type { AppState } from '../types';
 import { trackerRows, type TrackerRow, type TrackerStatus } from './activity';
 import { ReceiptList, ReceiptPanel, type Summary } from './receipts';
 import { TrackerChart } from './chart';
-import { TrackedRecruiters, useRecruiterLookups, type FindRecruiter } from '../recruiters/contacts';
+import { TrackedRecruiters, useRecruiterLookups, type RecruiterControls } from '../recruiters/contacts';
 import '../recruiters/contacts.css';
 import './tracker.css';
 
@@ -33,9 +33,9 @@ function Outcome({ row, mark, busy }: { row: TrackerRow; mark: Mark; busy: boole
   ) : <span className={chip}>{row.label}</span>;
 }
 
-function ApplicationList({ rows, mark, busy, findRecruiter, receipts, open }: {
+function ApplicationList({ rows, mark, busy, recruiterControls, receipts, open }: {
   receipts: Summary[]; open: (item: Summary) => void;
-  rows: TrackerRow[]; mark: Mark; busy: boolean; findRecruiter: FindRecruiter;
+  rows: TrackerRow[]; mark: Mark; busy: boolean; recruiterControls: RecruiterControls;
 }) {
   return (
     <table className="tracker-table" aria-label="Applications">
@@ -62,10 +62,7 @@ function ApplicationList({ rows, mark, busy, findRecruiter, receipts, open }: {
             ? <a href={row.sourceUrl} target="_blank" rel="noopener noreferrer" aria-label={`${row.source} evidence for ${row.company}`}>{row.source}</a>
             : row.source}</td>
           <td className="tracker-recruiter">
-            <button type="button" aria-haspopup="dialog" disabled={busy}
-              onClick={() => findRecruiter({id: row.id, job: {company: row.company, title: row.role}})}>
-              Find recruiter
-            </button>
+            {recruiterControls({id: row.id, job: {company: row.company, title: row.role}})}
           </td>
         </tr>;
       })}</tbody>
@@ -75,7 +72,7 @@ function ApplicationList({ rows, mark, busy, findRecruiter, receipts, open }: {
 
 export default function TrackerPage() {
   const [history, setHistory] = useState<TrackerState>();
-  const { lookups, refreshLookups, findRecruiter, recruiterDialog, busy: finding } = useRecruiterLookups(history?.gmail_connected);
+  const { lookups, refreshLookups, findRecruiter, recruiterControls, recruiterDialog, busy: finding } = useRecruiterLookups(history?.gmail_connected);
   const [selected, select] = useState<Summary>();
   const receipts = history?.receipts ?? [];
   const [phase, setPhase] = useState<'idle' | 'saving' | 'refreshing'>('idle');
@@ -174,7 +171,7 @@ export default function TrackerPage() {
               <TrackerChart rows={rows} noResponse={history?.application_tracker?.no_response ?? 0} />
               <p className="sr-only" role="status">{visible.length} {visible.length === 1 ? 'application' : 'applications'} shown.</p>
               {visible.length > 0 ? <ApplicationList receipts={receipts} open={select} rows={visible}
-                mark={update} busy={busy || finding} findRecruiter={findRecruiter} /> : <p className="tracker-no-results">No matching applications.{' '}
+                mark={update} busy={busy || finding} recruiterControls={recruiterControls} /> : <p className="tracker-no-results">No matching applications.{' '}
               <button className="tracker-chip" onClick={() => { setFilter('All'); }}>Clear filters</button></p>}
             </>}
             {filter === 'All' && !!receipts.length && <ReceiptList items={receipts} open={select} />}

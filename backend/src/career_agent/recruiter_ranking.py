@@ -88,7 +88,7 @@ def person(data):
 def search_people(output):
     if isinstance(output, dict):
         output = next((output[k] for k in ('people', 'results', 'profiles') if isinstance(output.get(k), list)), None)
-    return [candidate for row in output[:10] if (candidate := person(row))] if isinstance(output, list) else []
+    return [candidate for row in output if (candidate := person(row))] if isinstance(output, list) else []
 
 
 def profile_person(output, requested_url):
@@ -125,10 +125,8 @@ def rank(job, candidates):
         specialist_outside_role = job_families and candidate_families and not in_family
         if not recruiter and not (in_family and LEADERSHIP.search(title) and families(title) & job_families):
             continue
-        if (recruiter and specialist_outside_role) or (supporting and not in_family):
-            continue
         kind = 'recruiter' if recruiter else 'hiring_manager'
-        evidence = [f"LinkedIn lists {job['company']} as their current employer.",
+        evidence = [f"The search result lists {job['company']}.",
                     'Their current title is a recruiting role.' if recruiter else 'Their current title leads a related team.']
         score = 55 if recruiter else 44
         if in_family:
@@ -141,6 +139,8 @@ def rank(job, candidates):
         if location and location not in ('remote', 'anywhere') and location in row['location'].casefold():
             score += 4
             evidence.append('Their listed location overlaps with this job.')
+        if specialist_outside_role:
+            score -= 24
         if supporting:
             score -= 18
         if row.get('profile_checked'):
