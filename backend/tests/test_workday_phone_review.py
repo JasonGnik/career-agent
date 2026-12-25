@@ -13,6 +13,9 @@ def test_review_requires_phone_type_next_to_the_matching_contact_number():
         page = browser.new_page()
         for label, value, expected in [
             ('Phone', phone, True),
+            ('Phone', '(202) 555-0100 (Mobile)', True),
+            ('Phone', '(202) 555-0101 (Mobile)', False),
+            ('Phone', '(202) 555-0100 (Home)', False),
             ('Phone Device Type', 'Mobile', True),
             ('Other', phone, False),
             ('Phone', phone.replace('Mobile', 'Home'), False),

@@ -326,7 +326,12 @@ def review_answer_matches(body, row, rows, text):
         return False
     for line in text.splitlines():
         phone = re.fullmatch(r'\+([\d ()-]+) \(([^()]+)\)', line.strip())
-        if (phone and phone[2] == values[0] and re.sub(r'\D', '', phone[1]) == code[1] + number
+        if not phone and code[1] == '1':
+            domestic = re.fullmatch(r'(\(\d{3}\) \d{3}-\d{4}) \(([^()]+)\)', line.strip())
+            if domestic:
+                phone = domestic
+        digits = code[1] + number if line.strip().startswith('+') else number
+        if (phone and phone[2] == values[0] and re.sub(r'\D', '', phone[1]) == digits
                 and body.evaluate(REVIEW_ANSWER, {'label':'Phone', 'values':[line]})):
             return True
     return False
