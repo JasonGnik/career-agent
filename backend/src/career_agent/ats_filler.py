@@ -1,4 +1,5 @@
 """Playwright selector filling and readback. Only the approved executor owns submission."""
+from datetime import date
 import hashlib
 import json
 import mimetypes
@@ -514,7 +515,13 @@ def _set(page: Page, controls: Locator, kind: str, field: FormField, value: str 
             expected = select_lever_location(page, controls, value)
         else:
             expected = value
-            controls.fill(value, timeout=5000)
+            # Ashby's text picker treats ISO dates as UTC midnight, shifting the
+            # displayed day in western time zones. Native date inputs need ISO.
+            if (kind == 'text' and field.type == 'date' and field.raw_type == 'Date'
+                    and controls.get_attribute('placeholder') == 'Pick date...'
+                    and controls.evaluate("() => Intl.DateTimeFormat().resolvedOptions().locale") == 'en-US'):
+                expected = date.fromisoformat(value).strftime('%m/%d/%Y')
+            controls.fill(expected, timeout=5000)
     else:
         raise ValueError('Unsupported selector or control type.')
     observed = _read(controls, kind, field)

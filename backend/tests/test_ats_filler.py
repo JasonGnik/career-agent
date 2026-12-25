@@ -319,3 +319,18 @@ def test_greenhouse_formats_phone_after_widgets_mount():
         result = fill_fields(page, form, draft, {})
         assert result['verified_values'] == {'phone': '+1 202-555-0142'}
         browser.close()
+
+
+def test_date_picker_uses_local_calendar_day_and_native_input_keeps_iso():
+    from career_agent.ats_filler import _set
+
+    field = FormField(id='start', name='start', label='Start date', type='date', raw_type='Date', required=True)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        page = browser.new_page(locale='en-US', timezone_id='America/New_York')
+        page.set_content("""<input type="text" placeholder="Pick date..."
+            oninput="this.value=new Date(this.value).toLocaleDateString('en-US',{day:'2-digit',month:'2-digit',year:'numeric'})">
+            <input type="date">""")
+        assert _set(page, page.locator('[type=text]'), 'text', field, '2028-02-29') == '02/29/2028'
+        assert _set(page, page.locator('[type=date]'), 'date', field, '2028-02-29') == '2028-02-29'
+        browser.close()
