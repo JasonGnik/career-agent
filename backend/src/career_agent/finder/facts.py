@@ -93,8 +93,14 @@ def job_families(title: str, description: str = '') -> tuple[str, ...]:
     return tuple(family for family, score in scores.items() if score == best and score)
 
 
+CHICAGO_SUBURBS = (
+    'Northfield', 'Deerfield', 'Northbrook', 'Glenview', 'Skokie', 'Lake Forest', 'Oak Park',
+    'Downers Grove', 'Itasca', 'Rosemont', 'Des Plaines', 'Lombard', 'Lisle', 'Elk Grove Village',
+    'Arlington Heights', 'Hoffman Estates', 'Buffalo Grove', 'Lincolnshire', 'Bannockburn', 'Vernon Hills',
+)
 ALIASES = {
-    'chicago_il': ('Chicagoland', 'Naperville', 'Evanston', 'Schaumburg', 'Oak Brook'),
+    'chicago_il': ('Chicagoland', 'Naperville', 'Evanston', 'Schaumburg', 'Oak Brook',
+                   *(f'{city} {state}' for city in CHICAGO_SUBURBS for state in ('IL', 'Illinois'))),
     'san_francisco_bay_area': ('SF', 'San Francisco', 'Bay Area', 'Oakland', 'San Jose', 'Palo Alto',
                                'Mountain View', 'Sunnyvale', 'Redwood City', 'San Mateo', 'Silicon Valley'),
     'new_york_ny': ('NYC', 'New York City', 'Brooklyn', 'Manhattan', 'Queens', 'Jersey City', 'Hoboken'),
@@ -125,7 +131,9 @@ OFFICE_DAYS = re.compile(
     r'hybrid (?:role|position|schedule|work model) (?:based )?(?:in|at|from|out of))\b', re.I)
 WORK_SITE = re.compile(
     r'\b(?:(?:work(?:site)? |office |job )?locations?\s*:|(?:hybrid|on[- ]?site|work|based|report) '
-    r'(?:in|at|from|to|out of)|must (?:live|reside) in)\s*([^;!\n]{1,100})', re.I)
+    r'(?:in|at|from|to|out of)\b|must (?:live|reside) in)\s*([^;!\n]{1,100})', re.I)
+EITHER_SITE = re.compile(
+    r'[.!]\s+[^.!?]{0,60}\b(?:based|work) (?:in|at|from|out of) either (?:location|site|office)\b', re.I)
 REMOTE_ROLE = re.compile(r'\b(?:100%|fully|mainly|largely|work arrangement:|this (?:position|role) is) remote\b'
                          r'|\bremote[- ](?:eligible|position|role)\b|\bwork from anywhere\b|#LI-remote\b', re.I)
 
@@ -213,12 +221,17 @@ def work_sites(job: JobRecord) -> tuple[tuple[str, ...], str | None, str]:
     description = job.description.replace('*', '')
     location = job.location
     sites = []
+    alternatives = []
     mandatory_site = False
     for match in WORK_SITE.finditer(description):
         site = re.split(r'\.\s+', match[1], maxsplit=1)[0]
         if metros(site) or STATE.search(site):
             sites.append(site)
+            end = match.start(1) + len(site)
             prefix = description[max(0, match.start() - 20):match.start()]
+            if (re.search(r'\b(?:[Ee]ither|[Oo]r)\b', site) or EITHER_SITE.match(description, end) or
+                    re.search(r'\b(?:can|may) (?:also )?be $', prefix, re.I)):
+                alternatives.append(site)
             if re.search(r'\b(?:must|required to)\s*$', prefix, re.I) or re.match(
                     r'(?:hybrid|on[- ]?site|must (?:live|reside))\b', match[0], re.I):
                 mandatory_site = True
@@ -240,7 +253,7 @@ def work_sites(job: JobRecord) -> tuple[tuple[str, ...], str | None, str]:
         mode = 'on_site'
     elif REMOTE.search(location) and not mode:
         mode = 'remote'
-    site = '; '.join(sites) if mandatory_site or not location else location
+    site = '; '.join(sites) if mandatory_site or not location else '; '.join([location, *alternatives])
     if outside_us(job, mode):
         return ('other',), mode, site
     if mode == 'remote':
