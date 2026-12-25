@@ -97,6 +97,11 @@ def product_improvement(question, job, work):
 
 
 def story(question, job, work, rows):
+    if re.fullmatch(r'have you (?:integrated|incorporated) ai tools into your (?:daily )?workflows?\s*\??', question):
+        for text, source in work:
+            if re.search(r'\b(?:trained|built|used|implemented|developed)\b.*\b(?:ai|llm|copilot|chatgpt)\b', text, re.I):
+                return draft(next(sentence_texts(text)), 'Check how often you use AI in your work.', [source])
+        return
     if re.search(r'\b(?:idea to launch|from inception to launch|end.to.end product)\b', question):
         for text, fact in work:
             if not re.match(r'I (?:built|created|designed)\b', text):
