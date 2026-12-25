@@ -99,3 +99,18 @@ def test_unconfirmed_eligibility_text_never_asserts_a_credential():
     assert response['needs_review'] and not response['evidence']
     answers['cert'] = {'source': 'job_answer', 'value': 'No'}
     assert not written_drafts(form, {'company': 'Example'}, answers, candidate)
+
+
+def test_short_answers_keep_the_relevant_sentence_and_source():
+    from career_agent.review_examples import example_answer
+
+    task = 'I assigned tickets to the service team and checked in with users after resolution.'
+    intro = 'I coordinated the installation of new equipment at several regional offices during a busy season for the operations team.'
+    form = SimpleNamespace(ats='greenhouse', fields=[
+        field('tools', 'Do you have experience using Atlassian tools in project management?', 'text')])
+    answer = written_drafts(form, dict(company='Example'), {'tools': {}}, profile(f'{intro} {task}', 'Manager'))['tools']
+    assert len(answer['value']) <= 255 and answer['value'].endswith(task)
+    assert answer['needs_review'] and answer['evidence'][0]['id'] == 'b'
+    fact = 'I trained an AI model to group batches of handwritten delivery notes by the depot responsible for each one.'
+    interest = example_answer('Describe your interest in AI and the law.', '', fact)
+    assert len(interest) <= 255 and interest.startswith(fact) and 'lawyers' in interest
