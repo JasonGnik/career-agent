@@ -1,5 +1,6 @@
 """Return only the expected verification value, never a message or provider error."""
 import base64
+import logging
 import re
 from datetime import datetime, timedelta, timezone
 from email.utils import parseaddr
@@ -12,7 +13,7 @@ from .google_tools import GoogleTools
 from .private_handoff import waiting_file
 from .security_code import extract_greenhouse_code, waiting_path
 
-MAIL_TIMEOUT = 120
+MAIL_TIMEOUT = 300
 MAIL_MAX_AGE = timedelta(minutes=5)
 POLL_INTERVAL = 4
 WORKDAY_SENDER = re.compile(
@@ -72,22 +73,37 @@ def mail_parts(payload, *, separator='', inline_links=False):
             yield from mail_parts(child, separator=separator, inline_links=inline_links)
 
 
-def gmail_value(api, query, since, extract, seen, deadline):
-    rows = api.search(f'{query} after:{int(since.timestamp()) - 1}', 20)
-    after_ms = int(since.timestamp() * 1000)
-    for row in rows.get('messages', []):
-        if monotonic() >= deadline:
-            break
-        if row['id'] in seen:
-            continue
-        mail = api.message(row['id'])
-        seen.add(row['id'])
-        if not after_ms <= int(mail.get('internalDate') or 0) <= datetime.now(timezone.utc).timestamp() * 1000:
-            continue
-        value = extract(mail.get('payload', {}))
-        if value:
-            return value
-    return None
+def gmail_value(api, query, since, extract, seen, deadline, counts):
+    after = int(since.timestamp())
+    query = f'{query} after:{after - 1}'
+    token = None
+    while monotonic() < deadline:
+        rows = api.search(query, 20, page_token=token) if token else api.search(query, 20)
+        for row in rows.get('messages', []):
+            if monotonic() >= deadline:
+                return None
+            if row['id'] in seen:
+                counts['seen'] += 1
+                continue
+            try:
+                mail = api.message(row['id'])
+                received = int(mail.get('internalDate') or 0)
+                if received > datetime.now(timezone.utc).timestamp() * 1000:
+                    counts['future'] += 1
+                    continue
+                # Gmail can truncate internalDate to the start of the dispatch second.
+                if received < int(since.timestamp() * 1000) and received != after * 1000:
+                    counts['stale'] += 1
+                elif value := extract(mail.get('payload', {})):
+                    return value
+                else:
+                    counts['rejected'] += 1
+                seen.add(row['id'])
+            except Exception:
+                counts['errors'] += 1
+        token = rows.get('nextPageToken')
+        if not token:
+            return None
 
 
 def headers(payload):
@@ -102,7 +118,8 @@ def headers(payload):
 
 
 class VerificationInbox:
-    def __init__(self, data_dir, *, tools=None):
+    def __init__(self, data_dir, *, tools=None, event=None):
+        self.event = event
         self.tools = tools if tools is not None else GoogleTools(data_dir)
 
     def greenhouse(self, employer, requested_at, *, code_file=None):
@@ -141,24 +158,42 @@ class VerificationInbox:
         start = monotonic()
         gmail_deadline, file_deadline = start + MAIL_TIMEOUT, start + handoff_timeout
         next_gmail, seen = start, set()
-        reason = 'No matching verification email arrived before the Gmail wait expired.'
+        api = None
+        attempt = 0
+        expired = 'No matching verification email arrived before the Gmail wait expired.'
+        reason = expired
+
+        def record(outcome, **counts):
+            summary = dict(attempt=attempt, elapsed_s=round(monotonic() - start, 2), outcome=outcome, **counts)
+            logging.getLogger(__name__).info('verification_poll %s', summary)
+            if self.event:
+                self.event('verification_poll', **summary)
+
         with waiting_file(path, marker, {**details, 'requested_at': requested_at.isoformat()}) as read:
-            try:
-                api = self.tools.messages()
-            except FileNotFoundError:
-                api, reason = None, 'Gmail is not connected.'
-            except Exception:
-                api, reason = None, 'Gmail authorization is unavailable.'
-            while (read and monotonic() < file_deadline) or (api and monotonic() < gmail_deadline):
+            while (read and monotonic() < file_deadline) or monotonic() < gmail_deadline:
                 if read and (value := read(validate)):
+                    record('handoff')
                     return value, ''
-                if api and next_gmail <= monotonic() < gmail_deadline:
+                if next_gmail <= monotonic() < gmail_deadline:
+                    attempt += 1
+                    counts = dict(seen=0, future=0, stale=0, rejected=0, errors=0)
                     try:
-                        value = gmail_value(api, query, since, extract, seen, gmail_deadline)
+                        if api is None:
+                            api = self.tools.messages()
+                        value = gmail_value(api, query, since, extract, seen, gmail_deadline, counts)
+                    except FileNotFoundError:
+                        record('disconnected')
+                        reason = 'Gmail is not connected.'
+                        gmail_deadline = monotonic()
+                    except Exception:
+                        record('lookup_failed', **counts)
+                        reason = 'The Gmail verification lookup failed.'
+                        api = None
+                    else:
+                        record('matched' if value else 'waiting', **counts)
                         if value:
                             return value, ''
-                    except Exception:
-                        api, reason = None, 'The Gmail verification lookup failed.'
+                        reason = ('The Gmail verification lookup failed.' if counts['errors'] else expired)
                     next_gmail = monotonic() + POLL_INTERVAL
                 sleep(0.5)
         if path:

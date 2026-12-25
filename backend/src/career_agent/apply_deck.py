@@ -797,7 +797,10 @@ def record_questions(db, scope, finder_id, prepared):
 def browser_events(store, scope, card, form):
     blockers = {}
 
-    def report(note, *, reason=''):
+    def report(note, *, reason='', **metrics):
+        if note == 'verification_poll':
+            store.event(scope, card['apply_run_id'], note, dict(ats=form.ats, **metrics))
+            return
         with store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             current = _card(db, scope, card['finder_id'])

@@ -394,7 +394,7 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
                 event(note, reason=reason)
 
             guard = WorkdayGuard(context, page, form, card.get('workday_draft_id'), allow_finalize=not draft_only)
-            inbox = None if card.get('offline') or card.get('automatic') else VerificationInbox(root)
+            inbox = None if card.get('offline') or card.get('automatic') else VerificationInbox(root, event=event)
             step_numbers = {}
             confirmed = {}
 

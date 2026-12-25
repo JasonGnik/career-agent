@@ -325,8 +325,11 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                 req = route.request
                 if armed and not sent and submit_enabled() and submit_destination(req, form):
                     sent = True
-                    dispatched_at = datetime.now(timezone.utc)
-                    result['dispatched_at'] = dispatched_at.isoformat()
+                    if dispatched_at is None:
+                        dispatched_at = datetime.now(timezone.utc)
+                        result['dispatched_at'] = dispatched_at.isoformat()
+                    else:
+                        result['verification_dispatched_at'] = datetime.now(timezone.utc).isoformat()
                     result['status'] = 'submission_unconfirmed'
                     guarded_transfer(route, receipt=True)
                     return
@@ -483,7 +486,7 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                             # Greenhouse emailed a one-time code. Wait for it once, enter it, resubmit once.
                             result['security_code'] = 'requested'
                             root = data_dir if data_dir is not None else screenshot.parent.parent
-                            code, reason = VerificationInbox(root).greenhouse(
+                            code, reason = VerificationInbox(root, event=event).greenhouse(
                                 company, dispatched_at, code_file=os.getenv('CAREER_SECURITY_CODE_FILE'))
                             if not code:
                                 result['reason'] = f'{EMAIL_VERIFICATION_REASON} {reason}'
@@ -495,7 +498,8 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                             result['security_code'] = 'entered'
                             sent = False
                             page.evaluate('window.__careerSubmitOnce=true')
-                            page.locator('form button:is([type=submit],:not([type])):visible, form input[type=submit]:visible').last.click(timeout=5000)
+                            verification = code_inputs(page).first.locator('xpath=ancestor::form[1]')
+                            verification.locator('button:is([type=submit],:not([type])):visible, input[type=submit]:visible').click(timeout=5000)
                             deadline = monotonic() + RECEIPT_WAIT_S
                             continue
                         # Local fixture uses the same URL and an explicit company receipt.
@@ -525,7 +529,7 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
             except PlaywrightError:
                 result['reason'] = 'Unexpected employer redirect.' if redirected else 'Employer form unavailable or browser control timed out.'
             finally:
-                result['final_url'] = page.url
+                result['final_url'] = page.url.replace(code, '[redacted]') if code else page.url
                 armed = False
                 if result['status'] == 'submission_unconfirmed':
                     result['reason'] = UNCONFIRMED_REASON
