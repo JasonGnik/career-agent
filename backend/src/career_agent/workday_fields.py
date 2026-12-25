@@ -11,10 +11,11 @@ from .application_judgment import eligibility_question, eligibility_text, normal
 from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement,
                          hispanic_or_latino_question, human_only,
                          privacy_read_acknowledgement, restrictive_agreement_answer)
-from .ats_drafting import Answer, DECLINE_OPTIONS, Draft, _choice
+from .ats_drafting import Answer, DECLINE_OPTIONS, Draft, US, _choice, _country_answer
 from .ats_filler import _attr
 from .ats_schema import FormField, Option, coverage
-from .deck_answers import draft_answers, matching_rule, policy_answer, selected_letter_answer, standard, writable_letter
+from .deck_answers import (confirmed_criteria, draft_answers, eligibility_country, matching_rule, policy_answer,
+                           selected_letter_answer, standard, us_work_without_sponsorship, writable_letter)
 from .deck_browser import dry_run_attachments
 from .deck_profile_answers import education_month, school_name
 from .deck_writing import letter_pdf
@@ -85,6 +86,43 @@ def self_identify_metadata(field, profile, today=None):
     return None
 
 
+def workday_profile(profile, form, job, store, scope):
+    return dict(profile, _employer=job.get('company') or '', _posting_country=eligibility_country(form, job),
+                _work_status=confirmed_criteria(store, scope).get('work_authorization.status'))
+
+
+def workday_eligibility(field, profile):
+    if field.survey or field.type != 'single_select' or field.raw_type != 'prompt' or field.description or field.placeholder:
+        return None
+    label = normalize(field.label).rstrip('?')
+    if sorted(normalize(o.label) for o in field.options) == ['no', 'yes']:
+        if re.fullmatch(rf'do you currently have a legal right to work in the {US}', label):
+            if fact := _country_answer(profile, 'work_authorization', 'United States'):
+                if selected := _choice(field, fact[1]):
+                    return standard(selected, 'Matched your current US work authorization.', fact[0])
+        if (profile.get('has_restrictive_agreement') is False
+                and label == 'are you subject to any employment agreements that contain a non-compete or other '
+                             'restrictions with your current or most recent employer? if yes, you may be asked '
+                             'to provide a copy of this agreement.' and (selected := _choice(field, 'No'))):
+            return standard(selected, 'No restrictive agreement on your profile.', 'profile.has_restrictive_agreement')
+    if (profile.get('_posting_country') != 'United States' or profile.get('_work_status') != 'us_citizen'
+            or not us_work_without_sponsorship(profile)):
+        return None
+    if re.fullmatch(r'are you legally authorized to work in the country in which this position is located'
+                    r'(?:\?\s*note: you may be required to provide evidence of your right to work prior to or upon '
+                    r'starting employment\. this may include but is not limited to a passport, national identity '
+                    r'document, visa, work permit, or residency document depending on the country\.)?', label):
+        choice = 'Yes, I am authorized to work in this country without any restrictions'
+    elif label == ('will you now or in the future require the company to sponsor or support a visa, '
+                   'work permit, or other work authorization'):
+        choice = 'No, I do not require sponsorship or work authorization support'
+    else:
+        return None
+    if selected := _choice(field, choice):
+        return standard(selected, 'Matched your US citizenship, authorization and sponsorship answers for a US job.',
+                        'profile.interview.work_authorization.status')
+
+
 def field_answer(f, answer, step, profile, cfg, facts, *, authorized=True):
     key = f.name.removeprefix('formField-')
     disclosure = normalize(step) == 'voluntary disclosures'
@@ -93,6 +131,9 @@ def field_answer(f, answer, step, profile, cfg, facts, *, authorized=True):
         return answer
     if answer.source in ('answer memory', 'requirement proposal', 'saved_answer', 'profile.response') and answer.value:
         return answer
+    if not answer.value and normalize(step).startswith('application question'):
+        if eligibility := workday_eligibility(f, profile):
+            return eligibility
     # Some optional screening notices explicitly disclaim an effect on eligibility.
     screening = re.sub('will not impact your eligibility', '', f.label, flags=re.I)
     if eligibility_question(f) and not (
@@ -660,7 +701,7 @@ def write_control(control, field, answer, paths, hashes, *, originals):
 def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder, placeholders, *,
               originals, written, letter_path=None, letter_policy=None):
     job = card['job']
-    profile = dict(profile, _employer=job.get('company') or '')
+    profile = workday_profile(profile, form, job, store, scope)
     seen = {key:row[0] for key,row in written.items()}
     reviewed = {f['id']: f for f in card.get('form', {}).get('fields', [])}
     documents = {k: Path(v).name for k, v in card.get('files', {}).items()}
