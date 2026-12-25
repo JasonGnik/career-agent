@@ -13,7 +13,7 @@ from playwright.sync_api import Error, sync_playwright
 from .ats_schema import (ASHBY, GREENHOUSE, LEVER, ApplicationForm, Posting,
                          parse_deck_posting as known_posting)
 from .challenge import DESKTOP_WAIT_MS, desktop_browser, minimize, show_challenge
-from .generic_fields import extract_fields, submit_button
+from .generic_fields import extract_fields
 
 AGGREGATORS = ('linkedin.com', 'freehire.me', 'indeed.com', 'glassdoor.com', 'ziprecruiter.com')
 DOM_HOSTS = {
@@ -168,93 +168,81 @@ def public_address(address):
     return ipaddress.ip_address(address).is_global
 
 
-def reveal_review(frame):
-    """Advance a local step only when the form has a separate hidden final action."""
-    return frame.evaluate(r"""() => {
-        const owners = new Set([...document.querySelectorAll('[data-career-field]')].map(e => e.form));
-        if (owners.size !== 1) return false;
-        const [form] = owners;
-        if (!form) return false;
-        const buttons = [...form.elements].filter(e => e.matches('button,input[type=submit]'));
-        const finals = buttons.filter(e => e.type === 'submit' &&
-            /^(?:send application|submit(?: application)?)(?:\s|$)/i.test((e.textContent || e.value).trim()));
-        if (finals.length !== 1 || finals[0].getClientRects().length) return false;
-        const next = buttons.filter(e => e.matches('button[type=button]:enabled') && e.getClientRects().length
-            && /^next(?: step)?(?:\s*[→›»])?$/i.test(e.innerText.trim())
-            && !/submit|apply|send|finish|complete/i.test([e.id, e.name, e.value, e.ariaLabel, e.title].join(' ')));
-        if (next.length !== 1) return false;
-        next[0].click();
-        return true;
-    }""")
+def _offline(page):
+    # No request, including GET autosaves, can carry applicant data out of this preview.
+    page.context.route('**/*', lambda route: route.abort())
+    page.context.set_offline(True)
+
+
+def survey_application(posting, profile, files, job, rows=()):
+    """Walk every reachable page and return the questions the review card must show."""
+    from .generic_walk import walk
+
+    with guarded_page() as page:
+        locate(page, posting)
+        _offline(page)
+        result = walk(page, posting, profile, files, job, rows, collect=True)
+    if 'sign in' in result['reason'] or 'enter a code' in result['reason']:
+        raise ValueError(result['reason'])
+    if not result['fields']:
+        raise ValueError(result['reason'] or 'No application questions appeared.')
+    return result['fields']
+
+
+def _answer(draft, key, raw_id):
+    answer = draft.answers.get(key) or draft.answers.get(raw_id)
+    if answer is None:
+        return None
+    return answer if hasattr(answer, 'value') else None
+
+
+def _readback(form, draft, walked, hashes):
+    from .ats_filler import equivalent
+    from .generic_walk import card_id
+
+    rows = []
+    namespaced = any(':' in field.id for field in form.fields)
+    fields = {field.id: field for field in form.fields}
+    for index, page in enumerate(walked['pages']):
+        for row in page['readback']:
+            key = card_id(index, row['id']) if namespaced else row['id']
+            field = fields.get(key) or fields.get(row['id'])
+            answer = _answer(draft, key, row['id'])
+            good = False
+            if field and answer and answer.value:
+                if field.file_upload:
+                    good = bool(row.get('sha256') and row['sha256'] == hashes.get(answer.value))
+                else:
+                    good = equivalent(field, row.get('raw_value'), answer.value)
+            rows.append(dict(id=key, label=row['label'], value=row.get('raw_value'),
+                             sha256=row.get('sha256'), status='filled' if good else 'unverified'))
+    return rows
 
 
 def prove(page, form, draft, files, hashes, result):
     from . import deck_browser
-    from .ats_filler import fill_fields, has_invalid_controls, readback
+    from .generic_walk import walk
 
     posting = parse_deck_posting(form.apply_url)
     if not posting or posting.ats != form.ats:
         raise ValueError('The saved posting address changed. Prepare this card again.')
-    frame, current = locate(page, posting)
-    if current != form:
-        raise ValueError('The employer changed the form. Prepare this card again.')
-    # No request, including GET autosaves, can carry applicant data out of this preview.
-    page.context.route('**/*', lambda route: route.abort())
-    page.context.set_offline(True)
-    bound = form.model_copy(update={'apply_url': frame.url.split('#')[0]})
-    report = fill_fields(frame, bound, draft, files, file_hashes=hashes)
-    page.wait_for_timeout(400)
-
-    def verify_step():
-        after = {field.id: field for field in extract_fields(frame)}
-        observed = {row['id']: row for row in readback(frame, form)}
-        verified = deck_browser.verified_fields(form, draft, observed, report['verified_values'], hashes, None)
-        rows = []
-        for field in form.fields:
-            if after.get(field.id) != field:
-                verified.discard(field.id)
-            row = observed.get(field.id, {})
-            rows.append(dict(id=field.id, label=field.label, value=row.get('raw_value'),
-                             sha256=row.get('sha256'), status='filled' if field.id in verified else 'unverified'))
-        if frame.url != form.source_url or list(after.values()) != form.fields:
-            if result['readback']:
-                raise ValueError('The next step changed the questions. Open the posting to finish.')
-            result['readback'] = rows
-            raise ValueError('The employer changed the form. Open the posting to check the new questions.')
-        result['readback'] = rows
-        return verified
-
-    good = verify_step()
-    if (not submit_button(frame) and not report['failures'] and not report['missing_required']
-            and all(f.id in good for f in form.fields if f.required or draft.answers[f.id].value)
-            and not deck_browser.blocker(page) and not has_invalid_controls(frame, form, report['verified_values'])
-            and reveal_review(frame)):
-        page.wait_for_timeout(500)
-        good = verify_step()
-    missing = next((f for f in form.fields if f.id not in good), None)
-    if missing and missing.file_upload:
+    locate(page, posting)
+    _offline(page)
+    walked = walk(page, posting, {}, files, {}, approved=draft.answers, expected=form.fields)
+    result['readback'] = _readback(form, draft, walked, hashes)
+    if walked['status'] != 'review':
+        raise ValueError(walked['reason'])
+    by_id = {field.id: field for field in form.fields}
+    missing = next((row for row in result['readback']
+                    if row['status'] != 'filled' and (
+                        by_id[row['id']].required or (_answer(draft, row['id'], row['id'])
+                                                      and _answer(draft, row['id'], row['id']).value))), None)
+    if missing and by_id[missing['id']].file_upload:
         raise ValueError('The employer did not confirm the attachment. Open the posting to check the file.')
     if missing:
-        raise ValueError(f'Could not verify {missing.label[:90] or "a question"}. Open the posting to check it.')
-    if not any(f.file_upload for f in form.fields) and frame.get_by_text(
-            re.compile(r'^(?:add|upload|attach) (?:your )?(?:resume|résumé|cv|cover letter)\s*\*$', re.I)
-    ).filter(visible=True).count():
-        raise ValueError('The employer needs an attachment in a separate window. Open the posting to add it.')
-    if (has_invalid_controls(frame, form, report['verified_values']) or
-            frame.locator('[aria-invalid=true]:visible,[role=alert]:visible').count()):
-        raise ValueError('The employer flagged an answer. Open the posting to check the highlighted fields.')
+        raise ValueError(f'Could not verify {missing["label"][:90] or "a question"}. Open the posting to check it.')
     if deck_browser.blocker(page):
         raise ValueError('The employer requires a login or human check. Open the posting to continue.')
-    button = submit_button(frame)
-    if not button or not button.is_enabled():
-        raise ValueError('The final Submit button is missing or disabled. Open the posting to finish.')
-    button.scroll_into_view_if_needed()
-    if not button.evaluate('''e => {
-        const rect = e.getBoundingClientRect();
-        const hit = e.getRootNode().elementFromPoint(rect.x + rect.width/2, rect.y + rect.height/2);
-        return e.contains(hit);
-    }'''):
-        raise ValueError('Something is covering Submit. Open the posting to check the form.')
     result.update(status='dry_run_filled', reason='Verified the fields and reached Submit. Nothing was sent.')
 
 
