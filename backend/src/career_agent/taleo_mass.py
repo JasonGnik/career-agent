@@ -117,7 +117,16 @@ def allowed_write(request, posting, email):
     if source.path == LOGIN and target.path == LOGIN and command == [DIALOG + 'login-register']:
         return True
     if source.path == LOGIN and target.path in (ACCESS + 'iamSecuredLogin.jss', LOGIN):
-        return command == [DIALOG + 'login-defaultCmd'] and values.get(DIALOG + 'login-name1') == [email]
+        if command != [DIALOG + 'login-defaultCmd']:
+            return False
+        if target.path != LOGIN:
+            return values.get(DIALOG + 'login-name1') == [email]
+        # The secured sign-in redirects to an empty relay form. No credentials
+        # may be sent again, and the redirect must be for the selected job.
+        query = parse_qs(source.query, keep_blank_values=True)
+        return (query.get('securedLogin') == ['true'] and len(query.get('redirectionURI', [])) == 1
+                and same_job(query['redirectionURI'][0], posting)
+                and all(values.get(DIALOG + name) == [''] for name in ('login-name1', 'login-password')))
     if command != [DEFAULT]:
         return False
     if source.path in (LOGIN, REGISTER) and target.path in (ACCESS + 'iamSecuredRegister.jss', REGISTER):

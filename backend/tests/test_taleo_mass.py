@@ -93,3 +93,16 @@ def test_mass_resume_selection_only_no_extra_upload():
         req.post_data_buffer = (body + '--X--\r\n').encode()
         assert gate.allowed_write(req, POSTING, EMAIL) is (not delta)
         assert HARNESS['write'](req, JOB) is (not delta)
+
+
+def test_login_relay_only_after_matching_secured_redirect_and_without_credentials():
+    url = mass.HOST + '/careersection/ex/jobapply.ftl?job=260000AA'
+    source = mass.LOGIN + '?' + urlencode(dict(securedLogin='true', redirectionURI=url))
+    fields = {'jsfCmdId': gate.DIALOG + 'login-defaultCmd', gate.DIALOG + 'login-name1': '',
+              gate.DIALOG + 'login-password': ''}
+    assert gate.allowed_write(request(source, mass.LOGIN, fields), POSTING, EMAIL)
+    for key in ('login-name1', 'login-password'):
+        changed = fields | {gate.DIALOG + key: 'other'}
+        assert not gate.allowed_write(request(source, mass.LOGIN, changed), POSTING, EMAIL)
+    for bad in (mass.LOGIN, source.replace('260000AA', '260001BB'), source.replace('true', 'false')):
+        assert not gate.allowed_write(request(bad, mass.LOGIN, fields), POSTING, EMAIL)
