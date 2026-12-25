@@ -76,9 +76,15 @@ def test_nothing_is_assumed_before_the_interview(label):
 ])
 def test_veteran_answer_follows_the_interview_and_resume(rows, expected):
     field = question('Are you a veteran or active member of the United States Armed Forces?',
-                     'I am a veteran', 'I am not a veteran', "I don't wish to answer", survey=True)
+                     'I am a veteran', 'I am not a veteran', "I don't wish to answer")
     value, answer, _ = review(field, eeo={'veteran': 'Not a protected veteran'}, rows=rows)
     assert value == expected and answer['needs_review']
+
+
+def test_self_identification_survey_still_declines_veteran_status():
+    field = question('Veteran status', 'I am a veteran', 'I am not a veteran', "I don't wish to answer", survey=True)
+    value, _, _ = review(field, eeo={'veteran': 'Not a protected veteran'})
+    assert value == "I don't wish to answer"
 
 
 def test_hispanic_interview_answer_matches_latinx():
