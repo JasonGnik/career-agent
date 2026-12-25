@@ -23,7 +23,7 @@ def page_text(fields) -> str:
     return '\n'.join(lines)
 
 
-def draft_page(form, profile, files, job, rows, today=None):
+def draft_page(form, profile, files, job, rows, today=None, model=None):
     today = today or date.today()
     draft = draft_form(form, profile, {role: Path(path).name for role, path in files.items()}, job=job)
     answers = dict(draft.answers)
@@ -41,7 +41,11 @@ def draft_page(form, profile, files, job, rows, today=None):
         if proposal and proposal.value:
             answers[field.id] = proposal
     filled = {key for key, answer in answers.items() if answer.value}
-    return Draft(answers=answers, **coverage(form.fields, filled))
+    draft = Draft(answers=answers, **coverage(form.fields, filled))
+    if model:
+        from .generic_model import fill_missing
+        draft = fill_missing(form, draft, profile, **model)
+    return draft
 
 
 def review_ready(frame) -> bool:
@@ -105,7 +109,7 @@ def _missing(form, draft):
             if field.required and not draft.answers[field.id].value]
 
 
-def walk(page, posting, profile, files, job, rows=(), *, today=None):
+def walk(page, posting, profile, files, job, rows=(), *, today=None, model=None):
     """Fill each page and advance until review. Submission stays blocked."""
     from .ats_filler import fill_fields, readback
 
@@ -132,7 +136,7 @@ def walk(page, posting, profile, files, job, rows=(), *, today=None):
             return dict(status='needs_manual', reason='No application questions appeared.',
                         pages=pages, submit_clicked=False, page_text=text)
         form = _form(posting, frame, fields)
-        draft = draft_page(form, profile, files, job, rows, today)
+        draft = draft_page(form, profile, files, job, rows, today, model)
         if missing := _missing(form, draft):
             return dict(status='needs_manual', reason='No answer for ' + missing[0] + '.',
                         pages=pages, submit_clicked=False, page_text=text, draft=draft)
