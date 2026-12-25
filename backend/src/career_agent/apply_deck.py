@@ -96,7 +96,9 @@ def web_fill_supported(job, form=None, answers=None):
         return False
     fields = form.get('fields', [])
     if posting.ats == 'workday':
-        return form.get('job_id') == posting.job_id and not fields
+        return form.get('job_id') == posting.job_id and all(
+            f.get('section') and f['id'].startswith(f['section'] + '/') and
+            isinstance((answers or {}).get(f['id']), dict) for f in fields)
     return bool(fields) and all(isinstance((answers or {}).get(f['id']), dict) for f in fields)
 
 
@@ -448,6 +450,10 @@ def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note
         if existing and upgrade:
             card = {k:current[k] for k in ('version','cost_usd') if k in current}
         restore_form = recover_version is not None and legacy_failure(card) == 'restore'
+        if refresh and card.get('workday_draft_only') and card['status'] == 'dry_run_filled':
+            # A new dry run starts at the posting. Only an interrupted run resumes the old wizard.
+            card.pop('workday_draft_id', None)
+            card.pop('workday_step', None)
         if retry or refresh:
             card.update(accepted_at=None, apply_run_id=None, authorized_submit=False, automatic=False,
                         submit_clicked=None, screenshot=None, readback=[], workday_draft_only=False)
@@ -869,6 +875,8 @@ def run_workday(store, scope, card, form, shot):
             if current['status'] != 'filling' or current['apply_run_id'] != card['apply_run_id']:
                 raise ValueError('The application is no longer active.')
             pending = form.model_copy(update={'fields':fields})
+            # Keep earlier pages when a conditional question replaces the open card.
+            remember_workday_fields(current)
             transition(db, scope, current, 'awaiting_answer', form=pending.model_dump(), answers=answers,
                        files=active['files'], hashes=active['hashes'], deferred_at=now(),
                        workday_step=step,
@@ -917,6 +925,55 @@ def restore_preparation(card, form, answers, files, hashes):
             else:
                 continue
         answers[field.id] = saved
+
+
+def remember_workday_fields(card):
+    for field in (card.get('form') or {}).get('fields', []):
+        key = field['id']
+        if (not field.get('section') or not key.startswith(field['section'] + '/')
+                or field['type'] in ('hidden', 'unsupported')):
+            continue
+        if not field['file_upload']:
+            card.setdefault('workday_questions', {})[key] = field
+        saved = card.setdefault('workday_saved', {})
+        saved.pop(key, None)
+        answer = card['answers'][key]
+        if answer['source'] != 'job_answer' or not answer['value']:
+            continue
+        retained = dict(field=field, answer=answer)
+        role = answer['value']
+        if field['file_upload'] and role != 'cover_letter':
+            path, digest = card.get('files', {}).get(role), card.get('hashes', {}).get(role)
+            if not path or not digest:
+                continue
+            retained.update(path=path, sha256=digest)
+        saved[key] = retained
+
+
+def prepare_workday_questions(store, scope, card, form, job, profile, cfg):
+    from .workday_fields import field_answer
+
+    previous = card.get('form') or {}
+    if not card.get('workday_on_approval') or any(previous.get(k) != getattr(form, k)
+                                                 for k in ('ats', 'board', 'job_id', 'apply_url')):
+        card.update(workday_questions={}, workday_saved={})
+        return {}
+    remember_workday_fields(card)
+    form.fields = [FormField.model_validate(f) for f in card.get('workday_questions', {}).values()]
+    if not form.fields:
+        return {}
+    facts = profile_summary(store, scope)['facts']
+    values, _ = draft_answers(store, scope, form, job, profile, {}, cfg, facts)
+    answers = {}
+    for field in form.fields:
+        retained = card.get('workday_saved', {}).get(field.id)
+        if retained and retained['field'] == field.model_dump():
+            answers[field.id] = retained['answer']
+        else:
+            answers[field.id] = field_answer(
+                field, values[field.id], field.section, dict(profile, _employer=job.get('company')),
+                cfg, facts, authorized=False).model_dump()
+    return answers
 
 
 def prep(store, scope, card, *, reader=read_deck_form, transport=None):
@@ -975,22 +1032,12 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
         form = ApplicationForm(ats=posting.ats, board=posting.board, job_id=posting.job_id, title=job['title'],
                                locations=parsed, country=country, source_url=posting.source_url,
                                apply_url=posting.apply_url, fields=[])
-        profile, _, _ = load_profile(store, scope)
-        saved = dict(card.get('workday_saved', {}))
-        for field in (card.get('form') or {}).get('fields', []):
-            answer = card.get('answers', {}).get(field['id'])
-            if not answer or answer['source'] != 'job_answer':
-                continue
-            retained = {'field': field, 'answer': answer}
-            if field['file_upload'] and (role := answer['value']) and role != 'cover_letter':
-                path, digest = card.get('files', {}).get(role), card.get('hashes', {}).get(role)
-                if not path or not digest:
-                    continue
-                retained.update(path=path, sha256=digest)
-            saved[field['id']] = retained
-        prepared = prepared_letter(store, card, job, form, profile, policy, answers={}, flags=flags)
-        return 'ready', dict(job=job, form=form.model_dump(), missing=[], files={}, hashes={},
-                             workday_on_approval=True, workday_saved=saved, **prepared)
+        profile, _, cfg = load_profile(store, scope)
+        values = prepare_workday_questions(store, scope, card, form, job, profile, cfg)
+        prepared = prepared_letter(store, card, job, form, profile, policy, answers=values, flags=flags)
+        return 'ready', dict(job=job, form=form.model_dump(), missing=missing(form, values), files={}, hashes={},
+                             workday_questions=card.get('workday_questions', {}),
+                             workday_on_approval=True, workday_saved=card.get('workday_saved', {}), **prepared)
     else:
         raw = reader(posting) if card.get('offline') else read_schema(store, scope, posting, reader)
         form = normalize_deck_form(raw)
@@ -1475,14 +1522,17 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                     continue
             remember_answer(db, scope, f, card['job'], value, finder_id=job_id, stamp=now(), country=answer_country,
                             profile=candidate[0] if candidate else None)
+        if waiting and blanks:
+            raise ValueError('Answer the outstanding questions or leave this card for later.')
+        if waiting or form.ats == 'workday' and action == 'accept':
+            for key in review_ids:
+                if answers[key]['value']:
+                    answers[key] = standard(answers[key]['value'], 'Reviewed on this application.',
+                                            'job_answer').model_dump()
+            if form.ats == 'workday':
+                remember_workday_fields(card)
         if action == 'save':
             if waiting:
-                if blanks:
-                    raise ValueError('Answer the outstanding questions or leave this card for later.')
-                for key in review_ids:
-                    if answers[key]['value']:
-                        answers[key] = standard(answers[key]['value'], 'Reviewed on this application.',
-                                                'job_answer').model_dump()
                 transition(db, scope, card, 'filling', missing=[], reason='')
             else:
                 transition(db, scope, card, 'needs_you' if blanks else 'ready', missing=blanks)
@@ -1623,6 +1673,9 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
             status, updates = current['status'], {}
         else:
             if stage == 'fill':
+                if 'workday_questions' in updates:
+                    updates['workday_questions'] = {**current.get('workday_questions', {}),
+                                                    **updates['workday_questions']}
                 save_receipt(db, scope, card, updates, status, shot)
                 updates['screenshot_attempt'] = run['id']
                 updates.setdefault('screenshot', None)
@@ -1891,7 +1944,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
                 card.pop(key, None)
         elif 'resume' in card['attachments']:
             card['resume_source_name'] = resume_name(card['attachments']['resume'], card.get('hashes', {}).get('resume'))
-        for key in ('hashes','citations','original_drafts','proof_id','workday_draft_id','workday_saved','answer_fact_inputs'):
+        for key in ('hashes','citations','original_drafts','proof_id','workday_draft_id','workday_saved','workday_questions','answer_fact_inputs'):
             card.pop(key, None)
         if fingerprint:
             updates.append((scope, job_id, fingerprint, json.dumps(card)))
