@@ -1102,6 +1102,9 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
     job['ats'] = form.ats
     reconcile_employer(card, form.board)
     profile, files, cfg = load_profile(store, scope, ats=form.ats)
+    if uses_dom(form.ats) and not account_gate.is_gate(form):
+        from .generic_application import survey_application
+        form = form.model_copy(update={'fields': survey_application(posting, profile, files, job)})
     facts = profile_summary(store, scope)['facts']
     answers, _ = draft_answers(store, scope, form, job, profile,
                                {k: Path(v).name for k, v in files.items()}, cfg, facts)
