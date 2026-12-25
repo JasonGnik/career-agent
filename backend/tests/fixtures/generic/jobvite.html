@@ -1,0 +1,19 @@
+<!doctype html>
+<title>Jobvite application fixture</title>
+<!-- Sanitized from https://jobs.jobvite.com/ipmcinc/job/oHX0AfwY/apply on 2026-12-25. -->
+<form id="application">
+  <section id="info">
+    <label>First Name<input required></label>
+    <label>Last Name<input required></label>
+    <label>Email Address<input type="email" required></label>
+    <label>City<input required></label>
+    <label>State<select required><option value=""></option><option>Illinois</option></select></label>
+    <label>Phone<input type="tel" required></label>
+    <label>Resume<input type="file" required></label>
+    <button type="button" onclick="info.hidden=true; review.hidden=false">NEXT →</button>
+  </section>
+  <section id="review" hidden>
+    <p>Review your application</p>
+    <button type="submit" onclick="document.body.dataset.sent='1'">Send Application</button>
+  </section>
+</form>

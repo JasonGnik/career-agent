@@ -1,0 +1,13 @@
+<!doctype html>
+<title>SuccessFactors application fixture</title>
+<!-- Public SuccessFactors portals ask for an account before the application. This fixture is the application page after that handoff. -->
+<form id="application">
+  <section id="info">
+    <label>First Name<input required></label>
+    <label>Email<input type="email" required></label>
+    <button type="button" onclick="info.hidden=true; review.hidden=false">Continue</button>
+  </section>
+  <section id="review" hidden>
+    <button type="submit" onclick="document.body.dataset.sent='1'">Submit</button>
+  </section>
+</form>

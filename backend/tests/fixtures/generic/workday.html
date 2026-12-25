@@ -1,0 +1,20 @@
+<!doctype html>
+<title>Workday application fixture</title>
+<!-- Public Workday apply-manually pages use Save and Continue and end on Review. Account creation is not part of this fixture. -->
+<form id="application">
+  <section id="info">
+    <label>First Name<input required></label>
+    <label>Last Name<input required></label>
+    <label>Email<input type="email" required></label>
+    <button type="button" onclick="info.hidden=true; questions.hidden=false">Save and Continue</button>
+  </section>
+  <section id="questions" hidden>
+    <label>Phone<input type="tel" required></label>
+    <label>Resume<input type="file" required></label>
+    <button type="button" onclick="questions.hidden=true; review.hidden=false">Save and Continue</button>
+  </section>
+  <section id="review" hidden>
+    <p>Review</p>
+    <button type="submit" onclick="document.body.dataset.sent='1'">Submit</button>
+  </section>
+</form>
