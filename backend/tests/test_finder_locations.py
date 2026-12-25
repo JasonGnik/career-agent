@@ -125,7 +125,8 @@ def test_suburb_requires_illinois_context(site):
 
 
 @pytest.mark.parametrize('description', [
-    'You can be based at the Boston, MA headquarters or our Chicago, IL office.',
+    'Based at the Boston, MA headquarters or our Chicago, IL office.',
+    'This role can also be based in Chicago, IL.',
     'The team is based out of our Boston, MA headquarters and our Northfield, IL office. '
     'The selected candidate can be based out of either location.',
 ])
@@ -137,8 +138,12 @@ def test_alternative_offices_add_to_listed_city(description):
         assert decision.keep and decision.location_tier == 0
 
 
-def test_incidental_offices_do_not_improve_location_rank():
-    job = record(dict(location='Boston, MA', description='The team is based in Northfield, IL and Chicago, IL.'))
+@pytest.mark.parametrize('description', [
+    'The team is based in Northfield, IL and Chicago, IL. Travel to either location once a year.',
+    'The team is based in Portland, OR and Chicago, IL.',
+])
+def test_incidental_offices_do_not_improve_location_rank(description):
+    job = record(dict(location='Boston, MA', description=description))
     profile = Profile(locations={'tiers': [['chicago_il'], ['boston_ma']]})
     decision = decide(job, Criteria(enabled_routes=[], rule_profile=profile), date.today())
     assert decision.location_tier == 1
