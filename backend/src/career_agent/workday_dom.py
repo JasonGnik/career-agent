@@ -70,7 +70,10 @@ SCAN = r"""() => {
       : fileSection.querySelector('h2,h3,h4,legend')?.textContent);
     // Prompt/select accessible names include the current selection ("Country United States ... Required").
     const own = raw === 'radio' || raw === 'prompt' || raw === 'select' ? labelText(heading) : name(e);
-    const label = clean(groupName || uploadLabel || own || name(e) || labelText(heading) || key)
+    const datePart = /^dateSection(Month|Day|Year)-input$/.exec(key);
+    const question = datePart && labelText(heading).replace(/\s*\*\s*$/, '');
+    const dateLabel = question && question !== datePart[1] && question + ' · ' + datePart[1];
+    const label = clean(dateLabel || groupName || uploadLabel || own || name(e) || labelText(heading) || key)
       .replace(/\s+(?:Select One\s+)?Required$/i, '');
     const required = !!(e.required || e.getAttribute('aria-required') === 'true' || box?.getAttribute('aria-required') === 'true'
       || widget?.querySelector('[aria-required=true],input:required') || /\*\s*$/.test(label)
