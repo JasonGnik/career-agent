@@ -1,4 +1,3 @@
-import { OutreachToggle } from './recruiters/toggle';
 import { AccountMenu } from './account';
 import type { ReactNode } from 'react';
 import Link from 'next/link';
@@ -32,7 +31,6 @@ export function CommandBar({current, children, searchId}: {current?: keyof typeo
         <Link key={name} href={name === 'Find jobs' || name === 'Review' ? searchPath(href, searchId) : href}
           aria-current={name === current ? 'page' : undefined}>{name}</Link>)}
     </nav>
-    {(current === 'Review' || current === 'Find jobs') && <OutreachToggle />}
     {children}
     <AccountMenu />
   </header>;

@@ -35,7 +35,7 @@ def test_workday_captcha_without_desktop(tmp_path, monkeypatch, hidden):
     def event(note, *, reason):
         events.append(note)
         if not hidden:
-            assert 'headless' in reason
+            assert 'No browser window' in reason
             return
         assert 'DISPLAY' not in os.environ
         assert re.search(r'display :\d+', reason)
@@ -56,7 +56,7 @@ def test_workday_captcha_without_desktop(tmp_path, monkeypatch, hidden):
             assert result['reason'] == 'Stop at the local challenge.'
         else:
             assert result['status'] == 'needs_manual'
-            assert 'CAPTCHA' in result['reason'] and 'CAREER_WORKDAY_XVFB=1' in result['reason']
+            assert 'CAPTCHA' in result['reason'] and 'CAREER_' not in result['reason']
         assert not result['submit_clicked'] and all(method == 'GET' for method, _ in requests)
     assert not list(tmp_path.glob('xvfb-run.*'))
 
@@ -76,3 +76,26 @@ def test_missing_xvfb_never_falls_back_to_desktop(monkeypatch, tmp_path):
     with pytest.raises(ValueError, match='xvfb-run'):
         with deck_workday.workday_display(True):
             pytest.fail('The worker must stop before opening a browser.')
+
+
+def test_review_permits_only_challenge_writes_and_subframes():
+    from types import SimpleNamespace
+    from urllib.parse import urlsplit
+    from unittest.mock import MagicMock
+
+    from career_agent.workday_guard import WorkdayGuard
+
+    page = MagicMock()
+    form = ApplicationForm(ats='workday', board='Careers', job_id='Sample-City/Engineer_J42',
+                           title='Engineer', apply_url=URL, source_url=URL, fields=[])
+    guard = WorkdayGuard(page.context, page, form)
+    guard.locked = True
+    widget = urlsplit('https://challenges.cloudflare.com/cdn-cgi/challenge-platform/test')
+    frame = SimpleNamespace(method='GET', is_navigation_request=lambda: True, frame=object())
+    post = SimpleNamespace(method='POST', is_navigation_request=lambda: False)
+    assert guard.permitted(frame, widget) and guard.permitted(post, widget)
+    frame.frame = page.main_frame
+    assert not guard.permitted(frame, widget)
+    assert not guard.permitted(post, widget._replace(netloc='example.invalid'))
+    assert not guard.permitted(post, widget._replace(path='/other'))
+    assert not guard.permitted(post, guard.origin._replace(path='/wday/cxs/example/jobapplication/fixture/address'))

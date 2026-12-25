@@ -94,7 +94,7 @@
 .tracker-table .date-col { width: 10.175%; }
 .tracker-table .status-col { width: 160px; }
 .tracker-table .source-col { width: 80px; }
-.tracker-table .recruiter-col { width: 126px; }
+.tracker-table .recruiter-col { width: 160px; }
 .tracker-table .tracker-recruiter { text-align: right; }
 .tracker-recruiter button { min-height: 44px; padding-inline: 10px; font: 500 13px var(--font-body); }
 .tracker-table th, .tracker-table td { text-align: left; padding: 0; overflow-wrap: anywhere; }

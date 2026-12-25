@@ -23,7 +23,7 @@ test('template and deferred profile answers show their source and review state',
 
 test('the resting dossier summarizes evidence and keeps individual answers private until opened', () => {
   const html = renderToStaticMarkup(createElement(ApplyCard, {
-    live:false, onFindRecruiter:() => {}, saveDecision:async () => {}, refresh:async () => {},
+    live:false, recruiterControls:() => createElement('div'), saveDecision:async () => {}, refresh:async () => {},
     card:{finder_id:1, version:1, status:'ready', reason:'',
       job:{title:'Analyst', company:'Example Studio', location:'Chicago', url:'https://example.org/job',
         company_history_tags:['You’ve applied to this company 2 times'], overall:82, required_skills:[{label:'SQL', status:'matched', evidence:'SQL required', reason:'SQL in résumé'}], preferred_skills:[{label:'Python',status:'gap', evidence:'Python preferred', reason:'No Python experience'}],
@@ -73,8 +73,11 @@ test('pipeline distinguishes a CAPTCHA handoff, email verification and a missing
   const captcha = {job:ashby, status:'needs_manual', captcha:'image_challenge'} as const;
   const email = {job:{url:'https://job-boards.greenhouse.io/example/jobs/1'}, status:'verification_pending'};
   const unconfirmed = {job:ashby, status:'submission_unconfirmed'};
-  assert.equal(pipelineStage(captcha)?.status, 'CAPTCHA requires manual completion');
-  assert.match(followUpStep(captcha), /complete the CAPTCHA yourself/);
+  assert.equal(pipelineStage(captcha)?.status, 'Security check incomplete');
+  assert.match(followUpStep(captcha), /receipt before trying again/);
+  const reason = 'The browser closed during the security check. Check for a receipt before trying again.';
+  assert.equal(followUpStep({...captcha, reason}), reason);
+  assert.equal(followUpStep({...captcha, reason:'Retry with CAREER_BROWSER_HEADED=1'}), followUpStep(captcha));
   assert.equal(pipelineStage(email)?.status, 'Email verification required');
   assert.match(followUpStep(email), /receipt before continuing/);
   assert.deepEqual(pipelineStage(unconfirmed), {group:'Submission unconfirmed', status:'Possibly submitted'});
@@ -124,7 +127,7 @@ test('a proposed salary counts as a review draft', () => {
     answers:{pay:{value:'70000', reason:'Check salary.', source:'salary proposal', needs_review:true}},
     review_question_ids:['pay']};
   const html = renderToStaticMarkup(createElement(ApplyCard, {
-    card, live:false, onFindRecruiter:() => {}, saveDecision:async () => {}, refresh:async () => {}}));
+    card, live:false, recruiterControls:() => createElement('div'), saveDecision:async () => {}, refresh:async () => {}}));
   assert.match(html, /Needs review · 1/);
 
 });

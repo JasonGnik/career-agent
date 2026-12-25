@@ -55,6 +55,7 @@
       event.preventDefault();
       const [email, password, confirmation] = app.querySelectorAll('input');
       if (creating && confirmation.value !== password.value) return;
+      if (mode === 'before_login') await new Promise(resolve => show('captcha', resolve));
       const response = await fetch('/en-US/Careers/' + (creating ? 'register' : 'login'), {
         method: 'POST', body: new URLSearchParams({ username: email.value, password: password.value })
       });

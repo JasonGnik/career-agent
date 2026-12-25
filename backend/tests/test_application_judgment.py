@@ -286,3 +286,13 @@ def test_uploaded_base_letter_is_evidence_but_generated_letter_is_not():
     assert any(x['id'].startswith('user_letter:user:') for x in sources)
     assert not any('Invented.' in x['text'] for x in sources)
     assert confirmed_equivalent({},'How did you hear about us?',{'url':'https://www.linkedin.com/jobs/view/123/'})[1]=='LinkedIn'
+
+
+def test_model_citation_cannot_establish_eligibility_from_an_unrelated_fact():
+    doc = {'id': 'd', 'text': 'Built a reporting tool.'}
+    for label, choices in [('Which status?', ['Top Secret', 'Secret']), ('Do you have a licence?', ['Yes', 'No'])]:
+        proposal = {'question': label, 'status': 'supported', 'answer': choices[0],
+                    'evidence': [{'source_id': 'resume:d:0', 'quote': doc['text']}]}
+        result, = assess_questions(Store(), 's', 'r', Provider(proposal), doc, [label],
+                                   question_options={label: choices})
+        assert result['status'] == 'ask_user' and not result['answer']

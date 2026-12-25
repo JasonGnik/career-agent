@@ -6,7 +6,7 @@ import { DraftButton } from '../interview/missing-fact';
 import { Dossier, DossierHeader } from './dossier';
 import { QuestionInstructions } from './question-instructions';
 import { Posting } from './posting';
-import type { Lookup } from '../recruiters/contacts';
+import type { RecruiterControls } from '../recruiters/contacts';
 import { useAnswerPreparation } from './answer-preparation';
 import { fieldSummary, hasValue, sourceLabel, type Answer, type Card, type Field, type Value } from './state';
 
@@ -41,19 +41,25 @@ export function AnswerInput({field, value, change, upload, filename}: {
     value={typeof value === 'string' ? value : ''} onChange={e => change(e.target.value)}/>
     <datalist id={choicesId}>{field.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</datalist></>;
   if (field.type === 'unsupported') return <p>Complete this control on the employer form.</p>;
-  if (field.type === 'multi_select' && field.options.length === 1) {
-    const [option] = field.options;
-    return <label className="graphite-check"><input id={id} type="checkbox" aria-required={required}
-      checked={Array.isArray(value) && value.includes(option.value)}
-      onChange={e => change(e.target.checked ? [option.value] : [])}/>{option.label}</label>;
+  if (field.type === 'multi_select') {
+    const selected = new Set(Array.isArray(value) ? value : []);
+    return <div className="graphite-choices" role="group" aria-label={field.label || field.id}>
+      {field.options.map((option, index) => <label key={option.value} className="graphite-check">
+        <input type="checkbox" id={index === 0 ? id : undefined} value={option.value}
+          aria-required={field.options.length === 1 ? required : undefined} checked={selected.has(option.value)}
+          onChange={e => change(field.options.filter(o => o.value === option.value
+            ? e.target.checked : selected.has(o.value)).map(o => o.value))}/>
+        {option.label}
+      </label>)}
+    </div>;
   }
-  if (['boolean','single_select','multi_select'].includes(field.type)) {
-    const multi = field.type === 'multi_select';
+  if (field.type === 'boolean' || field.type === 'single_select') {
     const options = field.type === 'boolean' ? ['Yes','No'].map(v => ({value:v,label:v})) : field.options;
-    return <select id={id} aria-label={field.label || field.id} aria-required={required} multiple={multi}
-      size={multi ? Math.max(2, Math.min(4, options.length)) : undefined} value={value ?? (multi ? [] : '')} onChange={e =>
-      change(multi ? Array.from(e.target.selectedOptions, o => o.value) : e.target.value)}>
-      {!multi && <option value="">Choose an answer</option>}{options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select>;
+    return <select id={id} aria-label={field.label || field.id} aria-required={required}
+      value={value ?? ''} onChange={e => change(e.target.value)}>
+      <option value="">Choose an answer</option>
+      {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+    </select>;
   }
   const props = {id, 'aria-label': field.label || field.id, 'aria-required': required, value: typeof value === 'string' ? value : '', onChange:(e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => change(e.target.value)};
   if (field.type === 'textarea') return <WrittenAnswer rows={3} {...props}/>;
@@ -86,8 +92,8 @@ function AnswerNotes({answer, changed, file}: {answer?: Answer; changed: boolean
   </details>;
 }
 
-export function ApplyCard({card, live, workdayDraft = false, saveDecision, refresh, canLeave, recruiter, onFindRecruiter, onEngage}: {
-  canLeave?: Ref<() => boolean>; recruiter?: Lookup; onFindRecruiter: () => void;
+export function ApplyCard({card, live, workdayDraft = false, saveDecision, refresh, canLeave, recruiterControls, onEngage}: {
+  canLeave?: Ref<() => boolean>; recruiterControls: RecruiterControls;
   onEngage?: () => void;
   card: Card; live: boolean; workdayDraft?: boolean; saveDecision: (body: object) => Promise<void>; refresh: () => Promise<void>
 }) {
@@ -116,6 +122,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const editRef = useRef<HTMLTextAreaElement>(null);
   const fields = card.form?.fields.filter(f => f.type !== 'hidden') ?? [];
   const waiting = card.status === 'awaiting_answer';
+  const dealbreakers = card.flags?.filter(flag => flag.startsWith('Possible dealbreaker'));
   const publicWorkday = card.job.ats === 'workday' && !fields.length;
   const requiresLive = publicWorkday && !live && !workdayDraft && !card.offline;
   const letterFields = fields.filter(f => card.letter_field_ids?.includes(f.id) ?? (['file','text','textarea'].includes(f.type)
@@ -194,7 +201,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     return perform(async () => {
       const approving = action === 'accept' || waiting && action === 'save';
       const reviewed_answers = approving && card.review_question_ids
-        ? Object.fromEntries(questions.map(f => [f.id, card.answers?.[f.id]?.value ?? null])) : undefined;
+        ? Object.fromEntries(card.review_question_ids.map(id => [id, card.answers?.[id]?.value ?? null])) : undefined;
       await saveDecision({action, version:card.version, edits, letter: letter !== (card.letter ?? '') ? letter : undefined,
         anyway, note, live, remember:false, reviewed_answers,
         reviewed_snapshot:approving ? card.review_snapshot : undefined});
@@ -270,11 +277,16 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
         change(field.id, result.token); setNames(prev => ({...prev,[field.id]:file.name}));
       })}/>;
   }
+  function questionLabel(field: Field) {
+    const title = field.label || (field.options.length === 1 ? 'Employer acknowledgement' : field.id);
+    return field.type === 'multi_select' ? title : <label htmlFor={'question-' + field.id}>{title}</label>;
+  }
   return <article data-career-screen tabIndex={-1} ref={article} className="graphite-card" aria-busy={busy}
     onPointerDownCapture={onEngage} onFocusCapture={event => {
       if (event.target !== event.currentTarget) onEngage?.();
     }}>
     <DossierHeader job={card.job}/>
+    {dealbreakers?.map(flag => <p className="review-note" key={flag}>{flag}</p>)}
     {preparingAnswers && <p className="review-note" role="status">Preparing application answers…</p>}
     {preparation === 'failed' && <p className="review-note" role="alert">Answers couldn’t be prepared. You can enter them now.</p>}
     {waiting && <p className="review-note">Your application tab is open. Answer here to continue.</p>}
@@ -314,7 +326,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
               {!needsReview(field) ? 'Edited' :
                 hasValue(values[field.id]) ? 'Review draft' : field.required ? 'Needs an answer' : 'Optional · Blank'}
             </div>}
-            <h2><label htmlFor={'question-' + field.id}>{field.label || (field.options.length === 1 ? 'Employer acknowledgement' : field.id)}</label>
+            <h2>{questionLabel(field)}
               {field.required && <small>Required</small>}
             </h2>
             {field.description && <QuestionInstructions description={field.description}/>}
@@ -331,7 +343,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
           {!isLetter && panel === 'answers' && fields.filter(f => !reviewIds.has(f.id) &&
             (hasValue(card.answers?.[f.id]?.value) || card.letter_mode && letterFields.includes(f.id) && !f.required)).map(f =>
             editing.has(f.id) ? <div className="graphite-question-item" key={f.id}>
-              <h2><label htmlFor={'question-' + f.id}>{f.label || f.id}</label></h2>
+              <h2>{questionLabel(f)}</h2>
               <fieldset className="graphite-answer" disabled={busy}>
                 {answerInput(f)}
               </fieldset>
@@ -339,13 +351,14 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
             <div className="saved-answer" key={f.id}><div>{f.label || f.id}
               {f.description && <QuestionInstructions description={f.description}/>}</div>
               {savedValue(f)}
-              {['text','textarea','date','url','email','phone','number','file'].includes(f.type) &&
+              {['text','textarea','date','url','email','phone','number','file','boolean','single_select','multi_select'].includes(f.type) &&
                 !letterFields.includes(f.id) && <button type="button" disabled={busy}
                 aria-label={'Edit ' + (f.label || f.id)} onClick={() => {
                   setEditing(prev => new Set(prev).add(f.id));
                   requestAnimationFrame(() => document.getElementById('question-' + f.id)?.focus());
                 }}>Edit</button>}</div>)}
-          {card.flags?.filter(flag => letterFields.length || !flag.startsWith('Cover letter')).map(flag => <p key={flag}>{flag}</p>)}
+          {card.flags?.filter(flag => !dealbreakers?.includes(flag) && (letterFields.length || !flag.startsWith('Cover letter')))
+            .map(flag => <p key={flag}>{flag}</p>)}
         </aside>
           <div className="graphite-extra-actions">
             {showLetter && <button disabled={busy} onClick={editLetter}>Edit cover letter <kbd>E</kbd></button>}
@@ -365,9 +378,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
         Needs review · {reviewCount} <kbd aria-hidden="true">M</kbd>
       </Button>
       <Button aria-pressed={panel === 'posting'} onClick={() => toggle('posting')}>Job posting <kbd aria-hidden="true">J</kbd></Button>
-      <Button aria-haspopup="dialog" onClick={onFindRecruiter}>
-        {recruiter?.contacts.length ? 'View recruiter' : 'Find recruiter'}
-      </Button>
+      {recruiterControls({id: 'finder-' + card.finder_id, job: card.job})}
     </div>
     <footer className="graphite-decision">
       {error && <p role="alert">{error}</p>}

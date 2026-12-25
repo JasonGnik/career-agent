@@ -7,8 +7,9 @@ from email.utils import parseaddr
 from html.parser import HTMLParser
 from pathlib import Path
 from time import monotonic, sleep
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
+from .ats_schema import parse_deck_posting
 from .google_tools import GoogleTools
 from .private_handoff import waiting_file
 from .security_code import extract_greenhouse_code, waiting_path
@@ -37,6 +38,24 @@ def approved_workday_link(value, origin):
         return None
     if (link.scheme, link.netloc) != (origin.scheme, origin.netloc) or link.fragment:
         return None
+    if '/activate/' in link.path:
+        posting = parse_deck_posting(origin.geturl())
+        if not posting or posting.ats != 'workday':
+            return None
+        site = re.escape(posting.board)
+        if not re.fullmatch(rf'/(?:[a-z]{{2}}-[A-Z]{{2}}/)?{site}/activate/[\w=-]{{32,256}}/?', link.path, re.ASCII):
+            return None
+        params = parse_qs(link.query, keep_blank_values=True)
+        if params:
+            if set(params) != {'redirect'} or len(params['redirect']) != 1:
+                return None
+            path = params['redirect'][0]
+            if not path.startswith('/') or path.startswith('//'):
+                return None
+            target = parse_deck_posting(f'https://{origin.netloc}{path}')
+            if not target or target.board != posting.board:
+                return None
+        return value
     match = WORKDAY_PATH.fullmatch(link.path)
     if not match or not (link.query or match['ticket']):
         return None
@@ -138,7 +157,11 @@ class VerificationInbox:
 
         def extract(payload):
             sender, subject = headers(payload)
-            if not WORKDAY_SENDER.fullmatch(parseaddr(sender)[1]) or not WORKDAY_SUBJECT.search(subject):
+            address = parseaddr(sender)[1].casefold()
+            tenant = origin.hostname.split('.')[0]
+            if not (WORKDAY_SENDER.fullmatch(address) or address == f'{tenant}@otp.workday.com'):
+                return None
+            if not WORKDAY_SUBJECT.search(subject):
                 return None
             candidates = set()
             for text, hrefs in mail_parts(payload):
@@ -148,13 +171,13 @@ class VerificationInbox:
             return candidates.pop() if len(candidates) == 1 else None
 
         path = Path(link_file) if link_file else None
-        return self.wait(requested_at, '{from:myworkday.com from:myworkdayjobs.com from:workday.com}',
+        return self.wait(requested_at, '{from:myworkday.com from:myworkdayjobs.com from:workday.com from:otp.workday.com}',
                          extract, path, path.with_suffix('.waiting') if path else None,
-                         {'tenant_host': origin.hostname}, validate, 1200)
+                         {'tenant_host': origin.hostname}, validate, 1200, max_age=timedelta(hours=1))
 
-    def wait(self, requested_at, query, extract, path, marker, details, validate, handoff_timeout):
+    def wait(self, requested_at, query, extract, path, marker, details, validate, handoff_timeout, *, max_age=MAIL_MAX_AGE):
         """Poll both sources; return (value, fixed reason). File-only waits can outlast Gmail."""
-        since = max(requested_at, datetime.now(timezone.utc) - MAIL_MAX_AGE)
+        since = max(requested_at, datetime.now(timezone.utc) - max_age)
         start = monotonic()
         gmail_deadline, file_deadline = start + MAIL_TIMEOUT, start + handoff_timeout
         next_gmail, seen = start, set()
