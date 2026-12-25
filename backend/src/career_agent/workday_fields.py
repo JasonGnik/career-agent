@@ -145,6 +145,15 @@ def workday_eligibility(field, profile):
     elif label == ('will you now or in the future require the company to sponsor or support a visa, '
                    'work permit, or other work authorization'):
         choice = 'No, I do not require sponsorship or work authorization support'
+    elif sorted(normalize(o.label) for o in field.options) == ['no', 'yes']:
+        if label == 'are you legally authorized to work in the country in which you are applying':
+            choice = 'Yes'
+        elif re.fullmatch(r'(?:do|will) you now,? or (?:will you )?in the future,? '
+                          r'(?:require sponsorship for a work visa|need sponsorship to work in the country '
+                          r'in which you are applying)', label):
+            choice = 'No'
+        else:
+            return None
     else:
         return None
     if selected := _choice(field, choice):
@@ -181,6 +190,13 @@ def field_answer(f, answer, step, profile, cfg, facts, *, authorized=True):
                     and sorted(options) == ['no', 'yes']):
                 return standard(f.options[options.index('yes')].value, 'Work history includes a dated role.',
                                 'profile.experience')
+            consent = 'yes, i consent to the use of ai on this job application'
+            decline = 'no, i do not consent to the use of ai on this job application'
+            if ('your participation is entirely voluntary' in label and 'ai' in label
+                    and preferences.get('agree_acknowledgements') and preferences.get('draft_unverified')
+                    and sorted(options) == [decline, consent]):
+                return Answer(value=f.options[options.index(consent)].value, source='screening preference proposal',
+                              reason='Check whether to allow AI screening on this application.', needs_review=True)
             participate = 'i would like to participate'
             if ('hiredscore' in label and 'optional' in label and 'opt out' in label
                     and preferences.get('agree_acknowledgements') and preferences.get('draft_unverified')

@@ -41,3 +41,29 @@ def test_prior_work_experience_uses_a_dated_role_only():
     assert propose(*args, facts=facts).value == '1'
     assert not propose(*args).value
     assert not propose('Do you have prior work experience in finance?', args[1], facts=facts).value
+
+
+def test_application_country_directions_and_consent_do_not_generalize():
+    profile = dict(_posting_country='United States', _work_status='us_citizen',
+                   visa_sponsorship={'United States': False}, work_authorization={'United States': True})
+    questions = [
+        'Are you legally authorized to work in the country in which you are applying?',
+        'Will you now or in the future need sponsorship to work in the country in which you are applying?',
+        'Do you now, or will you in the future, require sponsorship for a work visa?',
+    ]
+    for question, expected in zip(questions, ['1', '0', '0']):
+        options = ['No', 'Yes']
+        answer = propose(question, options, profile=profile)
+        assert answer.value == expected and not answer.needs_review
+        for change in [dict(_posting_country='Canada'), dict(_work_status=None), dict(visa_sponsorship={})]:
+            assert not propose(question, options, profile=profile | change).value
+        assert not propose(question + ' Do you have clearance?', options, profile=profile).value
+        assert not propose(question, options + ['Other'], profile=profile).value
+
+    label = 'We use AI for screening. Your participation is entirely voluntary.'
+    options = ['No, I do not consent to the use of AI on this job application',
+               'Yes, I consent to the use of AI on this job application']
+    answer = propose(label, options)
+    assert answer.value == '1' and answer.needs_review
+    assert not propose(label, options, profile={}).value
+    assert not propose(label, ['Yes', 'No']).value
