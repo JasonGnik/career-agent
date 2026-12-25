@@ -260,3 +260,45 @@ def review_draft(field, profile, rows, today, category, *, company='') -> Answer
         return draft(value, 'Related experience suggests this answer. Check the scope and proficiency.', related[:2])
     if choices:
         return missing_experience(field, question, rows)
+
+
+def unanswered_prompt(field):
+    question = normalize(field.label)
+    if 'tax residenc' in normalize(field.description):
+        return 'Which country and state should we use for tax residency?'
+    if score := re.fullmatch(r'(act|gre|sat|gmat|lsat) score', question):
+        return f'Which {score[1].upper()} score or non-score option applies to you?'
+    if re.search(r'\b(?:visa|immigration) sponsorship\b', question):
+        return 'For the country where you’d work, do you need sponsorship now or later?'
+    if 'essential functions' in question:
+        return 'Can you do the duties listed for this role, with or without reasonable accommodations?'
+    if 'directorships' in question:
+        return 'Do you have an active board position or significant outside ownership?'
+    if 'aliases' in question:
+        return 'Which other names have you used, if any?'
+    if 'separated from a previous employer' in question:
+        return 'Have you left a job under any of the circumstances listed here?'
+    if 'advisor supportive' in question:
+        return 'Has your advisor confirmed support for this residency?'
+    if 'university you are currently attending' in question:
+        return 'Are you currently enrolled at a university in the requested country?'
+    if 'professional organizations' in question:
+        return 'Which listed organizations do you belong to, if any?'
+    if 'licenses and certifications' in question:
+        return 'Which listed licenses or certifications do you hold, if any?'
+    if 'language skill' in question:
+        return 'Which of these languages do you speak?'
+    if 'fluently' in question:
+        return 'Can you speak the requested language fluently?'
+    if 'sql' in question and 'proficiency' in question:
+        return 'Which option describes the queries you can write independently?'
+    if 'virology focus' in question:
+        return 'Which specialty matches your work, if any?'
+    if 'do not use ai' in question:
+        return 'The employer asks for your own words. What drew you to this role?'
+    if 'arbitration agreement' in question:
+        return 'Have you read the arbitration agreement and do you accept it?'
+    if 'knowingly withheld' in question or 'certification and consent' in question:
+        return 'After reading the terms, can you certify the statements above?'
+    if re.search(r'\bnda\b', question) and 'full name' in question:
+        return 'Do you agree to the NDA? Type your full name only if you do.'

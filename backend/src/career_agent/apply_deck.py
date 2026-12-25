@@ -23,7 +23,7 @@ from .finder.preferences import CLEARANCE_REQUIRED, mandatory
 from .ats_consent import policy_read_confirmation
 from .deck_written import work_sample, written_drafts, writing_sample
 from .answer_rules import CATALOG, category, disclosure_fallback, rule_answer, reusable_edit
-from .review_drafts import review_draft
+from .review_drafts import review_draft, unanswered_prompt
 from .profile_projection import project_application, usable
 from .answer_sheet import fact_sheet, form_questions
 from .application_judgment import eligibility_question, normalize
@@ -811,6 +811,12 @@ def complete_review(form, card, job, candidate, applied):
         resolve_follow_ups(form, answers, job=job, cfg=candidate[1] if candidate else None)
     if candidate:
         answers.update(written_drafts(form, job, answers, candidate))
+    for field in form.fields:
+        answer = answers[field.id]
+        if (field.required and field.type != 'hidden' and not answer.get('value')
+                and not field.alternative_group and not outside_applicant_section(field)
+                and not answer.get('source') and (prompt := unanswered_prompt(field))):
+            answer.update(needs_review=True, reason=prompt)
 
 
 def record_questions(db, scope, finder_id, prepared):
@@ -1954,7 +1960,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
             reconcile_employer(card)
         applied = bool(company_tags(history, card['job']['company'], job_id))
         if card['status'] in ('ready', 'needs_you', 'awaiting_answer') or (card['status'] == 'needs_manual' and eligible):
-            fingerprint = digest('applicant-prompts-v21', shared_inputs(), card, applied, eligible, assessments.get(job_id))
+            fingerprint = digest('applicant-prompts-v22', shared_inputs(), card, applied, eligible, assessments.get(job_id))
             if job_id in cached and cached[job_id]['fingerprint'] == fingerprint:
                 cards[index] = json.loads(cached[job_id]['payload'])
                 continue

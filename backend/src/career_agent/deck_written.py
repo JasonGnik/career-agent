@@ -274,6 +274,9 @@ def eligibility_draft(field, question, job):
     if (not field.required or field.type not in ('text', 'textarea')
             or prohibits_writing(job.get('description') or '', [field.label, field.description])):
         return
+    if re.match(r'do you require (?:any )?reasonable accommodations for (?:your |the )?interviews?\b', question):
+        return draft('Could you share the interview format and timing so I can confirm whether I’ll need accommodations?',
+                     'Add any specific interview arrangements you need.')
     topics = (
         (r'certification|pmp|credentials?', 'the certification requirements'),
         (r'citizen|nationality', 'the citizenship requirements'),
