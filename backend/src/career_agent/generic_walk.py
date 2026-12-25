@@ -72,7 +72,7 @@ def advance(frame, labels=()) -> str:
             .replace(/\s+/g, ' ').trim());
         const visible = el => el.checkVisibility({visibilityProperty: true}) && el.getClientRects().length;
         const buttons = [...document.querySelectorAll('button, input[type=button], input[type=submit], [role=button]')]
-            .filter(el => visible(el) && !el.disabled && el.type !== 'submit');
+            .filter(el => visible(el) && !el.disabled);
         if (buttons.some(el => /^(?:submit(?: (?:my |your |job )?application)?|apply(?: now| for this (?:job|position))?|send application)$/i.test(text(el))))
             return '';
         const allowed = new Set(labels.map(label => label.toLowerCase()));
@@ -84,7 +84,10 @@ def advance(frame, labels=()) -> str:
         });
         if (next.length !== 1) return '';
         const label = text(next[0]).replace(/\s*[→›»]$/, '');
+        const submitter = next[0].type === 'submit' && !next[0].getAttribute('onclick');
+        if (submitter) window.__careerSubmitOnce = true;
         next[0].click();
+        if (submitter) window.__careerSubmitOnce = false;
         return label;
     }""", list(labels))
     return clicked or ''
@@ -192,6 +195,8 @@ def walk(page, posting, profile, files, job, rows=(), *, today=None, model=None,
         if collect:
             collected.extend(field.model_copy(update={'id': card_id(index, field.id)}) for field in fields)
         if not _same_page(expected, fields, index):
+            if expected and index and not _expected(expected, index):
+                return done('needs_manual', 'The employer added questions. Review them before approving again.', text)
             return done('needs_manual', 'The employer changed the form. Prepare this card again.', text)
         form = _form(posting, frame, fields)
         if approved is None:

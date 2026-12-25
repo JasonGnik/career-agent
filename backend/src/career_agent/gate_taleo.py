@@ -265,5 +265,8 @@ def run(flow):
         flow.stop('Check the next step of your Starbucks candidate profile.')
     parse_resume(flow)
     check(flow)
+    from .generic_fields import extract_fields
+    if extract_fields(flow.page):
+        return flow.handoff_walk()
     from .taleo_steps import run_steps
     return run_steps(flow)

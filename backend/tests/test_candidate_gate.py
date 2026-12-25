@@ -44,6 +44,48 @@ def test_never_reregister_a_reserved_identity(tmp_path, monkeypatch):
     assert json.loads(ledger.read_text()) == dict(site=posting.host, email=EMAIL, password_file=str(account.path))
 
 
+def test_gate_handoff_asks_the_walker_and_returns_drafts(monkeypatch, tmp_path):
+    from career_agent import generic_walk
+    from career_agent.ats_schema import FormField
+    from career_agent.deck_offline import seed
+    from career_agent.finder.backlog import Backlog
+    from career_agent.store import Store
+
+    monkeypatch.setenv('CAREER_CANDIDATE_DRAFT_ONLY', '1')
+    monkeypatch.setattr(account_gate, 'adapter', lambda _: object())
+    store = Store(tmp_path / 'deck-offline')
+    scope = 'local-candidate'
+    Backlog(store, scope)
+    seed(store, scope)
+    form = account_gate.prepare(POSTING)
+    card = dict(files={}, hashes={}, job=dict(title='Operations', company='Example', url=JOB),
+                answers={account_gate.EMAIL: dict(value=EMAIL)})
+    flow = account_gate.Wizard(store, scope, card, form, None, lambda *args: None)
+    flow.page = type('Page', (), {'url': JOB, 'goto': lambda *args, **kwargs: None})()
+    monkeypatch.setattr(flow, 'challenge', lambda: None)
+    field = FormField(id='0:generic_0', name='email', label='Email', type='email', raw_type='email', required=True)
+    monkeypatch.setattr(generic_walk, 'walk', lambda *args, **kwargs: dict(
+        status='review', reason='Reached the review page. Nothing was sent.', fields=[field], pages=[],
+        submit_clicked=False))
+    with pytest.raises(account_gate.Handoff, match='Review the drafted answers'):
+        flow.handoff_walk()
+    assert flow.gaps['status'] == 'needs_you'
+    assert flow.gaps['answers']['0:generic_0']['value'] == EMAIL
+    assert account_gate.is_gate(form.model_validate(flow.gaps['form']))
+    seen = []
+
+    def approved_walk(*args, **kwargs):
+        seen.append(kwargs.get('approved') is not None)
+        return dict(status='review', reason='Reached the review page. Nothing was sent.',
+                    fields=[], pages=[dict(readback=[])], submit_clicked=False)
+
+    monkeypatch.setattr(generic_walk, 'walk', approved_walk)
+    flow.card = dict(card, answers=flow.gaps['answers'], form=flow.gaps['form'])
+    flow.form = form.model_validate(flow.gaps['form'])
+    flow.handoff_walk()
+    assert seen == [True] and flow.finished
+
+
 def test_unsupported_list_returns_to_card_and_keeps_matching_edit(monkeypatch, tmp_path):
     from career_agent.ats_schema import FormField, Option
     from career_agent.deck_offline import seed

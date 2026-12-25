@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import Error, TimeoutError
 
-from .generic_fields import submit_button
+from .generic_fields import extract_fields, submit_button
 from .verification_inbox import headers, mail_parts
 
 
@@ -208,6 +208,8 @@ def run(flow):
                 checked = True
                 deadline = monotonic() + 20
         elif not at_email:
+            if extract_fields(frame):
+                return flow.handoff_walk()
             if step == 'section/1' and flow.posting.host == CAREERS:
                 # The pager mounts before the candidate fields. Wait for the
                 # address to hydrate before trusting either schema or values.

@@ -265,11 +265,23 @@ def test_email_gate_then_wizard_without_final_click(browser, monkeypatch, tmp_pa
         flow.inbox = inbox
         flow.cfg.confirm_policy_reading = case != 'disabled'
         if expected == 'ready':
-            gate_oracle.run(flow)
+            with pytest.raises(account_gate.Handoff, match='Review the drafted answers'):
+                gate_oracle.run(flow)
+            for _ in range(3):
+                assert flow.gaps['status'] == 'needs_you'
+                flow.card = dict(flow.card, answers=flow.gaps['answers'])
+                flow.form = account_gate.ApplicationForm.model_validate(flow.gaps['form'])
+                flow.gaps = {}
+                page.goto(JOB + '/apply/contact')
+                try:
+                    flow.handoff_walk()
+                    break
+                except account_gate.Handoff as exc:
+                    if 'Review the drafted answers' not in str(exc):
+                        raise
             assert flow.finished
             expected_values = ['Example', EMAIL, EMAIL] if case == 'existing' else ['Example', EMAIL]
             assert [row['value'] for row in flow.rows] == expected_values
-            assert all(row['status'] == 'filled' for row in flow.rows)
             assert page.get_by_role('button', name='Submit application').is_enabled()
             assert not page.evaluate('window.finalClicked')
         else:

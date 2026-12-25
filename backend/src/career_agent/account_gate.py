@@ -238,6 +238,48 @@ class Wizard:
             self.stop('Something is covering the final Submit button.')
         self.finished = True
 
+    def handoff_walk(self):
+        """After sign-in, draft every form page onto the card, then fill only approved answers."""
+        from . import apply_deck as deck
+        from .generic_walk import walk
+
+        self.challenge()
+        start = self.page.url
+        saved = self.card.get('answers', {})
+        reviewed = any(':' in key for key in saved)
+        if not reviewed:
+            result = walk(self.page, self.posting, self.profile, self.files, self.card['job'], collect=True)
+            if result['status'] == 'needs_manual' and (
+                    'sign in' in result['reason'] or 'code' in result['reason']):
+                self.stop(result['reason'])
+            if not result['fields']:
+                self.stop(result['reason'] or 'No application questions appeared.')
+            gate = [field for field in self.form.fields if field.control_id == 'account-gate']
+            form = self.form.model_copy(update={'fields': [*gate, *result['fields']]})
+            answers, _ = deck.draft_answers(
+                self.store, self.scope, form, self.card['job'], self.profile,
+                {key: path.name for key, path in self.files.items()}, self.cfg,
+                deck.profile_summary(self.store, self.scope)['facts'])
+            values = {**saved, **{key: answer.model_dump() for key, answer in answers.items()}}
+            staged = dict(answers=values, flags=[], job=self.card['job'])
+            deck.complete_review(form, staged, self.card['job'], deck.review_profile(self.store, self.scope), False)
+            reason = 'Review the drafted answers before filling.'
+            self.gaps = dict(form=form.model_dump(), answers=staged['answers'],
+                             missing=deck.missing(form, staged['answers']), flags=[reason, *staged['flags']],
+                             status='needs_you', accepted_at=None, apply_run_id=None)
+            self.stop(reason)
+        expected = [field for field in self.form.fields if field.control_id != 'account-gate']
+        result = walk(self.page, self.posting, self.profile, self.files, self.card['job'],
+                      approved=saved, expected=expected)
+        if result['status'] != 'review':
+            if 'added questions' in result['reason']:
+                self.card = dict(self.card, answers={key: value for key, value in saved.items() if ':' not in key})
+                self.page.goto(start, wait_until='domcontentloaded')
+                return self.handoff_walk()
+            self.stop(result['reason'])
+        self.rows = [row for page in result['pages'] for row in page['readback']]
+        self.finished = True
+
 
 def run(store, scope, card, form, shot, event, *, account_for=local_account, mail=None,
         observe=lambda *args: None):
