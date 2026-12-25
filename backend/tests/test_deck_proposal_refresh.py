@@ -2,7 +2,7 @@ import pytest
 
 from career_agent.apply_deck import deck, decide
 from career_agent.ats_drafting import Answer
-from test_deck_sensitive_review import SCOPE, URL, field, prepare, review, store
+from test_deck_sensitive_review import ASHBY, SCOPE, URL, field, prepare, review, store
 
 
 LEVEL = field('Security clearance', 'multi_select', options=[
@@ -69,7 +69,8 @@ def test_reprepare_keeps_current_cited_prose_only_while_its_inputs_match(store):
     fact = dict(id='one', quote='Helped new customers schedule their first call.')
     draft = Answer(value='I helped new customers schedule their first call.', source='model draft',
                    evidence=[fact], needs_review=True)
-    prepare(store, URL, story, answers={story.id: draft})
+    story.control_id = '00000000-0000-0000-0000-000000000001_question'
+    prepare(store, ASHBY, story, answers={story.id: draft})
     card = store.get(SCOPE, 'apply_card', 'finder-1')
     card['answer_draft_version'] = ANSWER_DRAFT_VERSION
     card['job']['description'] = 'Help customers get started.'
@@ -81,6 +82,9 @@ def test_reprepare_keeps_current_cited_prose_only_while_its_inputs_match(store):
         return answers[story.id]['value']
 
     assert refreshed() == draft.value
+    new_id = '00000000-0000-0000-0000-000000000002_question'
+    assert refreshed(story.model_copy(update={'control_id': new_id})) == draft.value
+    assert refreshed(story.model_copy(update={'control_id': 'different'})) is None
     assert refreshed(facts=[]) is None
     assert refreshed(facts=[dict(fact, quote='Changed')]) is None
     assert refreshed(story.model_copy(update={'description': 'Do not use AI.'})) is None

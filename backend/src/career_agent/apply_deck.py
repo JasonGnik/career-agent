@@ -925,7 +925,7 @@ def restore_preparation(card, form, answers, files, hashes, facts=()):
             if not i or not index or old.fields[index - 1] != form.fields[i - 1]:
                 continue
         if saved['source'] != 'job_answer':
-            if (field == previous and not answers[field.id].get('value') and saved.get('value')
+            if (not answers[field.id].get('value') and saved.get('value')
                     and reusable_narrative(card, field, saved, facts)):
                 answers[field.id] = saved
             continue
