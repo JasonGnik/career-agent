@@ -114,6 +114,7 @@ def send_credentials(page, guard, account, creating):
 
 def authenticate(page, guard, account, event, *, draft_only=False, inbox=None):
     verifying = False
+    activation_attempted = False
     login_url = None
     state = auth_state(page)
     create_hosts = {host.strip().casefold() for host in os.getenv('CAREER_WORKDAY_CREATE_HOSTS', '').split(',')}
@@ -128,6 +129,8 @@ def authenticate(page, guard, account, event, *, draft_only=False, inbox=None):
             continue
         status = account.status()
         if state == 'verify':
+            if activation_attempted:
+                raise ValueError('Workday still requires email verification after activation. The link may have expired.')
             if not verifying:
                 if status:
                     account.mark('needs_email_verification')
@@ -141,12 +144,11 @@ def authenticate(page, guard, account, event, *, draft_only=False, inbox=None):
                     if link:
                         # Visiting the link can replace this tab. Resume the same approved posting
                         # in the same context, and confirm verification by signing in successfully.
-                        opened = guard.open_verification(link)
-                        page.goto(login_url or guard.origin.geturl(), wait_until='domcontentloaded')
+                        activation_attempted = True
+                        guard.open_verification(link)
+                        page.goto(guard.origin.geturl(), wait_until='domcontentloaded')
                         state = auth_state(page)
-                        if opened:
-                            continue
-                        reason = 'Workday did not accept the verification link.'
+                        continue
                     if link_file:
                         raise ValueError(f'Workday needs email verification. {reason} Verify your email before retrying.')
                     event('needs_email_verification', reason=reason)

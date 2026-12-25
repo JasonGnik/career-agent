@@ -580,6 +580,32 @@ def test_legacy_failed_dry_run_can_prepare_but_not_a_live_attempt():
     assert not apply_deck.legacy_workday_draft({**card, 'authorized_submit':True})
 
 
+def test_rejected_activation_stops_after_one_sign_in(store):
+    from types import SimpleNamespace
+    from playwright.sync_api import sync_playwright
+    from career_agent import deck_workday
+    from career_agent.ats_schema import ApplicationForm
+    from career_agent.workday_guard import WorkdayGuard
+
+    account = WorkdayAccount(store.app_path.parent, HOST, 'fixture@example.invalid')
+    form = ApplicationForm.model_validate(
+        prepare(store, offline=False, transport=httpx.MockTransport(workday_offline.posting_response))['form'])
+    fixture = Path(__file__).parent / 'fixtures/workday/auth.html'
+    with local_wizard('email', html=fixture.read_text()) as (url, requests), sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        context = browser.new_context()
+        page = context.new_page()
+        guard = WorkdayGuard(context, page, form.model_copy(update={'apply_url': url}), allow_finalize=False)
+        link = urljoin(url, '/en-US/Careers/verifyEmail?ticket=expired')
+        inbox = SimpleNamespace(workday=lambda *a, **kw: (link, ''))
+        page.goto(url)
+        with pytest.raises(ValueError, match='still requires email verification'):
+            deck_workday.open_wizard(page, guard, account, lambda note: None, inbox=inbox)
+        assert [path.rsplit('/', 1)[-1] for method, path in requests if method == 'POST'] == ['register', 'login']
+        assert account.status() == 'needs_email_verification'
+        browser.close()
+
+
 def test_workday_account_reads_utf8(tmp_path):
     account = WorkdayAccount(tmp_path, HOST, 'rené@example.invalid')
     records = {HOST: dict(email=account.email, status='signed_in')}
