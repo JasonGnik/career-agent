@@ -643,6 +643,9 @@ def application(flow, job):
     check_application(flow, job)
     if flow.account and flow.account.status() != 'signed_in':
         flow.account.mark('signed_in')
+    from .generic_fields import extract_fields
+    if extract_fields(page):
+        return flow.handoff_walk()
     if final.is_visible():
         if final.inner_text().strip() != 'Apply':
             flow.stop('Check the final action shown by this employer.')

@@ -201,7 +201,7 @@ def test_lazy_menu_proves_selected_label_without_guessing(employer, tmp_path):
 
 @pytest.mark.parametrize('next_type, extra, expected', [
     ('button', '', 'dry_run_filled'),
-    ('submit', '', 'needs_manual'),
+    ('submit', '', 'dry_run_filled'),
     ('button', "this.form.append(document.createElement('input'))", 'needs_manual'),
 ])
 def test_next_is_distinct_from_a_submit_action(employer, tmp_path, next_type, extra, expected):

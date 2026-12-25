@@ -78,7 +78,13 @@ def test_job_frame_follows_only_its_entry_and_stops_before_submission(browser, d
         context.route('**/*', serve)
         page = context.new_page()
         page.goto(JOB)
-        flow = SimpleNamespace(page=page, posting=POSTING, challenge=check, stop=stop, fill=fill, finish=finish)
+        def handoff_walk():
+            frame = page.frames[-1] if page.frames[-1] != page.main_frame else page.main_frame
+            fill(frame, 'Application')
+            return finish(frame)
+
+        flow = SimpleNamespace(page=page, posting=POSTING, challenge=check, stop=stop, fill=fill,
+                               finish=finish, handoff_walk=handoff_walk)
         if expected == 'ready':
             assert gate_icims.run(flow) == expected
         else:

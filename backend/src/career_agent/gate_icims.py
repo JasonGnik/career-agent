@@ -62,8 +62,7 @@ def run(flow):
         if current in ('candidate', 'profile', 'questions') and frame.locator('form:visible').count():
             return flow.stop('iCIMS needs another step in the employer portal before final review.')
         if current in ('application', 'review', 'job') and submit_button(frame):
-            flow.fill(frame, 'Application')
-            return flow.finish(frame)
+            return flow.handoff_walk()
         if current == 'job' and not opened:
             links = frame.get_by_role('link', name=ENTRY).evaluate_all('links => links.map(link => link.href)')
             targets = {url for url in links if url and step(url, posting) in ('login', 'application', 'candidate')}
