@@ -49,7 +49,7 @@ TRAINING = re.compile(r'\b(?:intern(?:ship)?|summer|part.time)\b', re.I)
 
 def tenure(field, rows, today):
     question = normalize(field.label)
-    minimum = re.search(r'\b(\d{1,3}|one|two|three|four|five)\+? years?\b', question)
+    minimum = re.search(r'\b(\d{1,3}|one|two|three|four|five)(?:\+| or more)? years?\b', question)
     focus = terms(question) - {'graduate', 'postgraduate', 'one', 'two', 'three', 'four', 'five', 'relevant', 'minimum'}
     general = re.fullmatch(
         r'how many years (?:of )?(?:relevant,? )?(?:post[ -]college )?(?:work )?experience do you have'
@@ -60,6 +60,19 @@ def tenure(field, rows, today):
     startup = 'startup' in focus
     roles = {row['key'].split('.')[1] for row in rows if row['key'].startswith('experience.')
              and (not focus or focus <= terms(row['value']) or startup and STARTUP.search(row['value']))}
+    leadership = re.fullmatch(
+        r'do you have (?:at least )?(?:\d+|one|two|three|four|five)(?:\+| or more)? years? of '
+        r'(?:experience (?:managing(?:, mentoring,? or developing)? (?:team members|people|teams)|'
+        r'leading teams)|people management experience)(,? with a track record of creating clarity and accountability)?\??',
+        question)
+    duties = []
+    if leadership:
+        duties = [r for r in rows if r['key'].startswith('experience.') and '.bullet.' in r['key']
+                  and re.search(r'\b(?:led|directed|managed|supervised|mentored)\b[^.]{0,54}\b'
+                                r'(?:team|teams|staff|employees|direct reports)\b', r['value'], re.I)
+                  and (not leadership[1] or re.search(r'\b(?:assigned|delegated|set priorities|accountability)\b',
+                                                      r['value'], re.I))]
+        roles = {r['key'].split('.')[1] for r in duties}
     if general or re.search(r'full.time|post.graduat', question):
         roles -= {row['key'].split('.')[1] for row in rows if row['key'].endswith('.title')
                   and TRAINING.search(row['value'])}
@@ -78,6 +91,9 @@ def tenure(field, rows, today):
     if general:
         reason = (f'I counted {years} full years across dated roles, excluding internships and overlapping months. '
                   'Check which responsibilities match this role.')
+    if leadership:
+        reason = (f'Full years in roles documenting team leadership: {years}. '
+                  'Check how long you managed people within those roles.')
     if minimum:
         number = minimum[1]
         threshold = int(number) if number.isdigit() else ('zero', 'one', 'two', 'three', 'four', 'five').index(number)
@@ -85,7 +101,7 @@ def tenure(field, rows, today):
     else:
         label = next((o.label for o in field.options if includes_years(normalize(o.label), years)), str(years))
     if value := _choice(field, label):
-        return draft(value, reason, [r for r in related if r['key'].endswith(('.title', '.start', '.end'))])
+        return draft(value, reason, duties + [r for r in related if r['key'].endswith(('.title', '.start', '.end'))])
 
 
 def experience_choice(field, question, rows):
