@@ -183,6 +183,9 @@ def wait_for_captcha(page, result, event):
 
 def code_inputs(page):
     """The emailed security-code boxes: inputs grouped under the 'Security code' label."""
+    single = page.locator('input[autocomplete="one-time-code"]:visible:not([maxlength="1"])')
+    if single.count():
+        return single
     return page.locator('xpath=//*[normalize-space(text())="Security code"]'
                         '/ancestor::*[count(.//input)>=6][1]//input[not(@type="hidden")]').filter(visible=True)
 
@@ -470,13 +473,20 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                             result.update(status='verification_pending', reason=EMAIL_VERIFICATION_REASON)
                             if automatic:
                                 break
-                            # Greenhouse emailed a one-time code. Wait for it once, enter it, resubmit once.
                             result['security_code'] = 'requested'
                             root = data_dir if data_dir is not None else screenshot.parent.parent
-                            code, reason = VerificationInbox(root, event=event).greenhouse(
+
+                            def pending():
+                                return submit_enabled() and not page.is_closed() and code_inputs(page).count() in (1, 8)
+
+                            inbox = VerificationInbox(root, event=event, active=pending)
+                            code, reason = inbox.greenhouse(
                                 company, dispatched_at, code_file=os.getenv('CAREER_SECURITY_CODE_FILE'))
                             if not code:
                                 result['reason'] = f'{EMAIL_VERIFICATION_REASON} {reason}'
+                                break
+                            if not pending():
+                                result['reason'] = 'Verification stopped before code entry.'
                                 break
                             try:
                                 enter_code(page, code)

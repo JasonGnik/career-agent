@@ -137,7 +137,8 @@ def headers(payload):
 
 
 class VerificationInbox:
-    def __init__(self, data_dir, *, tools=None, event=None):
+    def __init__(self, data_dir, *, tools=None, event=None, active=None):
+        self.active = active
         self.event = event
         self.tools = tools if tools is not None else GoogleTools(data_dir)
 
@@ -179,7 +180,8 @@ class VerificationInbox:
         """Poll both sources; return (value, fixed reason). File-only waits can outlast Gmail."""
         since = max(requested_at, datetime.now(timezone.utc) - max_age)
         start = monotonic()
-        gmail_deadline, file_deadline = start + MAIL_TIMEOUT, start + handoff_timeout
+        gmail_deadline = float('inf') if self.active else start + MAIL_TIMEOUT
+        file_deadline = start + handoff_timeout
         next_gmail, seen = start, set()
         api = None
         attempt = 0
@@ -194,6 +196,9 @@ class VerificationInbox:
 
         with waiting_file(path, marker, {**details, 'requested_at': requested_at.isoformat()}) as read:
             while (read and monotonic() < file_deadline) or monotonic() < gmail_deadline:
+                if self.active and not self.active():
+                    record('stopped')
+                    return None, 'The verification challenge is no longer active.'
                 if read and (value := read(validate)):
                     record('handoff')
                     return value, ''
@@ -203,7 +208,8 @@ class VerificationInbox:
                     try:
                         if api is None:
                             api = self.tools.messages()
-                        value = gmail_value(api, query, since, extract, seen, gmail_deadline, counts)
+                        deadline = min(gmail_deadline, monotonic() + MAIL_TIMEOUT)
+                        value = gmail_value(api, query, since, extract, seen, deadline, counts)
                     except FileNotFoundError:
                         record('disconnected')
                         reason = 'Gmail is not connected.'
@@ -217,7 +223,7 @@ class VerificationInbox:
                         if value:
                             return value, ''
                         reason = ('The Gmail verification lookup failed.' if counts['errors'] else expired)
-                    next_gmail = monotonic() + POLL_INTERVAL
+                    next_gmail = monotonic() + (POLL_INTERVAL if monotonic() - start < MAIL_TIMEOUT else 15)
                 sleep(0.5)
         if path:
             reason += (' No valid verification value arrived through the file handoff.' if read else

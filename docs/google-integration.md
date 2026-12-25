@@ -39,8 +39,14 @@ attachment downloads or sending tools are exposed.
 During an approved application, the verification inbox checks for a recent Greenhouse
 code from the expected sender and subject, or a Workday verification email with a
 link on the exact tenant origin. Messages and verification values are not stored in
-application history. If Gmail cannot supply a match, the browser keeps the normal
-manual verification behavior. `CAREER_SECURITY_CODE_FILE` enables the Greenhouse
+application history. Each Gmail check records its attempt, elapsed time, outcome
+and message counts as a `verification_poll` run event.
+
+Greenhouse keeps checking Gmail while the approved challenge is visible and
+submission stays enabled. Close the challenge or disable submission to stop.
+Other live fills that share the Chromium profile wait for that session to end.
+Preparation can continue. Workday checks Gmail for five minutes, then allows
+manual verification. `CAREER_SECURITY_CODE_FILE` enables the Greenhouse
 file handoff. Set `CAREER_WORKDAY_LINK_FILE` to enable a twenty-minute Workday handoff;
 for `workday-link.txt`, wait for `workday-link.waiting` before delivering the link.
 Only the waiting marker contains the request time and tenant host. The reply file is
