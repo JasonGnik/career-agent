@@ -214,7 +214,12 @@ def run(flow):
             button = page.locator(NEXT).filter(has_text=re.compile(r'^\s*Next\s*$', re.I))
             if step not in seen and button.count() == 1 and not re.search('submit|review|final', step, re.I):
                 seen.add(step)
-                flow.fill(frame, f'Oracle application step {len(seen)}')
+                if (flow.posting.host == CAREERS and step == 'section/1'
+                        and page.locator('input[id^=lastName-]:visible').count()):
+                    from .oracle_contact import contact
+                    contact(flow)
+                else:
+                    flow.fill(frame, f'Oracle application step {len(seen)}')
                 flow.challenge()
                 if page.url == url and not submit_button(frame) and button.count() == 1:
                     button.click(timeout=10000)
