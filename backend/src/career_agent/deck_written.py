@@ -2,7 +2,7 @@
 import re
 
 from .application_judgment import eligibility_question, normalize
-from .ats_drafting import outside_applicant_section
+from .ats_drafting import outside_applicant_section, residence_conflict
 from .ats_education import ashby_education_part
 from .claim_checker import sentence_texts
 from .deck_writing import prohibits_writing
@@ -10,6 +10,25 @@ from .intake_claims import valid_value
 from .posting_guard import clean_posting
 from .review_drafts import draft, terms
 from .review_examples import examples, role_interest
+
+
+def logistics(question, profile, job):
+    if 'seniority' in question:
+        title = profile.get('current_title') or ''
+        if 'for this role' in question:
+            title = job.get('title') or title
+        level = re.search(r'\b(?:entry[ -]level|junior|mid[ -]level|senior|staff|principal|lead)\b', title, re.I)
+        if level:
+            return draft(level[0], f'Proposed from the title “{title}”. Confirm your level for this role.')
+    if re.fullmatch(r'(?:please (?:indicate|provide) )?your current location \(city, state(?:/province)?, '
+                    r'(?:and )?country\) where you will be working from in this role\.?', question):
+        parts = ('city', 'state', 'country')
+        if all(profile.get(k) for k in parts) and not residence_conflict(parts, profile):
+            return draft(', '.join(profile[k] for k in parts), 'Confirm that you’ll work from your current home.')
+    if re.fullmatch(r'when are you available to start and end (?:the|this) (?:residency|internship|placement)\??',
+                    question) and (start := profile.get('start_date')):
+        return draft(f'I could start as early as {start}. I’m open to discussing the end date.',
+                     'Check your start date and add an end date if you have one.')
 
 
 def selected_labels(parent, value):
@@ -24,6 +43,9 @@ def follow_up(question, parent, value, required, evidence):
     context = normalize(parent.label)
     if re.search(r'\b(?:hear|learn|find|source)\b', context) and re.search(
             r'\b(?:details?|specify|elaborate|selected above)\b', question):
+        if (re.search(r'if you selected (?:a )?referral or other\b.*otherwise (?:type|enter) ["“]?n/a', question)
+                and not any(re.search(r'\b(?:referral|other)\b', normalize(option)) for option in selected)):
+            return draft('N/A', 'The source above is neither a referral nor Other.')
         boards = []
         for option in selected:
             if 'job board' in normalize(option) and 'linkedin' not in normalize(option):
@@ -50,7 +72,31 @@ def follow_up(question, parent, value, required, evidence):
                 return draft(text, 'Check the example against the previous answer.', [fact])
 
 
+def product_improvement(question, job, work):
+    if not re.search(r'\b(?:improve|change)\b', question) or not re.search(
+            r'\b(?:our (?:products?|approach)|pick (?:one|a) product)\b', question):
+        return
+    posting, flagged = clean_posting(job.get('description') or '')
+    if flagged:
+        return
+    name = re.search(r'\b(?:build|develop|offer)(?: and support)? ((?:[A-Z][\w-]* ){0,3}[A-Z][\w-]+)[,.]', posting)
+    platform = re.search(r'\b([A-Za-z-]{3,24} (?:platform|application|dashboard))\b', posting)
+    if not name and not platform:
+        return
+    product = name[1] if name else f'the {platform[1]}'
+    for text, source in work:
+        first = next(sentence_texts(text), '')
+        if terms(first) & {'ticket', 'dashboard', 'tracking', 'issue'}:
+            return draft(f'I’d try a “what changed since my last visit” view in {product}. {first} '
+                         'I’d show the changes that need a decision first. I’d ask returning users to '
+                         'find the next thing they need to do and compare both how long it takes and '
+                         'how often they miss something important.',
+                         'Check the proposed change against the product today.', [source])
+
+
 def story(question, job, work, rows):
+    if idea := product_improvement(question, job, work):
+        return idea
     focus = terms(question.split('?')[0]) - {
         'organization', 'team', 'capacity', 'level', 'hand', 'specific', 'working', 'system', 'integration',
         'detail', 'briefly', 'provide', 'example', 'project', 'management', 'below', 'short', 'direct'}
@@ -58,12 +104,17 @@ def story(question, job, work, rows):
         focus.add('management')
     role = terms(job.get('title') or '')
     topics = terms(job.get('description') or '')
-    if 'built' in focus and 'agent' in focus:
-        work = [item for item in work if re.search(r'\b(?:built|created|trained|implemented|developed)\b', item[0], re.I)]
+    if 'agent' in focus:
+        work = [item for item in work if 'agent' in terms(item[0]) and (
+            'built' not in focus or re.search(r'\b(?:built|created|trained|implemented|developed)\b', item[0], re.I))]
     if 'agentic' in focus or 'eval' in focus:
         focus.update({'agent', 'ai'})
     if 'atlassian' in focus:
         focus.update({'jira', 'confluence'})
+    if 'submittals' in question:
+        focus.update({'vendor', 'contractor', 'contract'})
+    if 'matter to you' in question or 'customer facing' in question:
+        focus.update({'clinical', 'hospital', 'customer', 'client', 'staff'})
     if 'disliked' in question or 'least like' in question:
         current = {r['key'].removesuffix('.end') for r in rows if r['key'].endswith('.end')
                    and normalize(r['value']) in ('present', 'current', 'now', 'ongoing')}
@@ -90,6 +141,35 @@ def story(question, job, work, rows):
     def example(value):
         return draft(value, reason, [fact] if first and first in value else [])
 
+    dataset = re.match(r'which ([a-z-]+) data have you (?:personally )?analy[sz]ed\b', question)
+    if dataset and first:
+        topic = dataset[1]
+        if topic in words:
+            return example(text)
+        if not any(topic in terms(r['value']) for r in rows if isinstance(r['value'], str)):
+            return draft(f'I don’t have any {topic} data analysis to list.',
+                         'I didn’t find this type of analysis in your work history. Add any examples I missed.')
+    sector = re.search(r'\b(?:in|within) the ([a-z-]+) sector\b', question)
+    if sector and first and sector[1] not in words:
+        return example(f'The closest example I can share is from outside the {sector[1]} sector. {first}')
+    if 'drawings' in question and 'submittals' in question and words & {'vendor', 'contractor', 'contract'}:
+        return example(f'{first} For a contractor submittal, I’d check the drawing revision and scope, '
+                       'flag conflicts for the design team, and track each open question through approval.')
+    if 'matter to you' in question and first and words & {'hospital', 'clinical'}:
+        return example(f'{first} When someone needs help, a missed handoff can mean telling their story '
+                       f'all over again. At {job["company"]}, I’d like to make it easier for staff to see '
+                       'what’s already been done and who’s taking the next step.')
+    if 'customer facing' in question and first:
+        return example(f'{first} What excites me is being able to ask a customer to show me where '
+                       'they got stuck and then go back to that same person to see if the fix helped.')
+    if 'agent' in focus and 'agent' in words:
+        if 'reverse' in focus:
+            return example(f'{first} If I did it again, I’d start by collecting the cases where two people '
+                           'disagree on the right answer. Those are the ones I’d want the agent to flag for review.')
+        if 'framework' in focus and 'production' in focus and not words & {'framework', 'library', 'production'}:
+            return example(f'I don’t have a production framework to name. {first}')
+        if 'shipped' in focus and 'production' in focus and 'production' not in words:
+            return example(f'{first} That’s the closest example I can give. I can’t claim a production rollout.')
     if 'disliked' in question or 'least like' in question:
         if {'record', 'email', 'campaign'} <= words:
             reflection = ('I liked making it easier for the team to reach the right people. '
@@ -171,19 +251,14 @@ def written_drafts(form, job, answers, candidate):
         q = normalize(field.label)
         if re.search(r'\b(?:postal code|post ?code|zip(?: code)?|(?:start|end|graduation) (?:date )?(?:month|year))\b', q):
             continue
-        proposed = None
-        if parent and parent.section == field.section:
+        proposed = logistics(q, profile, job) if field.type != 'number' else None
+        if not proposed and parent and parent.section == field.section:
             proposed = follow_up(q, parent, result.get(parent.id, answers[parent.id]).get('value'),
                                  field.required, evidence)
         if not proposed:
             if q.startswith('if ') and not field.required:
                 continue
-            if 'seniority' in q:
-                title = profile.get('current_title') or ''
-                level = re.search(r'\b(?:junior|mid[ -]level|senior|staff|principal|lead)\b', title, re.I)
-                if level:
-                    proposed = draft(level[0], 'Check the level against the responsibilities of this role.')
-            elif field.type == 'number':
+            if field.type == 'number':
                 continue
             elif prohibits_writing(job.get('description') or '', [field.label, field.description]):
                 continue

@@ -1,0 +1,68 @@
+from types import SimpleNamespace
+
+from career_agent.review_examples import interest
+from career_agent.deck_written import written_drafts
+from test_deck_written import field, profile
+
+
+def answer(prompt, candidate, **posting):
+    form = SimpleNamespace(fields=[field('q', prompt)])
+    job = {'company': 'Example', **posting}
+    result = written_drafts(form, job, {'q': {}}, candidate)
+    if result:
+        assert result['q']['needs_review']
+        return result['q']['value']
+
+
+def test_only_propose_locations_and_dates_that_are_on_file():
+    candidate = profile('Managed operations at a local store.', 'Analyst')
+    work = 'Your current location (city, state, and country) where you will be working from in this role'
+    dates = 'When are you available to start and end this internship?'
+    assert answer(work, candidate) is None
+    assert answer(dates, candidate) is None
+    candidate[0].update(start_date='2028-02-01', city='Salem', state='OR', country='United States')
+    assert answer(work, candidate) == 'Salem, OR, United States'
+    assert '2028-02-01' in answer(dates, candidate)
+    assert answer('What is your seniority level for this role?', candidate, title='Junior Analyst') == 'Junior'
+
+
+def test_technical_examples_distinguish_training_from_production():
+    candidate = profile('Trained a support agent to identify duplicate invoices.', 'Engineer')
+    prompt = 'Describe the last agent you shipped to production.'
+    assert 'can’t claim a production rollout' in answer(prompt, candidate)
+    assert 'duplicate invoices' in answer('What decision about an agent would you reverse?', candidate)
+    assert 'production framework' in answer('Which agent frameworks have you used in production?', candidate)
+    assert answer('Describe the agent you built. Do not use AI.', candidate) is None
+    assert answer('Describe your agent certification.', candidate) is None
+
+
+def test_sector_questions_use_relevant_experience_or_explain_the_gap():
+    candidate = profile('Led project planning across three hospitals.', 'Coordinator')
+    assert 'outside the defense sector' in answer('Describe your work in the defense sector.', candidate)
+    assert 'hospitals' in answer('What experience makes this mission matter to you?', candidate)
+    buyer = profile('Managed contracts for a regional utility.', 'Buyer')
+    assert 'regional utility' in answer('Have you reviewed drawings and contractor submittals?', buyer)
+    prompt = 'Which assay data have you analyzed?'
+    assert 'don’t have' in answer(prompt, candidate)
+    specialist = profile('Analyzed patient assay data for a longitudinal study.', 'Scientist')
+    assert 'longitudinal study' in answer(prompt, specialist)
+
+
+def test_product_improvement_is_a_proposal_based_on_the_posting():
+    candidate = profile('Designed dashboards for the service team.', 'Engineer')
+    prompt = 'Pick one product to improve. What would you change?'
+    assert 'research platform' in answer(prompt, candidate, description='We build a research platform.')
+    assert 'Bright Studio' in answer(prompt, candidate, description='We build Bright Studio, a graphics editor.')
+    assert answer(prompt, candidate, description='No product named.') is None
+
+
+def test_research_finding_is_not_a_job_duty():
+    assert interest('Research shows that some groups hesitate.', 'Example', 'I organized groups.') is None
+
+
+def test_source_details_respect_conditional_instructions():
+    from career_agent.deck_written import follow_up
+    prompt = 'if you selected referral or other, please specify here otherwise type "n/a"'
+    parent = SimpleNamespace(label='How did you hear about us?', options=[])
+    assert follow_up(prompt, parent, 'LinkedIn', True, {}).value == 'N/A'
+    assert follow_up('Please specify', parent, 'LinkedIn', True, {}).value == 'LinkedIn job posting'
