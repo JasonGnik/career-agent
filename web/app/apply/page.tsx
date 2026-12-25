@@ -255,6 +255,13 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
             <span>{lastApproved.job.company} · {lastApproved.job.title}</span>
             {approval.group === 'Needs attention / manual' && lastApproved.reason && <p>{lastApproved.reason}</p>}
           </div>
+          {lastApproved.status === 'needs_you' && card?.finder_id !== lastApproved.finder_id &&
+            questions.some(q => q.finder_id === lastApproved.finder_id) &&
+            <button className="finder-new" onClick={() => {
+              if (deciding.current || card && !canLeave.current?.()) return;
+              setSelected('All');
+              setSelectedId(lastApproved.finder_id);
+            }}>Answer remaining questions</button>}
           {lastApproved.screenshot ? <a href={accountUrl(lastApproved.screenshot)} target="_blank" rel="noreferrer">
             {approval.group === 'Approved, filled as a dry run (not submitted)' ? 'View filled form' : 'View form screenshot'}</a>
             : approval.group === 'Needs attention / manual' && <Link href="/apply/activity">View next steps</Link>}

@@ -68,12 +68,12 @@ export function AnswerInput({field, value, change, upload, filename}: {
   return <input type={field.type === 'phone' ? 'tel' : ['number','email','url'].includes(field.type) ? field.type : 'text'} {...props}/>;
 }
 
-function AnswerNotes({answer, changed, file, choice}: {choice: boolean; answer?: Answer; changed: boolean; file: boolean}) {
+function AnswerNotes({answer, changed, file}: {answer?: Answer; changed: boolean; file: boolean}) {
   const reason = answer?.reason === 'No matching candidate fact or saved answer.' ? '' : answer?.reason;
   if (file && !changed && (!answer?.value || answer.value === 'writing_sample' || answer.value === 'work_sample')) {
     return <p className="graphite-detail">{reason}</p>;
   }
-  if (choice && !changed && !hasValue(answer?.value) && answer?.needs_review && reason) {
+  if (!changed && !hasValue(answer?.value) && answer?.needs_review && reason) {
     return <p className="graphite-detail">{reason}</p>;
   }
   const reviewReason = ['choice proposal', 'export status proposal', 'export follow-up proposal',
@@ -111,7 +111,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const [saving, setSaving] = useState(false);
   const [factBusy, setFactBusy] = useState(false);
   const busy = saving || factBusy;
-  const [panel, setPanel] = useState<'answers'|'review'|'posting'>();
+  const returned = card.partial_fill_supported && card.status === 'needs_you' && card.readback?.some(f => f.status === 'filled');
+  const [panel, setPanel] = useState<'answers'|'review'|'posting'|undefined>(returned ? 'review' : undefined);
   function toggle(name: NonNullable<typeof panel>) {
     if (!factBusy) {
       setSkipping(false);
@@ -158,7 +159,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     </span>;
   }
   const showLetter = !card.letter_mode && letterFields.length > 0;
-  const values = {...Object.fromEntries(Object.entries(card.answers ?? {}).map(([k,a]) => [k,a.value])), ...edits};
+  const saved = Object.fromEntries(Object.entries(card.answers ?? {}).map(([k,a]) => [k,a.value]));
+  const values = {...saved, ...edits};
   if (letter !== (card.letter ?? '')) {
     for (const f of fields) {
       if (letterFields.includes(f.id) && !Object.hasOwn(edits,f.id)) {
@@ -175,6 +177,9 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
       reviewIds.add(field.id);
     }
   }
+  const partial = card.partial_fill_supported && !waiting && summary.filled > 0 && summary.missing.length > 0;
+  const outstanding = card.partial_fill_supported ? fieldSummary(fields, saved).missing : [];
+  for (const field of outstanding) reviewIds.add(field.id);
   const questions = fields.filter(f => reviewIds.has(f.id));
   function priority(f: Field) {
     const answer = card.answers?.[f.id];
@@ -182,7 +187,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     if (f.type === 'textarea' || answer?.source === 'review draft') return 1;
     return 2;
   }
-  const flagged = questions.filter(f => card.answers?.[f.id]?.needs_review ||
+  const flagged = returned ? outstanding : questions.filter(f => card.answers?.[f.id]?.needs_review ||
     !hasValue(card.answers?.[f.id]?.value) || summary.missing.includes(f)).sort((a,b) => priority(a) - priority(b));
   const needsReview = (f: Field) => summary.missing.includes(f) ||
     flagged.includes(f) && !Object.hasOwn(edits, f.id);
@@ -219,6 +224,10 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const canApprove = !busy && !requiresLive && (!preparingAnswers || panel === 'answers') &&
     (!summary.missing.length || !panel || panel === 'posting' || isLetter);
   function approve() {
+    if (partial) {
+      void decide('accept');
+      return;
+    }
     setSkipping(false);
     if (summary.missing.length) {
       toggle('review');
@@ -226,6 +235,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     }
     void decide(waiting ? 'save' : 'accept');
   }
+  const canDecide = partial ? !busy && !preparingAnswers : canApprove;
   function editLetter() {
     if (!showLetter) return;
     setPanel('answers');
@@ -246,7 +256,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
       }
       if (!bounds || bounds.bottom <= 0 || bounds.top >= window.innerHeight || busy || (skipping && e.key.toLowerCase() !== 'n')) return;
       switch (e.key.toLowerCase()) {
-        case 'y': if (canApprove) {e.preventDefault(); approve();} break;
+        case 'y': if (canDecide) {e.preventDefault(); approve();} break;
         case 'e': if (showLetter) {e.preventDefault(); editLetter();} break;
         case 'n': e.preventDefault(); skip(); break;
         case 'm': if (reviewCount || panel === 'review') {e.preventDefault(); toggle('review');} break;
@@ -284,6 +294,10 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     </p>}
     {preparingAnswers && <p className="review-note" role="status">Preparing application answers…</p>}
     {preparation === 'failed' && <p className="review-note" role="alert">Answers couldn’t be prepared. You can enter them now.</p>}
+    {partial && <p className="review-note">
+      {returned ? 'We checked the filled answers. Nothing was submitted.' :
+        'Yes fills and checks the available answers. It leaves missing answers blank and won’t submit.'}
+    </p>}
     {waiting && <p className="review-note">Your application tab is open. Answer here to continue.</p>}
     {publicWorkday && <p className="review-note">{requiresLive ? 'This Workday form requires a live application.' : 'Workday questions open after Yes'}</p>}
     <div className="dossier-body">
@@ -331,7 +345,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
                 fieldId={field.id} notes={String(edits[field.id] ?? '')} onBusy={setFactBusy}
                 onChange={text => change(field.id, text)}/>}
             </fieldset>}
-            <AnswerNotes choice={field.type === 'boolean' || !!field.options.length} file={field.type === 'file'}
+            <AnswerNotes file={field.type === 'file'}
               answer={card.answers?.[field.id]} changed={Object.hasOwn(edits, field.id)}/>
           </div>)}
         </div> : <div className="graphite-question"><h2>No questions need your answer</h2></div>}
@@ -386,9 +400,9 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
             <button key={reason} disabled={busy} onClick={() => decide('reject', false, reason)}>{reason}</button>)}
         </div>}
         {waiting && <button disabled={busy} onClick={() => decide('later')}>Answer later</button>}
-        <Button className="graphite-yes" disabled={!canApprove} data-agent-confirm={live || waiting ? "Continue a live application" : undefined} onClick={approve}>
+        <Button className="graphite-yes" disabled={!canDecide} data-agent-confirm={live || waiting ? "Continue a live application" : undefined} onClick={approve}>
           {requiresLive ? 'Dry run unavailable' : <>
-            {waiting ? 'Continue application' : live ? 'Yes — Apply' : 'Yes — Dry run'} <kbd aria-hidden="true">Y</kbd>
+            {waiting ? 'Continue application' : partial ? 'Yes — Fill only' : live ? 'Yes — Apply' : 'Yes — Dry run'} <kbd aria-hidden="true">Y</kbd>
           </>}
         </Button>
       </div>

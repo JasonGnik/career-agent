@@ -1115,3 +1115,51 @@ test('only an attached letter offers a PDF download', async ({ page }) => {
   await expect(download).toHaveCount(0);
   await expect(page.getByText('Blank page · PDF')).toHaveCount(0);
 });
+
+test('one press fills known answers and returns only the unresolved questions', async ({page}) => {
+  const card: Card = {
+    finder_id: 8, version: 1, status: 'needs_you', reason: '',
+    job: {company:'Studio', title:'Engineer', location:'Remote', url:'https://jobs.lever.co/studio/8'},
+    partial_fill_supported: true, review_question_ids:['why','score','visa'], review_snapshot:'original',
+    form: {fields:[
+      {id:'why', label:'Why this role?', type:'textarea', required:true, options:[]},
+      {id:'score', label:'Test score', type:'number', required:true, options:[]},
+      {id:'visa', label:'Visa type', type:'single_select', required:true, options:[{value:'none',label:'None'}]},
+    ]},
+    answers: {
+      why:{value:'I build tools.', source:'review draft', reason:'', needs_review:true},
+      score:{value:null, source:'', reason:'What score did you receive?', needs_review:true},
+      visa:{value:null, source:'', reason:'', needs_review:true},
+    },
+  };
+  const next = {...card, finder_id:9, job:{...card.job,title:'Analyst'}};
+  await page.route('**/api/apply-deck', route => route.fulfill({
+    json:{cards:card.readback ? [next, card] : [card, next], counts:{}, submit_enabled:true},
+  }));
+  const decisions: unknown[] = [];
+  await page.route('**/api/apply-deck/8/decision', route => {
+    decisions.push(route.request().postDataJSON());
+    card.version++;
+    card.readback = [{id:'why',label:'Why this role?',status:'filled',value:'I build tools.'}];
+    return route.fulfill({json:{}});
+  });
+  await page.goto('/apply');
+  await expect(page.getByText(/It leaves missing answers blank and won’t submit/)).toBeVisible();
+  await expect(page.getByRole('button', {name:'Yes — Fill only'})).toBeEnabled();
+  await page.keyboard.press('y');
+  await page.getByRole('button', {name:'Answer remaining questions'}).click();
+  await expect(page.getByText(/Nothing was submitted/)).toBeVisible();
+  expect(decisions).toEqual([expect.objectContaining({
+    action:'accept', anyway:false, live:true, reviewed_snapshot:'original',
+    reviewed_answers:{why:'I build tools.',score:null,visa:null},
+  })]);
+  await expect(page.getByLabel('Why this role?')).toHaveCount(0);
+  await expect(page.getByLabel('Visa type')).toHaveValue('');
+  await expect(page.getByText('What score did you receive?')).toBeVisible();
+  await page.getByLabel('Test score').fill('42');
+  await expect(page.getByRole('button', {name:'Yes — Fill only'})).toBeEnabled();
+  await page.getByLabel('Visa type').selectOption('none');
+  await expect(page.getByRole('button', {name:'Yes — Apply',exact:true})).toBeEnabled();
+  await page.getByRole('button', {name:'Application answers',exact:true}).click();
+  await expect(page.getByLabel('Why this role?')).toHaveValue('I build tools.');
+});
