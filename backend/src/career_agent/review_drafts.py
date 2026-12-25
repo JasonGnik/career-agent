@@ -313,9 +313,6 @@ def required_draft(field, profile, evidence) -> Answer | None:
             and not re.search(r'\b(?:obtain|willing|eligible)\b', question)):
         return only(r'never held (?:a )?(?:security )?clearance|none',
                     'You said you hold no clearance. Check that you never held one.')
-    if (re.search(r'\b(?:licen[cs]es?|certifications?|professional organizations)\b', question)
-            and field.type == 'multi_select' and not evidence.get('certifications')):
-        return only(r'none', 'None are on your résumé. Add any you hold.')
     if re.match(r'can you speak [a-z]+ fluently\b', question):
         return pick('No', 'This language is not on your résumé or interview. Change this if you speak it.')
     if (interview.get('work_authorization.status') == 'us_citizen'
