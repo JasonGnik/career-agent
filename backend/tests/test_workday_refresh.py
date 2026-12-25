@@ -50,3 +50,34 @@ def test_refresh_exposes_discovered_questions_and_apply_keeps_the_draft(tmp_path
         deck.transition(db, SCOPE, accepted, 'needs_manual')
     changed = prepare(store)
     assert not changed['form']['fields'] and not changed['workday_saved']
+
+
+def test_refresh_resolves_discovered_menu_from_current_posting_and_confirmed_status(tmp_path, monkeypatch):
+    from career_agent.ats_schema import ApplicationForm
+    from career_agent.deck_answers import ApplyProfile
+    from career_agent import workday_fields
+
+    store = Store(tmp_path / 'deck-offline')
+    Backlog(store, SCOPE)
+    seed(store, SCOPE)
+    seed_workday(store, SCOPE)
+    card = prepare(store)
+    section = 'Application Questions 1'
+    key = section + '/work'
+    question = FormField(id=key, name='work', raw_type='prompt', type='single_select', section=section,
+                         label='Will you now, or in the future, require employer visa sponsorship (e.g., H-1B)?',
+                         options=[dict(label='Yes', value='y'), dict(label='No', value='n')], required=True)
+    card['workday_questions'] = {key: question.model_dump()}
+    profile = dict(visa_sponsorship={'United States': False}, work_authorization={'United States': True})
+    facts = {'work_authorization.status': 'us_citizen'}
+    monkeypatch.setattr(workday_fields, 'confirmed_criteria', lambda *_: facts)
+
+    def proposed(country):
+        form = ApplicationForm.model_validate(card['form']).model_copy(update={'country': country, 'locations': []})
+        job = dict(card['job'], location='')
+        return deck.prepare_workday_questions(store, SCOPE, card, form, job, profile, ApplyProfile())[key]['value']
+
+    assert proposed('US') == 'n'
+    assert not proposed('CA')
+    facts.clear()
+    assert not proposed('US')
