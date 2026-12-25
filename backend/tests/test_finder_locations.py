@@ -104,3 +104,41 @@ def test_foreign_roles_are_not_remote_us(listing, legacy):
 def test_us_or_unrestricted_roles_stay_eligible(listing):
     profile = Profile(locations={'tiers': [['remote_us']]})
     assert rejection(record(listing), Criteria(enabled_routes=[], rule_profile=profile), date.today()) is None
+
+
+@pytest.mark.parametrize('site', [
+    'Northfield, IL', 'Deerfield, Illinois', 'Northbrook IL', 'Glenview, IL', 'Skokie, IL',
+    'Lake Forest, IL', 'Oak Park, IL', 'Downers Grove, IL', 'Itasca, IL', 'Rosemont, IL',
+    'Des Plaines, IL', 'Lombard, IL', 'Lisle, IL', 'Elk Grove Village, IL',
+])
+def test_illinois_suburbs_rank_with_chicago(site):
+    profile = Profile(locations={'tiers': [['chicago_il']]})
+    decision = decide(record(dict(location=site)), Criteria(enabled_routes=[], rule_profile=profile), date.today())
+    assert decision.location_tier == 0
+
+
+@pytest.mark.parametrize('site', ['Northfield, MN', 'Northfield', 'Oak Park, Michigan', 'Lake Forest, CA'])
+def test_suburb_requires_illinois_context(site):
+    profile = Profile(locations={'tiers': [['chicago_il']]})
+    decision = decide(record(dict(location=site)), Criteria(enabled_routes=[], rule_profile=profile), date.today())
+    assert decision.location_tier is None
+
+
+@pytest.mark.parametrize('description', [
+    'You can be based at the Boston, MA headquarters or our Chicago, IL office.',
+    'The team is based out of our Boston, MA headquarters and our Northfield, IL office. '
+    'The selected candidate can be based out of either location.',
+])
+def test_alternative_offices_add_to_listed_city(description):
+    job = record(dict(location='Boston, MA', description=description))
+    for preferred in ('chicago_il', 'boston_ma'):
+        profile = Profile(locations={'tiers': [[preferred]]})
+        decision = decide(job, Criteria(enabled_routes=[], rule_profile=profile), date.today())
+        assert decision.keep and decision.location_tier == 0
+
+
+def test_incidental_offices_do_not_improve_location_rank():
+    job = record(dict(location='Boston, MA', description='The team is based in Northfield, IL and Chicago, IL.'))
+    profile = Profile(locations={'tiers': [['chicago_il'], ['boston_ma']]})
+    decision = decide(job, Criteria(enabled_routes=[], rule_profile=profile), date.today())
+    assert decision.location_tier == 1
