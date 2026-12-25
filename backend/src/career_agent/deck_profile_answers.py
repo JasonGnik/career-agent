@@ -222,6 +222,7 @@ def start_date_answer(field, question, profile):
                           reason='Proposed from your notice period. Check your availability for this start date.')
     if profile_label(question) != 'start_date' and not re.fullmatch(
             r'how quickly are you looking to start a new role|'
+            r'(?:what is your timeline\s*/\s*)?when are you looking to start a new role|'
             r'when (?:is the earliest you can start|can you start working)|'
             r'(?:(?:what(?:.s| is)|when is) your )?(?:earliest )?(?:potential |available )?start date|'
             r'when (?:would you be|are you) available to start(?: work| in this (?:role|position))?|'

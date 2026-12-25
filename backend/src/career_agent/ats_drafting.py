@@ -40,6 +40,9 @@ LABELS = {
     'what is your ideal start date': 'start_date', 'ideal start date': 'start_date',
     'when are you available to start working with us': 'start_date',
     'what is the city and state where you currently reside': 'city_state',
+    'zipcode': 'postal_code', 'what is the zip code of your primary residence': 'postal_code',
+    'phone / whatsapp': 'phone', 'phone/whatsapp': 'phone',
+    'most recent employer': 'recent_company',
     'state/province/territory': 'state', '5 digit zip code': 'postal_code',
     'what is your state/ province': 'state', 'what is your country': 'country',
     'what is the name of your current or most recent employer': 'recent_company',
@@ -371,7 +374,7 @@ _OTHER_PERSON = re.compile(
     r"\b(?:references?|manager|supervisor|emergency contact|referrer|spouse|dependents?|guardian|"
     r"parents?|partner|relatives?|family|referee|employers?|work history|employment history|children?)\b", re.I)
 _APPLICANT_SECTION = re.compile(
-    r"questions|location_questions|application|application questions|submit your application|"
+    r"questions|location_questions|application|(?:standard |general )?application questions|submit your application|"
     r"general|general questions|(?:standard |general )?application form|join our (?:founding )?team|standard|basic application information|get started|employer form|"
     r"(?:résumé|resume|cv) (?:&|and) professional links|professional links|"
     r"(?:basic|personal|contact|applicant|candidate|your|general) (?:information|details|info)|"
@@ -381,6 +384,9 @@ _APPLICANT_SECTION = re.compile(
 def outside_applicant_section(field):
     section = field.section.strip()
     if not section or _APPLICANT_SECTION.fullmatch(section):
+        return False
+    if not _OTHER_PERSON.search(section) and re.fullmatch(
+            r"[\w.&' -]+ application form|please answer thoroughly(?: for .+)?", section, re.I):
         return False
     if field.type in ('boolean', 'single_select', 'multi_select') and re.search(
             r'\bpartner (?:acknowledg[e]?ment|consent)\b', section, re.I):
@@ -486,13 +492,14 @@ WORK_COUNTRY_QUESTIONS = {
 
 
 def professional_link(field, question, profile):
+    question = question.removeprefix('would you like to include your ')
     if 'website' not in question or field.type not in ('url', 'text', 'textarea') or outside_applicant_section(field):
         return None
     if normalize(re.sub(r'<[^>]*>', ' ', field.description)).rstrip('.') not in ('', 'optional'):
         return None
     parts = set(re.findall(r'[a-z]+', question))
     if not parts <= {
-            'personal', 'professional', 'profile', 'website', 'or', 'url', 'links', 'to',
+            'personal', 'professional', 'profile', 'website', 'or', 'url', 'link', 'links', 'to', 'blog',
             'samples', 'portfolio', 'porfolio', 'linkedin', 'github', 'etc'}:
         return None
     variants = parts & {'portfolio', 'porfolio', 'github', 'linkedin'}
@@ -562,6 +569,10 @@ def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
         return link
     key = profile_label(q)
     context = normalize(re.sub('<[^>]*>', ' ', field.description)).rstrip(' .…')
+    if context.rstrip('?: ') == q:
+        context = ''
+    if key == 'recent_company' and outside_applicant_section(field):
+        return None
     if key == 'location' and context == 'city, state':
         key = 'city_state'
     if q in ('mailing address', 'current mailing address') and context.startswith('address line'):
