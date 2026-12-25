@@ -242,7 +242,7 @@ def test_reviewed_veteran_draft_survives_greenhouse_fill(store):
     assert filled == 'no'
 
 
-def test_reviewed_veteran_survey_still_fills_the_decline(store):
+def test_reviewed_veteran_survey_fills_the_no_service_answer(store):
     from career_agent.greenhouse_guard import survey_value
 
     store.app_path.parent.joinpath('apply-profile.json').write_text(
@@ -251,10 +251,11 @@ def test_reviewed_veteran_survey_still_fills_the_decline(store):
         dict(value='yes', label='I am a veteran'), dict(value='no', label='I am not a veteran'),
         dict(value='decline', label="I don't wish to answer")])
     card = prepare(store, URL, veteran)
-    assert card['answers'][veteran.id]['value'] == 'decline'
+    assert card['answers'][veteran.id]['value'] == 'no'
+    assert card['answers'][veteran.id]['needs_review']
     accepted = decide(store, SCOPE, 1, action='accept', **review(card))
     filled = survey_value(veteran, Answer(**accepted['answers'][veteran.id]), allow_private_eeo=True)
-    assert filled == 'decline'
+    assert filled == 'no'
 
 
 def test_advertised_range_is_not_a_confirmed_salary_expectation(store):

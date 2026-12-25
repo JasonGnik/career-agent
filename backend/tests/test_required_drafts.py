@@ -81,10 +81,10 @@ def test_veteran_answer_follows_the_interview_and_resume(rows, expected):
     assert value == expected and answer['needs_review']
 
 
-def test_self_identification_survey_still_declines_veteran_status():
+def test_self_identification_survey_uses_the_no_service_veteran_answer():
     field = question('Veteran status', 'I am a veteran', 'I am not a veteran', "I don't wish to answer", survey=True)
-    value, _, _ = review(field, eeo={'veteran': 'Not a protected veteran'})
-    assert value == "I don't wish to answer"
+    value, answer, _ = review(field, eeo={'veteran': 'Not a protected veteran'})
+    assert value == 'I am not a veteran' and answer['needs_review']
 
 
 def test_hispanic_interview_answer_matches_latinx():
