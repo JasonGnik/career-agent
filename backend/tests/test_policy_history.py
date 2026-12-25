@@ -315,3 +315,13 @@ def test_us_visa_examples_cannot_establish_the_work_country(tmp_path, country, l
     stored = {prompt.id: stale.model_dump()}
     refresh_profile_answers(application, job, stored, lambda: (profile, ApplyProfile(), {}))
     assert not stored[prompt.id]['value']
+
+
+def test_office_policy_can_describe_the_employers_accommodation_process():
+    notice = ('We consider requests for accommodation and work with employees to explore reasonable '
+              'accommodations. Please confirm you have read and understand the in-office policy.')
+    assert policy_read_confirmation(question(notice)) == 'Yes'
+    for extra in (' Do you require accommodations?', ' I can perform all essential functions.',
+                  ' I consent to arbitration.', ' I meet the qualifications.'):
+        assert policy_read_confirmation(question(notice + extra)) is None
+    assert policy_read_confirmation(question(notice, 'Yes', 'I need an accommodation')) is None
