@@ -206,6 +206,57 @@ def test_workday_resume_accepts_reviewed_experience_range(store):
     assert resumed['status'] == 'filling'
 
 
+@pytest.mark.parametrize('url, prompt, kind', [
+    (URL, 'What are your salary requirements?', 'text'),
+    (ASHBY, 'Expected compensation', 'number'),
+])
+def test_recalled_pay_is_reviewed_without_losing_the_saved_amount(store, url, prompt, kind):
+    from career_agent.deck_answers import remember_answer
+    from career_agent.store import now
+
+    salary = field(prompt, kind)
+    with store.db() as db:
+        remember_answer(db, SCOPE, salary, dict(company='Example Studio', employer_url=url),
+                        '95000', finder_id=1, stamp=now())
+    card = prepare(store, url, salary)
+    assert card['answers'][salary.id]['value'] == '95000'
+    assert salary.id in card['review_question_ids']
+    assert not card['missing']
+    accepted = decide(store, SCOPE, 1, action='accept', **review(card))
+    assert accepted['status'] == 'filling'
+    assert accepted['answers'][salary.id]['value'] == '95000'
+
+
+def test_reviewed_veteran_draft_survives_greenhouse_fill(store):
+    from career_agent.greenhouse_guard import survey_value
+
+    store.app_path.parent.joinpath('apply-profile.json').write_text(
+        '{"eeo":{"veteran":"Not a protected veteran"},"answer_preferences":{"draft_unverified":true}}')
+    veteran = field('Are you a veteran or active member of the United States Armed Forces?', 'single_select', options=[
+        dict(value='yes', label='I am a veteran'), dict(value='no', label='I am not a veteran'),
+        dict(value='decline', label="I don't wish to answer")])
+    card = prepare(store, URL, veteran)
+    assert card['answers'][veteran.id]['value'] == 'no'
+    accepted = decide(store, SCOPE, 1, action='accept', **review(card))
+    filled = survey_value(veteran, Answer(**accepted['answers'][veteran.id]), allow_private_eeo=True)
+    assert filled == 'no'
+
+
+def test_reviewed_veteran_survey_still_fills_the_decline(store):
+    from career_agent.greenhouse_guard import survey_value
+
+    store.app_path.parent.joinpath('apply-profile.json').write_text(
+        '{"eeo":{"veteran":"Not a protected veteran"},"answer_preferences":{"draft_unverified":true}}')
+    veteran = field('Veteran status', 'single_select', survey=True, options=[
+        dict(value='yes', label='I am a veteran'), dict(value='no', label='I am not a veteran'),
+        dict(value='decline', label="I don't wish to answer")])
+    card = prepare(store, URL, veteran)
+    assert card['answers'][veteran.id]['value'] == 'decline'
+    accepted = decide(store, SCOPE, 1, action='accept', **review(card))
+    filled = survey_value(veteran, Answer(**accepted['answers'][veteran.id]), allow_private_eeo=True)
+    assert filled == 'decline'
+
+
 def test_advertised_range_is_not_a_confirmed_salary_expectation(store):
     salary = field('What annual compensation range are you hoping for in this role?')
     prepare(store, URL, salary)

@@ -27,6 +27,9 @@ class Rule:
     setting: str = ''
 
 
+MILITARY = re.compile(r'\b(?:army|navy|air force|marines?|marine corps|coast guard|national guard|military|armed forces|'
+                      r'veteran|servicemember|sergeant|lieutenant|platoon)\b', re.I)
+NO_SERVICE = re.compile(r'(?:no, )?(?:i am )?not a veteran(?: or active(?: duty)? member.*)?|no military service')
 DISCLOSURES = {
     'veteran_spouse': r'(?:spouse|partner).+veteran|veteran.+(?:spouse|partner)',
     'veteran': r'\bveteran(?:s|status)?\b',
@@ -193,10 +196,17 @@ def disclosure(field, key, saved):
             return label
         return unique_option(field, lambda label: disability(label) == disability(choice))
     if key == 'ethnicity' and choice in ('hispanic or latino', 'hispanic or latinx'):
-        return unique_option(field, lambda label: re.match(r'hispanic\b', label))
+        return unique_option(field, lambda label: re.match(r'(?:hispanic|latin[aox])\b', label))
     if key == 'hispanic_or_latino' and choice in ('yes', 'no'):
         return unique_option(field, lambda label: label == choice or label.startswith(choice + ', '))
     return unique_option(field, lambda label: label == choice)
+
+
+def not_a_veteran(field, rows):
+    """The plain no-service choice, when nothing on the résumé mentions military service."""
+    if any(MILITARY.search(str(row['value'])) for row in rows):
+        return None
+    return unique_option(field, lambda label: NO_SERVICE.fullmatch(label))
 
 
 def language_choice(field, saved, question):
@@ -572,8 +582,12 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None, co
             value = disclosure(field, key, profile.get('eeo', {}).get(key))
             if not value and key == 'veteran' and normalize(profile.get('eeo', {}).get(key) or '') in (
                     'not a protected veteran', 'i am not a protected veteran', 'no'):
-                value = disclosure(field, key, 'Decline to answer')
-                source, reason = 'review draft', 'Your protected veteran status does not establish military service. Check this choice.'
+                value = None if field.survey else not_a_veteran(field, rows)
+                source = 'review draft'
+                reason = 'You said you are not a protected veteran and your résumé shows no service. Check this.'
+                if not value:
+                    value = disclosure(field, key, 'Decline to answer')
+                    reason = 'Your protected veteran status does not establish military service. Check this choice.'
             if not value and key == 'race':
                 value = disclosure(field, 'ethnicity', profile.get('eeo', {}).get('ethnicity'))
         elif key == 'linkedin_url':

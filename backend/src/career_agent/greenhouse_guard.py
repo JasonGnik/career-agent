@@ -39,6 +39,8 @@ def survey_value(field, answer, *, allow_private_eeo=True):
     if answer.value:
         if answer.source == 'job_answer':
             return answer.value
+        if allow_private_eeo and answer.source == 'review draft':
+            return answer.value
         if answer.source == 'survey decline' and answer.value == pronouns_decline_text(field):
             return answer.value
         if (allow_private_eeo and answer.source == 'profile.eeo.hispanic_or_latino'

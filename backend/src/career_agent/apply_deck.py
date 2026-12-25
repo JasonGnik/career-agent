@@ -783,6 +783,7 @@ def complete_review(form, card, job, candidate, applied):
                 imported or source in ('profile.ai', 'profile.screening', 'profile.confirm_policy_reading', 'standing rule')
                 or source == 'profile.experience_years' and 'dated work history' in answer['reason']
                 or source in SENSITIVE_PROPOSALS or automatic_salary(answer)
+                or source in ('answer memory', 'saved_answer', 'confirmed_equivalent') and category(field) == 'salary'
                 or source in ('model draft', 'review draft', CHOICE_PROPOSAL, 'profile.previous_employers')):
             answer['needs_review'] = True
         if field.alternative_group in filled:
