@@ -55,7 +55,7 @@ def fill_missing(form, draft, profile, *, store=None, scope='', run_id='', ask=N
         pending.append(field)
     if not pending:
         return draft.model_copy(update={'answers': answers})
-    questions = [dict(id=field.id, label=field.label, type=field.type,
+    questions = [dict(id=field.id, label=field.label, description=field.description,
                       options=[option.label for option in field.options]) for field in pending]
     facts = {key: profile.get(key) for key in ('full_name', 'email', 'phone', 'location') if profile.get(key)}
     caller = ask or ask_haiku
