@@ -248,6 +248,7 @@ def walkthrough(page, store, evidence, flow):
     advance('What’s your US work status', 'US citizen')
     advance('Will you need visa sponsorship', 'No')
     advance('Which security clearance', 'None')
+    advance('Have you ever held a security clearance')
     advance('Would you obtain', 'Yes')
     advance('Do you have a noncompete', 'No')
     advance('How can employers reach you')
