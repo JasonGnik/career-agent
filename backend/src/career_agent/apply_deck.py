@@ -760,8 +760,11 @@ def complete_review(form, card, job, candidate, applied):
             answer['needs_review'] = True
         if field.alternative_group in filled:
             continue
-        if not answer.get('value') and field.required and 'clearance' in normalize(field.label) and source != 'job_answer':
-            answer['reason'] = 'Confirm your clearance. If you never held one, tell us in the career interview.'
+        if (not answer.get('value') and field.type in CHOICE_TYPES and eligibility_question(field)
+                and source != 'job_answer' and not field.survey):
+            answer['needs_review'] = True
+            answer['reason'] = 'We couldn’t match this eligibility question to your profile.'
+            continue
         if answer.get('value') or source in ('job_answer', 'letter preference') or outside_applicant_section(field):
             continue
         if field.file_upload:
@@ -1363,7 +1366,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             template = resolved_template(path, profile) if policy.mode == 'legacy' and (
                 card.get('letter_mode') or candidate and path.is_file()) else None
             refresh_review_letter(card, card['job'], form, profile, template, policy)
-        if automatic or reviewed_snapshot is not None or reviewed_answers is not None:
+        if action == 'accept' or waiting or reviewed_snapshot is not None or reviewed_answers is not None:
             applied = bool(company_tags(company_applications(db, scope), card['job']['company'], job_id))
             complete_review(form, card, card['job'], candidate, applied)
         if reviewed_snapshot is not None and reviewed_snapshot != review_snapshot(card):
@@ -1446,11 +1449,6 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         blanks = missing(form, answers)
         if action == 'accept' and blanks and (live or draft_only or not anyway):
             raise ValueError('Complete required fields or explicitly accept anyway.')
-        if approving and (reviewed_snapshot is None or reviewed_answers is None):
-            sources = {answer['source'] for answer in answers.values() if answer['value'] and answer['needs_review']}
-            if sources.intersection({'review draft', 'model draft', 'profile draft', 'profile.response', 'answer memory', CHOICE_PROPOSAL,
-                                     'export status proposal', 'export follow-up proposal'}):
-                raise ValueError('Review the proposed answers or enter your own answers before approving.')
         company = card['job']['company']
         country = eligibility_country(form, card['job'])
         country_fields = selected_sponsorship_fields(form)

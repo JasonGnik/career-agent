@@ -429,7 +429,9 @@ def test_review_approval_does_not_teach_guesses_as_facts(store):
     card = prepare(store, URL, question)
     assert card['answers'][question.id]['value'] == 'No'
     assert card['answers'][question.id]['source'] == 'review draft'
-    approved = decide(store, SCOPE, 1, action='accept', **review(card))
+    approved = decide(store, SCOPE, 1, action='accept', version=card['version'])
+    assert approved['status'] == 'filling'
+    assert approved['answers'][question.id]['value'] == 'No'
     assert approved['answers'][question.id]['needs_review']
     assert not store.all(SCOPE, 'apply_answer')
 
@@ -488,3 +490,19 @@ def test_unavailable_attachments_and_unknown_authorization_block_review(store):
         assert answer['needs_review'] and answer['reason'].startswith('Attach')
     with pytest.raises(ValueError, match='Complete required fields'):
         decide(store, SCOPE, 1, action='accept', **review(card))
+
+
+@pytest.mark.parametrize('required', [True, False])
+def test_unknown_clearance_is_visible_and_only_required_blanks_need_an_answer(store, required):
+    question = field('Security clearance', 'single_select', options=[
+        dict(value='secret', label='Secret'), dict(value='never', label='Never held a clearance')])
+    question.required = required
+    card = prepare(store, URL, question)
+    answer = card['answers'][question.id]
+    assert answer['value'] is None and answer['needs_review']
+    assert 'eligibility' in answer['reason']
+    assert bool(card['missing']) is required
+    edits = {question.id: 'never'} if required else {}
+    result = decide(store, SCOPE, 1, action='accept', edits=edits, **review(card))
+    assert result['status'] == 'filling'
+    assert result['answers'][question.id]['value'] == edits.get(question.id)
