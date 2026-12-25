@@ -73,8 +73,11 @@ test('pipeline distinguishes a CAPTCHA handoff, email verification and a missing
   const captcha = {job:ashby, status:'needs_manual', captcha:'image_challenge'} as const;
   const email = {job:{url:'https://job-boards.greenhouse.io/example/jobs/1'}, status:'verification_pending'};
   const unconfirmed = {job:ashby, status:'submission_unconfirmed'};
-  assert.equal(pipelineStage(captcha)?.status, 'CAPTCHA requires manual completion');
-  assert.match(followUpStep(captcha), /complete the CAPTCHA yourself/);
+  assert.equal(pipelineStage(captcha)?.status, 'Security check incomplete');
+  assert.match(followUpStep(captcha), /receipt before trying again/);
+  const reason = 'The browser closed during the security check. Check for a receipt before trying again.';
+  assert.equal(followUpStep({...captcha, reason}), reason);
+  assert.equal(followUpStep({...captcha, reason:'Retry with CAREER_BROWSER_HEADED=1'}), followUpStep(captcha));
   assert.equal(pipelineStage(email)?.status, 'Email verification required');
   assert.match(followUpStep(email), /receipt before continuing/);
   assert.deepEqual(pipelineStage(unconfirmed), {group:'Submission unconfirmed', status:'Possibly submitted'});

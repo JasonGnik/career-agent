@@ -103,18 +103,13 @@ def send_credentials(page, guard, account, creating):
     guard.registration_conflict = False
     guard.auth_action = 'register' if creating else 'login'
     guard.reserve_registration = (lambda: account.mark('registration_pending')) if creating else None
-    try:
-        button = action(page, label, automation)
-        # Retry only until the first request leaves the browser or a challenge appears.
-        for _ in range(3):
-            button.click()
-            for _ in range(16):
-                if guard.auth_sent or page.evaluate(CAPTCHA):
-                    return
-                page.wait_for_timeout(500)
-    finally:
-        if not guard.auth_sent:
-            guard.auth_action = guard.reserve_registration = None
+    button = action(page, label, automation)
+    for _ in range(3):
+        button.click()
+        for _ in range(16):
+            if guard.auth_sent or page.evaluate(CAPTCHA):
+                return
+            page.wait_for_timeout(500)
 
 
 def authenticate(page, guard, account, event, *, draft_only=False, inbox=None):
@@ -203,7 +198,11 @@ def authenticate(page, guard, account, event, *, draft_only=False, inbox=None):
             continue
         try:
             send_credentials(page, guard, account, creating)
-            state = auth_state(page, after='verify' if verifying and page.evaluate(VERIFY) else state)
+            previous = 'verify' if verifying and page.evaluate(VERIFY) else state
+            state = auth_state(page, after=previous)
+            if state == 'captcha':
+                wait_for_captcha(page, event)
+                state = auth_state(page, after=previous)
         except PlaywrightTimeout:
             if page.evaluate(CAPTCHA):
                 state = 'captcha'
@@ -392,7 +391,10 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
             def report(note, *, reason=''):
                 if draft_only and note in ('needs_captcha', 'needs_email_verification'):
                     capture(screenshot)
+                if note == 'captcha_cleared':
+                    result['captcha'] = 'image_challenge_cleared'
                 if note == 'needs_captcha':
+                    result['captcha'] = 'image_challenge'
                     if env:
                         reason = (f'Open a local viewer on Workday display {env["DISPLAY"]} and solve the CAPTCHA. '
                                   'This application will resume automatically.')

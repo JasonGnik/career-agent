@@ -79,10 +79,10 @@ export function pipelineStage(item: PipelineItem): {group: typeof pipelineGroups
   }
   if (status === 'awaiting_answer') return {group:'To review', status:'Workday needs your answer'};
   if (status === 'filling') return {group: 'Fill in progress', status: 'Approved · fill in progress'};
-  if (status === 'captcha_pending') return {group: 'Needs attention / manual', status: 'CAPTCHA pending'};
+  if (status === 'captcha_pending') return {group: 'Needs attention / manual', status: 'Security check needed'};
   if (status === 'awaiting_verification') return {group: 'Needs attention / manual', status: 'Workday verification required'};
   if (status === 'needs_manual' && item.captcha === 'image_challenge') {
-    return {group: 'Needs attention / manual', status: 'CAPTCHA requires manual completion'};
+    return {group: 'Needs attention / manual', status: 'Security check incomplete'};
   }
   if (status === 'verification_pending' && boardName(job) === 'Greenhouse') {
     return {group: 'Needs attention / manual', status: 'Email verification required'};
@@ -160,7 +160,8 @@ export function followUpStep(item: PipelineItem) {
   }
   if (item.status === 'verification_pending') return 'Check the employer’s confirmation before taking further action.';
   if (item.status === 'needs_manual' && item.captcha === 'image_challenge') {
-    return 'Open the employer posting and complete the CAPTCHA yourself.';
+    return item.reason && !item.reason.includes('CAREER_') ? item.reason
+      : 'The security check stopped. Check for a receipt before trying again.';
   }
   if (item.can_retry_preparation) return preparationIssue(item);
   if (!postingLink(item.job)) return 'Find this role on the employer’s careers site to continue manually.';

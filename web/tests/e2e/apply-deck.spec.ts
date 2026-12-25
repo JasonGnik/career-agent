@@ -144,7 +144,7 @@ test('posting drawer uses opportunity headings and leaves out pay and policies w
 });
 
 test('CAPTCHA alert follows the paused application while another card stays open', async ({page}) => {
-  const reason = 'Solve the CAPTCHA in the Workday browser on display :99. This application will resume automatically.';
+  const reason = 'Complete the security check in the browser window. We’ll continue automatically.';
   const paused = {finder_id:1, status:'captcha_pending', reason,
     job:{company:'Example Instruments', title:'Engineer', ats:'workday'}};
   const ready:Card = {finder_id:2, version:1, status:'ready', reason:'',
@@ -155,7 +155,7 @@ test('CAPTCHA alert follows the paused application while another card stays open
   }}));
   await page.goto('/apply');
   await page.route('**/api/apply-deck/version', r => r.fulfill({json:{version:paused.status}}));
-  const alert = page.getByRole('alert').filter({hasText:'CAPTCHA needs you'});
+  const alert = page.getByRole('alert').filter({hasText:'Security check needed'});
   await expect(alert).toBeInViewport();
   await expect(alert).toContainText('Example Instruments');
   await expect(alert).toContainText(reason);
