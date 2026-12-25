@@ -4,13 +4,21 @@ import hashlib
 import httpx
 import json
 import re
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 from playwright.sync_api import Error
 
 DOM_GUARD = r"""(() => {
   const stop = event => { event.preventDefault(); event.stopImmediatePropagation(); };
-  window.addEventListener('submit', stop, true);
+  const workday = location.origin === WORKDAY_ORIGIN;
+  const text = b => (b?.innerText || b?.value || b?.getAttribute('aria-label') || '').trim();
+  const review = () => [...document.querySelectorAll(
+    '[data-automation-id=applyFlowReviewPage],h1,h2,[role=heading],[aria-current=step],[data-automation-id=progressBarActiveStep]'
+  )].some(e => e.getClientRects().length && (e.matches('[data-automation-id=applyFlowReviewPage]')
+    || /^(?:step \d+ of \d+[:\s]+)?review(?: application)?$/i.test(text(e))));
+  const draftStep = b => workday && !review() && /^(sign in|save and continue|next)$/i.test(text(b))
+    && !/finali[sz]e|apply|submit|register/i.test(b.getAttribute('aria-label') || '');
+  window.addEventListener('submit', e => { if (!draftStep(e.submitter)) stop(e); }, true);
   for (const name of ['submit', 'requestSubmit']) {
     Object.defineProperty(HTMLFormElement.prototype, name, {value: () => {}});
   }
@@ -22,7 +30,9 @@ DOM_GUARD = r"""(() => {
       ? control.parentElement.querySelector('button') || control : control;
     const label = [button.innerText, button.value, button.getAttribute('aria-label'),
                    button.id, button.className, button.getAttribute('data-qa')].join(' ');
-    if (location.hostname.endsWith('.myworkdayjobs.com') &&
+    if (workday && (review() || /^create account$/i.test(text(button)))) return stop(event);
+    if (draftStep(button)) return;
+    if (workday && /^(apply|apply manually)$/i.test(text(button)) &&
         ['adventureButton','applyManually'].includes(button.dataset.automationId) &&
         !document.querySelector('form,[data-automation-id=applyFlowReviewPage]')) return;
     if (button.matches('input[type=image]') || (button.type === 'submit' && button.form)
@@ -68,13 +78,51 @@ def ashby_operation(data):
     return name if hashlib.sha256(query.encode()).hexdigest() == FILE_OPERATIONS[name] else None
 
 
-def permission(request, ats):
+WORKDAY_SECTIONS = (
+    'initialize|name|names|address|emailaddress|phonenumber|previousworker|source|workexperiences|educations|'
+    'webaddresses|socials|skills|languages|certifications|resume|resumeattachments|additionalattachments|'
+    'questionnaireresponse|uspersonalinfo|nonuspersonalinfo|selfidentify|termsandconditions|termslockmoment'
+)
+
+
+def workday_write(request, target, origin):
+    source = urlsplit(origin)
+    site = re.fullmatch(r'/(?:[a-z]{2}-[A-Z]{2}/)?([\w-]+)/job/.+', source.path)
+    host = re.fullmatch(r'([a-z0-9-]+)(?:\.wd\d+)?\.myworkdayjobs\.com', source.netloc)
+    if (not site or not host or source.scheme != 'https' or target.scheme != 'https'
+            or target.netloc != source.netloc or target.query or target.fragment):
+        return None
+    tenant = host[1]
+    path = target.path
+    post = request.method == 'POST'
+    if post and re.fullmatch(rf'/(?:[a-z]{{2}}-[A-Z]{{2}}/)?{site[1]}/login', path):
+        return 'login' if request.frame.parent_frame is None else None
+    if request.is_navigation_request():
+        return None
+    base = rf'/wday/(?:cxs|calypso/cxs/jobapplication)/{tenant}'
+    if post and re.fullmatch(rf'/wday/(?:cxs|calypso/cxs/common)/{tenant}/attachments', path):
+        return 'file'
+    if post and re.fullmatch(base + r'/jobpostings/[\w-]+/jobapplications', path):
+        return 'draft' if request.post_data == '{}' else None
+    if post and re.fullmatch(rf'/wday/calypso/cxs/common/{tenant}/questionnaire/[0-9a-f]{{32}}/definition', path):
+        return 'questionnaire'
+    if request.method == 'PUT' and re.fullmatch(base + r'/package/[0-9a-f]{32}/validate', path):
+        return 'validate'
+    if request.method in ('POST', 'PUT', 'PATCH') and re.fullmatch(
+            base + rf'/jobapplication/[\w-]+/(?:{WORKDAY_SECTIONS})(?:/[0-9a-f]{{32}})?', path):
+        return 'draft'
+    return None
+
+
+def permission(request, ats, origin=None):
     target = urlsplit(request.url)
     if re.search(r'/(?:submit|finalize|completesubmission)|[?&](?:action=)?(?:submit|finalize)',
                  unquote(target.path + '?' + target.query), re.I):
         return None
     if request.method in ('GET', 'HEAD', 'OPTIONS'):
         return 'read'
+    if ats == 'workday':
+        return workday_write(request, target, origin) if origin else None
     if request.method != 'POST' or target.scheme != 'https' or request.is_navigation_request():
         return None
     mime = request.headers.get('content-type', '')
@@ -87,7 +135,7 @@ def permission(request, ats):
     return None
 
 
-def install(context, ats, log):
+def install(context, ats, log, origin=None):
     def deny_api(*args, **kwargs):
         log({'guard': 'blocked', 'method': 'direct API'})
         raise Error('Direct Playwright API requests are disabled')
@@ -106,6 +154,19 @@ def install(context, ats, log):
                 return route.abort('blockedbyclient')
             if operation is fetch:
                 options['max_redirects'] = 0
+            if operation is send and ats == 'workday' and route.request.method in ('POST', 'PUT', 'PATCH'):
+                # Do not let Chromium replay a draft or credentials through a 307 or 308.
+                response = fetch(max_redirects=0)
+                try:
+                    if 300 <= response.status < 400:
+                        dest = urlsplit(urljoin(route.request.url, response.headers.get('location', '')))
+                        if (response.status not in (302, 303) or dest.scheme != 'https'
+                                or dest.netloc != urlsplit(origin).netloc
+                                or not route.request.url.endswith('/login')):
+                            return route.abort('blockedbyclient')
+                    return route.fulfill(response=response)
+                finally:
+                    response.dispose()
             return operation(**options)
 
         route.fetch = lambda **opts: forward(fetch, **opts)
@@ -115,7 +176,7 @@ def install(context, ats, log):
     def fence(route):
         request = route.request
         try:
-            allowed = permission(request, ats)
+            allowed = permission(request, ats, origin)
         except (Error, ValueError, TypeError):
             allowed = None
         if allowed != 'read':
@@ -138,7 +199,8 @@ def install(context, ats, log):
 
         owner.route = register_with_fence
 
-    context.add_init_script(DOM_GUARD)
+    workday_origin = 'https://' + urlsplit(origin).netloc if ats == 'workday' and origin else None
+    context.add_init_script(DOM_GUARD.replace('WORKDAY_ORIGIN', json.dumps(workday_origin)))
     for method in ('get', 'head', 'post', 'patch', 'put', 'delete', 'fetch'):
         setattr(context.request, method, deny_api)
     context.route_web_socket('**/*', lambda socket: socket.close())

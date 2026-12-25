@@ -1,18 +1,16 @@
-"""One process, one posting. Never enable submission or use a saved browser profile."""
+"""One process, one freshly prepared posting, one decision. Never authorize submission."""
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
-import sqlite3
-import tempfile
 import sys
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Browser, sync_playwright
 
-from career_agent import apply_deck as deck, deck_browser, deck_workday
+from budget import configure
 from guard import install, SchemaTransport
 
 folder = Path.cwd()
@@ -20,6 +18,10 @@ row = json.loads(sys.argv[1])
 ats = row['ats']
 data = Path(os.environ['CAREER_DATA_DIR'])
 dom = Path(__file__).with_name('dom.js').read_text()
+configure(data, Path(os.environ['READINESS_BUDGET']))
+
+from career_agent import apply_deck as deck, deck_browser, deck_workday
+from pipeline import prepare
 
 
 def save(name, value):
@@ -48,84 +50,123 @@ def capture(page):
         log({'capture_error': type(exc).__name__})
 
 
-def secure(browser):
-    context = browser.new_context(service_workers='block', accept_downloads=False)
-    install(context, ats, log)
+def instrument(context, origin=None):
+    if origin:
+        install(context, ats, log, origin=origin)
+    else:
+        install(context, ats, log)
 
     def response(r):
         if r.request.resource_type == 'document' or r.request.method != 'GET':
-            log({'host': urlsplit(r.url).hostname, 'method': r.request.method, 'http': r.status})
+            log({'host': urlsplit(r.url).hostname, 'method': r.request.method, 'http': r.status,
+                 'document': r.request.resource_type == 'document', 'cf': bool(r.headers.get('cf-ray')),
+                 'mitigated': r.headers.get('cf-mitigated')})
 
     context.on('response', response)
-    return context
 
 
-def visit(form=None):
-    with sync_playwright() as pw, pw.chromium.launch(headless=True) as browser:
-        context = secure(browser)
+def visit(url=None):
+    with sync_playwright() as pw, pw.chromium.launch(headless=False, channel='chromium') as browser:
+        context = browser.new_context(service_workers='block', accept_downloads=False)
+        instrument(context)
         page = context.new_page()
         try:
-            if form and ats == 'workday':
-                guard = deck_workday.WorkdayGuard(context, page, form, allow_finalize=False)
-                profile = json.loads((folder.parent.parent / 'profile.json').read_text())
-                account = deck_workday.WorkdayAccount(folder, urlsplit(form.apply_url).hostname, profile['email'])
-                page.goto(form.apply_url, wait_until='domcontentloaded', timeout=30000)
-                deck_workday.open_wizard(page, guard, account, event, draft_only=True)
-                return 'Workday wizard requires further steps'
-            page.goto(row['url'], wait_until='domcontentloaded', timeout=30000)
+            page.goto(url or row['url'], wait_until='domcontentloaded', timeout=30000)
             page.wait_for_timeout(1800)
-            return 'unsupported' if not deck.parse_deck_posting(row['url']) else 'no saved form'
+        except Exception as exc:
+            log({'visit_error': type(exc).__name__})
         finally:
             capture(page)
 
 
-def prepare_new(posting):
-    """A new adapter can be exercised before its postings exist in the saved deck."""
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        shutil.copyfile(data / 'application.db', root / 'application.db')
-        shutil.copytree(data / 'uploads', root / 'uploads')
-        store = deck.Store(root)
-        with store.db() as db:
-            [(scope,)] = db.execute("SELECT DISTINCT scope FROM records WHERE kind='apply_card'").fetchall()
-        form = deck.normalize_deck_form(deck.read_deck_form(posting, transport=SchemaTransport()))
-        profile, paths, config = deck.load_profile(store, scope, ats=form.ats)
-        job = dict(company=form.board, title=form.title, location=', '.join(form.locations),
-                   ats=form.ats, description='', employer_url=row['url'])
-        answers, _ = deck.draft_answers(store, scope, form, job, profile,
-                                         {k: Path(v).name for k, v in paths.items()}, config,
-                                         deck.profile_summary(store, scope)['facts'])
-        return dict(job=job, form=form.model_dump(), answers={k: a.model_dump() for k, a in answers.items()},
-                    files=paths, hashes={k: hashlib.sha256(Path(v).read_bytes()).hexdigest()
-                                         for k, v in paths.items()}, status='unreviewed')
+def reuse_account(host):
+    ledger = os.environ.get('READINESS_ACCOUNTS')
+    if not ledger:
+        return
+    vault = Path(ledger)
+    with (vault / 'lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        entries = map(json.loads, (vault / 'ledger.jsonl').read_text().splitlines())
+        account = next((d for d in entries if d['site'] == host), None)
+        if not account:
+            return
+        source = Path(account['password_file']).resolve()
+        if not source.is_relative_to(vault.resolve()):
+            raise ValueError('Account outside vault')
+        record = json.loads(source.read_text())[host]
+        if record['status'] != 'signed_in' or record['email'] != account['email']:
+            return
+        target = data / 'private' / 'workday-accounts.json'
+        target.parent.mkdir(exist_ok=True)
+        target.write_text(json.dumps({host: record}))
+        log({'event': 'existing_account'})
+
+
+def wizard(card, form):
+    store = deck.Store(data)
+    with store.db() as db:
+        [(scope,)] = db.execute("SELECT DISTINCT scope FROM records WHERE kind='apply_card'").fetchall()
+    reuse_account(urlsplit(form.apply_url).hostname)
+    create = Browser.new_context
+    fill_step = deck_workday.fill_step
+    steps = []
+
+    def context(browser, **options):
+        options.update(service_workers='block', accept_downloads=False)
+        ctx = create(browser, **options)
+        instrument(ctx, form.apply_url)
+        close = browser.close
+
+        def finish():
+            try:
+                if ctx.pages:
+                    capture(ctx.pages[0])
+            finally:
+                close()
+        browser.close = finish
+        return ctx
+
+    def step(page, form, title, *args, **kw):
+        result = fill_step(page, form, title, *args, **kw)
+        rows, gaps, fields, answers = result
+        steps.append(title)
+        save(f'step-{len(steps)}', dict(title=title, rows=rows, fields=[f.model_dump() for f in fields],
+                                       answers=answers, gaps=[f.id for f in gaps], dom=page.evaluate(dom)))
+        return result
+
+    def gap(*args):
+        raise ValueError('Workday requires an answer on this step.')
+
+    host = urlsplit(form.apply_url).hostname
+    tenant_lock = Path(os.environ['READINESS_BUDGET']) / (host + '.lock')
+    with tenant_lock.open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with patch.object(Browser, 'new_context', context), patch.object(deck_workday, 'fill_step', step):
+            result = deck_workday.fill_workday(store, scope, card, form, folder / 'product.png', event, gap)
+    result.pop('workday_draft_id', None)
+    return result
 
 
 def run():
-    if 'CAREER_ALLOW_SUBMIT' in os.environ or deck.submit_enabled():
+    if 'CAREER_ALLOW_SUBMIT' in os.environ or deck.submit_enabled() or os.getenv('DISPLAY') in ('', ':4', None):
         raise RuntimeError('Unsafe configuration')
-    db = sqlite3.connect(f'file:{data}/application.db?mode=ro', uri=True)
-    record = db.execute("""SELECT payload FROM records WHERE kind='apply_card'
-                         AND json_extract(payload,'$.job.employer_url')=?""", (row['url'],)).fetchone()
-    posting = deck.parse_deck_posting(row['url'])
-    if record:
-        card = json.loads(record[0])
-    elif posting and posting.ats == ats and ats != 'workday':
-        try:
-            card = prepare_new(posting)
-        except Exception:
-            visit()
-            raise
-    else:
-        return {'reason': visit()}
+    try:
+        card = prepare(data, row, save, log)
+    finally:
+        os.environ.pop('ANTHROPIC_API_KEY', None)
+    save('review', {k: card.get(k) for k in ('form', 'answers', 'hashes', 'status', 'flags', 'missing', 'letter')})
+    if card['status'] != 'filling':
+        posting = deck.parse_deck_posting(row['url'])
+        visit(posting.apply_url if posting else None)
+        return dict(status=card['status'], reason=card.get('reason') or card['status'], submit_clicked=False)
     form = deck.ApplicationForm.model_validate(card['form'])
-    if not posting or form.apply_url != posting.apply_url or form.ats != ats:
-        return {'reason': visit()}
-    answers = card['answers']
-    hashes = card['hashes']
-    save('review', dict(form=card['form'], answers=answers, hashes=hashes,
-                        accepted_at=card.get('accepted_at'), status=card['status'], flags=card.get('flags')))
+    posting = deck.parse_deck_posting(row['url'])
+    if not posting or form.apply_url != posting.apply_url or form.ats != ats or card.get('authorized_submit'):
+        raise ValueError('Posting or authorization changed')
+    answers, hashes = card['answers'], card['hashes']
+    save('inputs', dict(form=form.model_dump(), answers=answers, hashes=hashes))
     if ats == 'workday':
-        return {'reason': visit(form)}
+        return wizard(card, form)
     try:
         bound = deck.reconcile_form(form, deck.read_deck_form(posting, transport=SchemaTransport()), answers)
     except Exception as exc:
@@ -137,36 +178,27 @@ def run():
         return {'reason': 'schema changed'}
     form, answers, _ = bound
     draft = deck.Draft(answers=answers, **deck.coverage(form.fields, {k for k,a in answers.items() if a['value']}))
-    files = {k: data / 'uploads' / Path(v).name for k,v in card['files'].items()}
-    if any(f.file_upload and answers[f.id]['value'] == 'cover_letter' for f in form.fields):
-        path = files['cover_letter'] = folder / 'cover-letter.pdf'
-        if card.get('letter'):
-            content = deck.letter_pdf(card['letter'])
-        else:
-            from career_agent.letter_policy import LetterPolicy
-            if 'cover_letter' not in hashes:
-                visit()
-                return {'reason': 'missing approved letter'}
-            content = LetterPolicy(mode='blank').pdf(None)
-        path.write_bytes(content)
-        hashes.setdefault('cover_letter', hashlib.sha256(content).hexdigest())
+    files = {k: Path(v) for k,v in card['files'].items()}
     for key, path in files.items():
-        if path.is_symlink() or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != hashes[key]:
+        if not path.resolve().is_relative_to(data) or path.is_symlink() or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != hashes[key]:
             visit()
             return {'reason': 'missing or changed attachment', 'role': key}
     save('inputs', dict(form=form.model_dump(), answers=answers, hashes=hashes))
-    prepare = deck_browser.prepare_route
+    original_route = deck_browser.prepare_route
 
     def prepare_route(route, url, **options):
         if ats == 'ashby':
             options['ashby_live'] = True
-        return prepare(route, url, **options)
+        return original_route(route, url, **options)
 
     def open_browser(pw, *, live):
         if live:
             raise RuntimeError('Unexpected submit mode')
-        browser = pw.chromium.launch(headless=True)
-        context = secure(browser)
+        browser = pw.chromium.launch(channel='chromium', headless=False)
+        context = browser.new_context(service_workers='block', accept_downloads=False)
+        instrument(context)
+        if hasattr(deck_browser, 'minimize'):
+            context.on('page', deck_browser.minimize)
         close = browser.close
         if ats == 'ashby':
             add = context.add_init_script
@@ -204,7 +236,9 @@ def run():
 
 if __name__ == '__main__':
     try:
-        save('outcome', run())
+        result = run()
+        result.pop('final_url', None)
+        save('outcome', result)
     except ValueError as exc:
         save('outcome', {'reason': str(exc)[:300]})
     except Exception as exc:

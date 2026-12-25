@@ -86,3 +86,63 @@ def test_post_allowlist():
     assert permission(req, 'greenhouse') == 'file'
     req.url += 'applications'
     assert permission(req, 'greenhouse') is None
+
+
+def test_workday_write_policy():
+    host = 'https://example.wd1.myworkdayjobs.com'
+    source = host + '/en-US/Careers/job/City/Example_R1'
+    draft = '/wday/cxs/example/jobapplication/draft-id/'
+    package = 'a' * 32
+    req = SimpleNamespace(is_navigation_request=lambda: False, frame=SimpleNamespace(parent_frame=None))
+
+    def check(method, path, payload='{}'):
+        req.url, req.method, req.post_data = host + path, method, payload
+        return permission(req, 'workday', source)
+
+    assert check('POST', '/en-US/Careers/login') == 'login'
+    assert check('POST', '/Other/login') is None
+    assert check('POST', '/Careers/register') is None
+    assert check('POST', '/Careers/login?next=apply') is None
+    assert check('POST', '/wday/cxs/example/jobpostings/R1/jobapplications') == 'draft'
+    assert check('POST', '/wday/cxs/example/jobpostings/R1/jobapplications', '{"final":true}') is None
+    assert check('PUT', draft + 'names') == 'draft'
+    assert check('PATCH', draft + 'resumeattachments/' + package) == 'draft'
+    assert check('DELETE', draft + 'resumeattachments/' + package) is None
+    assert check('POST', '/wday/calypso/cxs/jobapplication/example/jobapplication/abc/selfidentify') == 'draft'
+    assert check('POST', '/wday/calypso/cxs/common/example/attachments') == 'file'
+    assert check('POST', f'/wday/calypso/cxs/common/example/questionnaire/{package}/definition') == 'questionnaire'
+    assert check('PUT', f'/wday/cxs/example/package/{package}/validate') == 'validate'
+    for path in ('finalize', 'submit', 'submitApplication', 'completeSubmission', 'name?confirm=yes',
+                 'name/../finalize', 'name%2ffinalize', 'send', 'review', 'register'):
+        assert check('POST', draft + path) is None
+    assert check('PATCH', draft.replace('example', 'another') + 'resume') is None
+    assert check('POST', draft + 'resume') == 'draft'
+    assert permission(req, 'workday', source.replace('wd1', 'wd2')) is None
+    assert permission(req, 'workday') is None
+    req.is_navigation_request = lambda: True
+    assert check('POST', draft + 'names') is None
+    assert check('POST', '/Careers/login') == 'login'
+    req.frame.parent_frame = object()
+    assert check('POST', '/Careers/login') is None
+
+
+def test_workday_dom_guard():
+    origin = 'https://synthetic.wd1.myworkdayjobs.com/Careers/job/Remote/Product_R1'
+    with sync_playwright() as pw, pw.chromium.launch(headless=True) as browser:
+        context = browser.new_context(service_workers='block')
+        install(context, 'workday', lambda _: None, origin=origin)
+        context.route('**/*', lambda route: route.fulfill(content_type='text/html', body="""
+            <form onsubmit="event.preventDefault();window.steps=(window.steps||0)+1">
+              <button>Sign In</button><button>Next</button><button>Save and Continue</button>
+              <button>Create Account</button><button>Submit</button>
+              <button type="button" onclick="window.wrong=true">Apply</button>
+            </form>
+        """))
+        page = context.new_page()
+        page.goto(origin)
+        for button in page.get_by_role('button').all():
+            button.click()
+        assert page.evaluate('window.steps===3 && !window.wrong')
+        page.evaluate("document.body.insertAdjacentHTML('beforeend','<h2>Review</h2>')")
+        page.get_by_text('Next').click()
+        assert page.evaluate('window.steps===3')
