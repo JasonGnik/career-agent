@@ -852,3 +852,22 @@ def test_workday_source_uses_only_configured_flat_choices():
         assert page.title() == result.value == 'Indeed'
         assert not result.needs_review
         browser.close()
+
+
+@pytest.mark.parametrize('threshold,confirmed,expected', [
+    (18, True, 'y'), (21, True, None), (18, False, None), (18, 'false', None),
+])
+def test_workday_loaded_menu_reuses_only_a_confirmed_adult_threshold(store, threshold, confirmed, expected):
+    from career_agent.ats_schema import ApplicationForm, FormField
+    from career_agent.deck_answers import ApplyProfile, draft_answers
+
+    field = FormField(id='age', name='age', label=f'Are you at least {threshold} years of age?',
+                      raw_type='prompt', type='single_select', required=True, section='Application Questions 1',
+                      options=[dict(value='n', label='No'), dict(value='y', label='Yes')])
+    form = ApplicationForm(ats='workday', board='test', job_id='1', title='Role', apply_url='', source_url='',
+                           fields=[field])
+    profile = dict(answer_preferences=dict(over_18=confirmed))
+    answers, _ = draft_answers(store, SCOPE, form, {'company': 'Example'}, profile, {}, ApplyProfile(), authorized=True)
+    assert answers['age'].value == expected
+    if expected:
+        assert answers['age'].source == 'profile.age_eligibility' and not answers['age'].needs_review
