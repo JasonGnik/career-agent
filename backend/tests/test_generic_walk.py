@@ -1,0 +1,122 @@
+import pytest
+
+from career_agent import deck_browser, generic_application, generic_walk
+from career_agent.generic_application import parse_deck_posting
+
+URL = 'https://careers.example.org/positions/88'
+PROFILE = dict(first_name='Alex', last_name='Example', full_name='Alex Example',
+               email='alex@example.invalid', phone='3125550142',
+               answer_preferences={'draft_unverified': True}, eeo={})
+JOB = dict(company='Example Studio', title='Engineer', url=URL, location='United States')
+
+STEPS = """<title>Engineer</title>
+<form id=application>
+  <section id=one>
+    <label>First name<input required></label>
+    <label>Email<input type=email required></label>
+    <button type=button onclick="one.hidden=true; two.hidden=false">Next</button>
+  </section>
+  <section id=two hidden>
+    <label>Phone<input type=tel required></label>
+    <label>Resume<input type=file required></label>
+    <button type=button onclick="two.hidden=true; review.hidden=false">Continue</button>
+  </section>
+  <section id=review hidden>
+    <p>Review your application</p>
+    <button type=submit onclick="document.body.textContent='sent'">Submit application</button>
+  </section>
+</form>"""
+
+
+@pytest.fixture
+def employer(monkeypatch, tmp_path):
+    original = deck_browser.open_browser
+    state = {'html': STEPS, 'requests': []}
+
+    def open_browser(pw, *, live):
+        assert not live
+        browser, _ = original(pw, live=False)
+        context = browser.new_context(service_workers='block')
+
+        def serve(route):
+            state['requests'].append((route.request.method, route.request.url))
+            route.fulfill(content_type='text/html; charset=utf-8', body=state['html'])
+
+        context.route('**/*', serve)
+        return browser, context
+
+    monkeypatch.setattr(deck_browser, 'open_browser', open_browser)
+    monkeypatch.setattr(generic_application.socket, 'getaddrinfo',
+                        lambda *a, **kw: [(None, None, None, None, ('8.8.8.8', 443))])
+    resume = tmp_path / 'resume.pdf'
+    resume.write_bytes(b'%PDF-1.4 synthetic resume')
+    state['resume'] = resume
+    return state
+
+
+def walk(employer):
+    posting = parse_deck_posting(URL)
+    with generic_application.guarded_page() as page:
+        page.goto(URL, wait_until='domcontentloaded')
+        return generic_walk.walk(page, posting, PROFILE, {'resume': employer['resume']}, JOB)
+
+
+def test_walker_reaches_review_and_never_submits(employer):
+    result = walk(employer)
+    assert result['status'] == 'review', result
+    assert not result['submit_clicked']
+    assert [page['fields'] for page in result['pages']] == [
+        ['First name', 'Email'], ['Phone', 'Resume']]
+    assert result['pages'][0]['readback'][0]['value'] == 'Alex'
+    assert result['pages'][1]['readback'][0]['value'] == '3125550142'
+    assert all(method == 'GET' for method, _ in employer['requests'])
+
+
+def test_review_page_still_fills_visible_questions(employer):
+    employer['html'] = """<form id=application>
+        <section id=one>
+          <label>Email<input type=email required></label>
+          <button type=button onclick="one.hidden=true; review.hidden=false">Next</button>
+        </section>
+        <section id=review hidden>
+          <label>Phone<input type=tel required></label>
+          <button type=submit onclick="document.body.textContent='sent'">Submit application</button>
+        </section>
+    </form>"""
+    result = walk(employer)
+    assert result['status'] == 'review', result
+    assert result['pages'][-1]['readback'][0]['value'] == '3125550142'
+    assert not result['submit_clicked']
+
+
+def test_walker_stops_when_submit_is_already_visible(employer):
+    employer['html'] = """<form id=application>
+        <label>Email<input type=email required></label>
+        <button type=submit onclick="document.body.textContent='sent'">Submit application</button>
+    </form>"""
+    result = walk(employer)
+    assert result['status'] == 'review', result
+    assert result['pages'][0]['readback'][0]['value'] == 'alex@example.invalid'
+    assert not result['submit_clicked']
+
+
+def test_walker_hands_off_a_sign_in_page(employer):
+    employer['html'] = """<form id=application>
+        <label>Email<input type=email required></label>
+        <label>Password<input type=password required></label>
+        <button type=submit>Sign in</button>
+    </form>"""
+    result = walk(employer)
+    assert result['status'] == 'needs_manual'
+    assert 'sign in' in result['reason']
+    assert not result['submit_clicked']
+
+
+def test_page_text_lists_labels_without_a_screenshot(employer):
+    posting = parse_deck_posting(URL)
+    with generic_application.guarded_page() as page:
+        page.goto(URL, wait_until='domcontentloaded')
+        from career_agent.generic_fields import extract_fields
+        text = generic_walk.page_text(extract_fields(page))
+    assert 'First name' in text and 'Email' in text
+    assert 'screenshot' not in text.casefold()
