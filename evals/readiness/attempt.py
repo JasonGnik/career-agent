@@ -147,6 +147,27 @@ def wizard(card, form):
     return result
 
 
+def guarded_reader(pw, *, live):
+    if live:
+        raise RuntimeError('Unexpected live reader')
+    browser = pw.chromium.launch(channel='chromium', headless=False)
+    context = browser.new_context(service_workers='block', accept_downloads=False)
+    instrument(context)
+    close = browser.close
+
+    def finish():
+        try:
+            if context.pages:
+                capture(context.pages[0])
+                for name in ('dom.json', 'validated.png'):
+                    if Path(name).exists():
+                        Path(name).replace('reader-' + name)
+        finally:
+            close()
+    browser.close = finish
+    return browser, context
+
+
 def run():
     if 'CAREER_ALLOW_SUBMIT' in os.environ or deck.submit_enabled() or os.getenv('DISPLAY') in ('', ':4', None):
         raise RuntimeError('Unsafe configuration')
@@ -237,7 +258,11 @@ def run():
 
 if __name__ == '__main__':
     try:
-        result = run()
+        if getattr(deck, 'uses_dom', lambda _: False)(ats):
+            with patch.object(deck_browser, 'open_browser', guarded_reader):
+                result = run()
+        else:
+            result = run()
         result.pop('final_url', None)
         save('outcome', result)
     except ValueError as exc:
