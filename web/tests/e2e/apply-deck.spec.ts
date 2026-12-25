@@ -746,7 +746,8 @@ test('live approval shows review drafts even when the cover letter opened first'
   const card: Card = {
     finder_id:9, version:1, status:'ready', reason:'', letter:'Dear team', letter_needs_review:true,
     job:{company:'Studio', title:'Engineer', location:'Remote', url:'https://jobs.lever.co/studio/9'},
-    form:{fields:[{id:'why',label:'Why this role?',type:'textarea',required:true,options:[]}]},
+    form:{fields:[{id:'why',label:'Why this role?',type:'textarea',required:true,options:[]},
+      {id:'letter',label:'Cover letter',type:'file',required:false,options:[]}]},
     answers:{why:{source:'model draft',value:'I build scheduling tools.',needs_review:true,reason:'From résumé'}},
     review_question_ids:['why'],
   };
@@ -1018,7 +1019,24 @@ test('written answers grow across employer field types and keep keyboard focus',
   }
 });
 
-test('a blank PDF appears in application answers without a letter editor', async ({ page }) => {
+test('the letter editor requires an employer field, even with a template', async ({ page }) => {
+  const card: Card = {
+    finder_id: 1, version: 1, status: 'ready', reason: '', letter: 'Dear team', letter_field_ids: [],
+    job: { ats: 'ashby', company: 'Studio', title: 'Designer', location: 'Remote', url: 'https://example.invalid/jobs/1' },
+    form: { fields: [{ id: 'name', type: 'text', label: 'Name', required: true, options: [] }] },
+    flags: ['Cover letter needs your name in the signature.'],
+  };
+  await page.route('**/api/apply-deck', route => route.fulfill({ json: {
+    cards: [card], counts: {}, cost_usd: 0, unprepared: 0, submit_enabled: false,
+  } }));
+  await page.goto('/apply');
+  await page.getByRole('button', { name: 'Application answers' }).click();
+  await expect(page.getByRole('article')).not.toContainText(/cover letter/i);
+  await page.keyboard.press('e');
+  await expect(page.getByRole('textbox', { name: 'Cover letter' })).toHaveCount(0);
+});
+
+test('only an attached letter offers a PDF download', async ({ page }) => {
   const card: Card = {
     finder_id: 1, version: 1, status: 'ready', reason: '', letter_mode: 'blank', letter_field_ids: ['letter'],
     job: { ats: 'greenhouse', company: 'Studio', title: 'Designer', location: 'Remote', url: 'https://example.invalid/jobs/1' },
@@ -1031,7 +1049,17 @@ test('a blank PDF appears in application answers without a letter editor', async
   await page.goto('/apply');
   await page.getByRole('button', { name: 'Application answers' }).click();
   await expect(page.getByText('Blank page · PDF')).toBeVisible();
+  const download = page.getByRole('link', { name: 'Download PDF' });
+  await expect(download).toHaveAttribute('href', '/api/apply-deck/letter-policy/pdf');
   await expect(page.getByRole('button', { name: /Edit cover letter/ })).toHaveCount(0);
   await page.keyboard.press('e');
   await expect(page.getByRole('textbox', { name: 'Cover letter' })).toHaveCount(0);
+
+  card.form!.fields[0].required = false;
+  card.answers!.letter.value = null;
+  await page.reload();
+  await page.getByRole('button', { name: 'Application answers' }).click();
+  await expect(page.getByText('Optional · Left blank')).toBeVisible();
+  await expect(download).toHaveCount(0);
+  await expect(page.getByText('Blank page · PDF')).toHaveCount(0);
 });
