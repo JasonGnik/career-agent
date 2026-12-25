@@ -1010,6 +1010,9 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None, country='',
                     'reason': 'Your saved answer differs from your current profile. Confirm which answer applies.',
                 })
             return answer
+        if (legal_key == 'work_authorization:United States' and yes_no == 'Yes'
+                and eligibility_profile_value(profile, legal_key) == yes_no):
+            return Answer(reason='The employer asks which type of US work authorization applies.')
         return Answer(source='answer memory', reason='Saved answer does not uniquely match an offered option.')
     if scoped_only:
         if legal_key and (text := eligibility_profile_value(profile, legal_key)):

@@ -260,6 +260,24 @@ def disclosure_fallback(field):
 def work_status_answer(field, question, profile, job, country, cfg, interview):
     if field.type not in ('boolean', 'single_select', 'multi_select'):
         return None
+    if (not field.survey and field.type in ('boolean', 'single_select')
+            and question_context(field).rstrip(' .…') in ('', 'select', 'choose one')
+            and (interview or {}).get('work_authorization.status') in ('us_citizen', 'us_permanent_resident')
+            and (profile.get('visa_sponsorship') or {}).get('United States') is False
+            and (profile.get('work_authorization') or {}).get('United States') is True):
+        conditional = re.fullmatch(
+            r'if applying for new york: will you require visa sponsorship either now or in the future '
+            r'in order to work in the us\? \(applying for brussels\? select no\.\)', question)
+        maintenance = re.fullmatch(
+            r'will you now,? or in the future,? require visa sponsorship to maintain work eligibility'
+            r'(?:\? \(i\.e\. f1, h1b, etc\.\))?', question)
+        if conditional or (maintenance and (country == 'United States' or (
+                not country and profile.get('country') == 'United States'
+                and re.search(r'\bnew york, ny\b', normalize(job.get('location') or ''))
+                and re.search(r'\bnyc location\b', normalize(job.get('description') or ''))))):
+            if value := remembered_choice(field, 'No'):
+                return Answer(value=value, source='review draft', needs_review=True,
+                              reason='Based on your US work rights. Confirm you’re applying for the US location.')
     if (country == 'United States' and (interview or {}).get('work_authorization.status') in (
             'us_citizen', 'us_permanent_resident') and (profile.get('visa_sponsorship') or {}).get(country) is False
             and (profile.get('work_authorization') or {}).get(country) is True
