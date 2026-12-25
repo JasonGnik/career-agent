@@ -98,7 +98,6 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   card: Card; live: boolean; workdayDraft?: boolean; saveDecision: (body: object) => Promise<void>; refresh: () => Promise<void>
 }) {
   const [isLetter, setIsLetter] = useState(false);
-  const [openedLetter, setOpenedLetter] = useState(false);
   const article = useRef<HTMLElement>(null);
   const [edits, setEdits] = useState<Record<string,Value>>({});
   const [editing, setEditing] = useState<Set<string>>(new Set());
@@ -222,21 +221,11 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
       toggle('review');
       return;
     }
-    if (live && showLetter && card.letter_needs_review && !openedLetter) {
-      editLetter();
-      return;
-    }
-    if (live && questions.length && (panel !== 'answers' || isLetter)) {
-      setIsLetter(false);
-      setPanel('answers');
-      return;
-    }
     void decide(waiting ? 'save' : 'accept');
   }
   function editLetter() {
     if (!showLetter) return;
     setPanel('answers');
-    setOpenedLetter(true);
     setIsLetter(true);
     requestAnimationFrame(() => editRef.current?.focus());
   }
