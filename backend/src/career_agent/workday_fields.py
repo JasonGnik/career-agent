@@ -161,6 +161,25 @@ def workday_eligibility(field, profile):
             if fact := _country_answer(profile, 'work_authorization', 'United States'):
                 if selected := _choice(field, fact[1]):
                     return standard(selected, 'Matched your current US work authorization.', fact[0])
+        if (profile.get('_posting_country') == 'United States' and profile.get('_work_status') == 'us_citizen'
+                and us_work_without_sponsorship(profile)):
+            prompt = label.rstrip('\u200b? ')
+            if re.fullmatch(
+                    r'are you (?:(?:legally )?authorized to work in the country (?:in which (?:you are applying|'
+                    r'the position is located)|or location to which you are applying)|authorized to be lawfully '
+                    r'employed in the u\.s\.|currently legally authorized to work for [\w &.-]+ on a full-time basis '
+                    r'for an indefinite period of time in the country where this role is based)', prompt):
+                return standard(_choice(field, 'Yes'), 'Confirmed US work authorization for this US posting.',
+                                'profile.interview.work_authorization.status')
+            if re.fullmatch(
+                    r'(?:do|will) you now,? or in the future,? require (?:'
+                    r'sponsorship to work where this job is located \(e\.g\. h-1b, etc\.\)|'
+                    r'sponsorship to legally work in the country where this role is located|'
+                    r'visa sponsorship to work in the country or location to which you are applying|'
+                    r'employment sponsorship \(e\.g\. visa, work permit\) in the country in which the position is located)',
+                    prompt):
+                return standard(_choice(field, 'No'), 'Confirmed US citizenship and sponsorship facts for this US posting.',
+                                'profile.interview.work_authorization.status')
         if (profile.get('has_restrictive_agreement') is False
                 and label == 'are you subject to any employment agreements that contain a non-compete or other '
                              'restrictions with your current or most recent employer? if yes, you may be asked '
@@ -855,6 +874,12 @@ def workday_contract_draft(field, job, profile, cfg):
             return Answer(value=f"Yes, I'm open to the {durations.pop()}-month term in the posting.",
                           source='review draft', needs_review=True,
                           reason='Check your availability for the advertised contract length.')
+    if label == 'what are your salary expectations' and profile['answer_preferences'].get('accept_compensation'):
+        annual = salary_answer(field, 'desired annual salary', job, cfg)
+        if not annual.value:
+            return Answer(value='I’d like to discuss the pay range for this role and how the total package is structured.',
+                          source='salary proposal', needs_review=True,
+                          reason='Check this draft before sharing your salary expectations. ' + annual.reason)
     if (label == 'what is your desired gross (before tax) annual salary or hourly/monthly rate, '
                  'as applicable in your country' and profile.get('answer_preferences', {}).get('accept_compensation')):
         annual = salary_answer(field, 'desired annual salary', job, cfg)
