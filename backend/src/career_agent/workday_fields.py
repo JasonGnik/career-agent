@@ -7,7 +7,7 @@ from pathlib import Path
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
-from .application_judgment import eligibility_question, eligibility_text, normalize
+from .application_judgment import SOURCE_LABELS, eligibility_question, eligibility_text, normalize, workday_source
 from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement,
                          hispanic_or_latino_question, human_only,
                          privacy_read_acknowledgement, restrictive_agreement_answer)
@@ -215,6 +215,16 @@ def field_answer(f, answer, step, profile, cfg, facts, *, authorized=True):
             return standard(str(getattr(start, part)), 'Start date from profile.', 'profile.start_date')
     if policy := policy_answer(f, cfg):
         return policy
+    if (key == 'candidateIsPreviousWorker' and normalize(step) == 'my information'
+            and not answer.value and not f.description and (profile.get('answer_preferences') or {}).get('draft_unverified')):
+        # The radio asks about prior work. Manager and property details are conditional follow-ups.
+        question, _, details = f.label.partition('?')
+        if re.fullmatch(r"if so, please provide your last manager['’]s name"
+                        r"(?:, your former work email address,)? and if applicable what property(?:/project)? "
+                        r"you worked at\.", normalize(details)):
+            prior_field = f.model_copy(update={'label': question + '?'})
+            if history := previous_employer_answer(prior_field, profile.get('_employer', ''), profile, cfg, facts):
+                return history.model_copy(update={'needs_review': True})
     if prior := previous_employer_answer(f, profile.get('_employer', ''), profile, cfg, facts):
         if (prior.value is None and answer.source == 'standard answer' and not answer.needs_review
                 and f.type == 'single_select' and answer.value):
@@ -459,7 +469,11 @@ def open_prompt(page, target):
     target.focus()
 
 
-def choose_prompt(page, control, field, answer_for, fallbacks=()):
+BOARD_NAMES = ('linkedin', 'indeed', 'glassdoor', 'career builder', 'careerbuilder', 'monster', 'simply hired', 'other job board')
+BOARD_GROUPS = ('job board', 'job boards', 'job sites', 'internet')
+
+
+def choose_prompt(page, control, field, answer_for, fallbacks=(), *, draft_board=False):
     box = control.locator('input:visible').first
     target = box if box.count() else control.first
     # Some prompts only load matches after typing. Obtain the candidate's search term
@@ -478,7 +492,8 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
             normalize(current) == normalize(fallback) for fallback in fallbacks)):
         return Answer(value=current, source='prefilled', reason='Workday prefilled this choice.', needs_review=False)
     open_prompt(page, target)
-    searchable = not strict and bool(hint) and not fallbacks and target.evaluate("e=>e.tagName === 'INPUT' && !e.readOnly")
+    draft_board = draft_board and not strict and not fallbacks and workday_source(field)
+    searchable = not strict and not draft_board and bool(hint) and not fallbacks and target.evaluate("e=>e.tagName === 'INPUT' && !e.readOnly")
     if searchable:
         target.fill(hint)
         target.press('Enter')  # Workday prompt searches run on Enter
@@ -541,8 +556,7 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
     answer = answer_for(field)
     def eligibility_option(name):
         # Source menus include sponsored ads and professional associations.
-        if fallbacks and normalize(name) in (
-                'indeed sponsored', 'indeed sponsored job', 'american institute of certified public accountants'):
+        if (fallbacks or draft_board) and normalize(name) in SOURCE_LABELS:
             return False
         return eligibility_text(name)
 
@@ -555,7 +569,17 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
                 index = matches[0]
                 options.nth(offered[index][0]).click()
                 return standard(labels[index], 'Matched a configured job board.', 'profile.source_fallbacks')
-    if answer.value and answer.needs_review:
+    # Discover a real board before presenting the choice. Replay a saved leaf via the same parent.
+    parent = None
+    if draft_board and not any(map(eligibility_option, labels)):
+        groups = [i for i, label in enumerate(labels) if normalize(label) in BOARD_GROUPS]
+        boards = [i for i in groups if normalize(labels[i]) in ('job board', 'job boards')]
+        groups = boards or groups
+        wanted = normalize(answer.value or '')
+        if len(groups) == 1 and (not wanted or wanted in BOARD_GROUPS or
+                                 (wanted in BOARD_NAMES and wanted not in map(normalize, labels))):
+            parent = groups[0]
+    if parent is None and answer.value and answer.needs_review:
         close_popups(page)
         if searchable:
             target.fill('')
@@ -570,6 +594,8 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
     pick = closest_option(answer.value, labels) if isinstance(answer.value, str) else None
     if pick is not None and answer.value and not acceptable_prompt_prefill(answer.value, labels[pick]):
         pick = None
+    if parent is not None:
+        pick = parent
     if pick is not None:
         chosen = labels[pick]
         options.nth(offered[pick][0]).click()
@@ -580,7 +606,7 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
                 return []
             return [x for x in offered_now(timeout) if x[1] not in labels]
         nested = nested_now()
-        if not nested and fallbacks:
+        if not nested and (fallbacks or parent is not None):
             page.wait_for_timeout(1500)
             nested = nested_now(5000)
         if nested:
@@ -588,6 +614,8 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
                 names = [x[1] for x in nested]
                 child = None
                 if strict or any(map(eligibility_option, names)):
+                    break
+                if parent is not None:
                     break
                 for preferred in (answer.value, *fallbacks):
                     child = closest_option(preferred, names)
@@ -610,13 +638,24 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
                     break
                 page.wait_for_timeout(250)
                 nested = nested_now()
+            if parent is not None and not strict and not any(map(eligibility_option, names)):
+                field.options = [Option(value=name, label=name) for name in names]
+                if wanted in BOARD_NAMES and not answer.needs_review and names.count(answer.value) == 1:
+                    child = names.index(answer.value)
+                elif not wanted or wanted in BOARD_GROUPS:
+                    boards = [normalize(name) for name in names]
+                    for board in BOARD_NAMES:
+                        if boards.count(board) == 1:
+                            close_popups(page)
+                            return Answer(value=names[boards.index(board)], source='source proposal', needs_review=True,
+                                          reason='Suggested a listed job board. Check how you found this posting.')
             if child is None:
                 close_popups(page)
                 field.options = [Option(value=x[1], label=x[1]) for x in nested]
                 return Answer(reason=f'Pick a "{chosen}" sub-option.', needs_review=True)
             options.nth(nested[child][0]).click()
             chosen = nested[child][1]
-        elif fallbacks:
+        elif fallbacks or parent is not None:
             # A category such as "Job Board" is not a valid leaf; don't report it as filled.
             close_popups(page)
             return Answer(reason=f'Pick a "{chosen}" sub-option.', needs_review=True)
@@ -923,7 +962,8 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
                     return field_answer(field, supplied[field.id], step, profile, cfg, facts, authorized=True)
                 source = bool(re.search(r'how did you hear|source of (this )?application|referral source',
                                         normalize(f.label)))
-                answer = choose_prompt(page, control, f, resolve, cfg.source_fallbacks if source else ())
+                answer = choose_prompt(page, control, f, resolve, cfg.source_fallbacks if source else (),
+                                       draft_board=bool((profile.get('answer_preferences') or {}).get('draft_unverified')))
             elif control.count() and not (answer.value and answer.needs_review):
                 close_popups(page)
                 if f.file_upload and answer.value and answer.value not in paths:
