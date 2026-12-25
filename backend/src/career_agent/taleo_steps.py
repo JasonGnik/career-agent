@@ -10,6 +10,7 @@ from .application_judgment import normalize
 from .ats_drafting import Answer
 from .ats_schema import FormField
 from .deck_answers import remembered_choice
+from .gate_taleo import FLOW, HOST, MASS, same_job
 from .deck_choices import CHOICE_PROPOSAL
 from .profile_import import STATE_ABBREVIATIONS
 
@@ -17,9 +18,10 @@ PERSONAL = 'Candidate Personal Information'
 ADDITIONAL = 'Additional Information'
 QUALIFICATIONS = 'Qualifications'
 STEPS = {PERSONAL: 2, ADDITIONAL: 3, QUALIFICATIONS: 4}
+MASS_PERSONAL = 'Personal Information'
+MASS_STEPS = {MASS_PERSONAL: 2, 'General Questions': 3, 'Job Specific Questions': 4, 'Education': 5}
 NEXT = 'et-ef-content-ftf-saveContinueCmd'
 FORM = 'form#et-ef'
-PATHS = {'/careersection/200/jobapply.ftl', '/careersection/careersection/candidateacquisition/flow.jsf'}
 
 # Taleo hides "Required" inside labels and uses a numbered legend for radio groups.
 # Option IDs are internal Java class names. Bind to unique visible labels instead.
@@ -54,9 +56,13 @@ def _check(flow, title):
     page = flow.page
     flow.challenge()
     url = urlsplit(page.url)
-    if (url.scheme != 'https' or url.netloc != flow.posting.host or url.netloc != 'cookcountyil.taleo.net'
-            or url.path not in PATHS or page.title() != title or page.locator(FORM).count() != 1
-            or page.locator('span.flowstatus').all_inner_texts()[:1] != [f'Step {STEPS[title]} out of 11']):
+    mass = url.netloc == MASS
+    number = (MASS_STEPS if mass else STEPS).get(title)
+    status = page.locator('span.flowstatus').all_inner_texts()[:1]
+    if (url.scheme != 'https' or url.netloc != flow.posting.host or url.netloc not in (HOST, MASS)
+            or not number or (url.path != FLOW and not same_job(page.url, flow.posting))
+            or page.title() != title or page.locator(FORM).count() != 1
+            or (status != [f'Step {number} out of 11'] and not (mass and status == [f'Step {number - 1} out of 10']))):
         flow.stop('Taleo changed the application step. Review the employer page before continuing.')
 
 
@@ -83,7 +89,13 @@ def _personal(flow):
         flow.stop('Review the job alert setting before saving personal information.')
     state = profile.get('state')
     state = next((name for name, code in STATE_ABBREVIATIONS.items() if state == code), state)
+    mass = flow.posting.host == MASS
     choices = {
+        '_CWMA_STATE': (state, 'state'),
+        '_PreferredPhone': ('Cellular Phone', 'phone'),
+        '-recruitmentSourceType': ('Our Web Site', ''),
+        'recruitmentSourceDP': ('Career Section', ''),
+    } if mass else {
         '_ResidenceLocation-0': (profile.get('country'), 'country'),
         '_ResidenceLocation-1': (state, 'state'),
         '_ResidenceLocation-2': (profile.get('city'), 'city'),
@@ -98,15 +110,19 @@ def _personal(flow):
     phone = re.sub(r'\D', '', profile.get('phone') or '')
     if len(phone) == 11 and phone.startswith('1'):
         phone = phone[1:]
+    if len(phone) != 10:
+        phone = None
+    elif mass:
+        phone = f'{phone[:3]}-{phone[3:6]}-{phone[6:]}'
     return {
         **choices,
-        '_mbPrefix': (profile.get('prefix') or salutation, 'eeo.gender'),
+        **({} if mass else {'_mbPrefix': (profile.get('prefix') or salutation, 'eeo.gender')}),
         '_personal_info_FirstName': (profile.get('first_name'), 'first_name'),
         '_personal_info_LastName': (profile.get('last_name'), 'last_name'),
         '_personal_info_Address': (profile.get('street_address'), 'street_address'),
         '_personal_info_City': (profile.get('city'), 'city'),
         '_personal_info_ZipCode': (profile.get('postal_code'), 'postal_code'),
-        '_personal_info_MobilePhone': (phone if len(phone) == 10 else None, 'phone'),
+        '_personal_info_MobilePhone': (phone, 'phone'),
         '_personal_info_EmailAddress': (profile.get('email'), 'email'),
     }
 
@@ -115,7 +131,7 @@ def _questions(flow, title, known):
     fields, proposed = [], {}
     for row in flow.page.locator(FORM).evaluate(READ):
         match = next((v for k, v in known.items() if row['id'].endswith(k)), None)
-        if not match and not row['required'] and title == PERSONAL:
+        if not match and not row['required'] and title in (PERSONAL, MASS_PERSONAL):
             continue
         radio = row['raw_type'] in ('radio', 'select-one')
         if (not row['label'] or not row['id'] or not row['name']
@@ -141,12 +157,41 @@ def _questions(flow, title, known):
     return fields, proposed
 
 
-def _qualification(field, answer, profile):
+def _qualification(field, answer, profile, facts=None):
     """These questions determine eligibility. A résumé omission is not a negative answer."""
     source = answer['source']
     if source in ('job_answer', 'answer memory', 'saved_answer', 'confirmed_equivalent', 'profile.response'):
         return answer
     question = normalize(field.label).rstrip('?.')
+    facts = facts or {}
+    interview = facts.get('interview', {})
+    if (field.section == 'Job Specific Questions'
+            and question == 'based on your education and/or experience, which of the following requirements do you meet'
+            and interview.get('degree.held') in ('bachelor', 'master', 'doctorate')
+            and any('information technology application development and support' in normalize(o.label)
+                    for o in field.options)):
+        degrees = [r for r in facts.get('education', []) if r['key'].endswith('.degree')
+                   and re.search(r'\b(?:bachelor|master|doctorate)\b', r['value'], re.I)
+                   and re.search(r'\b(?:computer science|information technology|software engineering|'
+                                 r'computer engineering|information systems|informatics|computing)\b', r['value'], re.I)]
+        if degrees and (value := remembered_choice(field, 'A Bachelor’s degree or higher in a related field.')):
+            return Answer(value=value, source='profile.education', evidence=degrees,
+                          reason='Check that your degree is related to application development.').model_dump()
+    if field.section == 'General Questions':
+        unrestricted = interview.get('work_authorization.status') in ('us_citizen', 'us_permanent_resident')
+        prefs = profile.get('answer_preferences', {})
+        if (question == 'are you legally authorized to work in the united states of america on an unrestricted basis'
+                and unrestricted and profile.get('work_authorization', {}).get('United States') is True
+                and profile.get('visa_sponsorship', {}).get('United States') is False):
+            return Answer(value=remembered_choice(field, 'Yes'), source='profile.work_authorization.United States',
+                          reason='From your unrestricted US work authorization and sponsorship answers.').model_dump()
+        family = question.startswith('do you have any immediate family working in massachusetts state government? ')
+        previous = question == ('have you had prior employment, in any capacity, with an agency or department '
+                                'of the commonwealth of massachusetts')
+        if (not answer.get('value') and prefs.get('draft_unverified')
+                and ((family and prefs.get('no_conflicts')) or previous)):
+            return Answer(value=remembered_choice(field, 'No'), source='review draft',
+                          reason='Check your default for family or prior ties to this employer.').model_dump()
     sponsorship = (profile.get('visa_sponsorship') or {}).get('United States')
     if (isinstance(sponsorship, bool) and re.fullmatch(
             r'will you now or in the future require sponsorship for employment visa status'
@@ -168,16 +213,47 @@ def _qualification(field, answer, profile):
     return answer
 
 
+def _education(flow):
+    from .apply_deck import review_profile
+    candidate = review_profile(flow.store, flow.scope)
+    facts = candidate[2] if candidate else {}
+    rows = facts.get('education', [])
+    schools = [r for r in rows if r['key'].endswith('.school')]
+    degrees = [r for r in rows if r['key'].endswith('.degree')]
+    if (len(schools) != 1 or len(degrees) != 1
+            or schools[0]['key'].rsplit('.', 1)[0] != degrees[0]['key'].rsplit('.', 1)[0]
+            or facts.get('interview', {}).get('degree.held') != 'bachelor'
+            or not re.search(r'\bbachelor\b', degrees[0]['value'], re.I)):
+        flow.stop('Check the school, program and completed degree on the MassCareers education page.')
+    known = {'_education_StudyLevel': ("Bachelor's Degree", 'education'),
+             '_Education_Status': ('Graduated', 'education')}
+    controls = flow.page.locator(FORM).evaluate(READ)
+    for suffix, fact in [('_education_Institution', schools[0]), ('_education_Program', degrees[0])]:
+        current = [row.get('actual') for row in controls if row['id'].endswith(suffix)]
+        if (len(current) != 1 or len((current[0] or '').strip()) < 5
+                or normalize(current[0]) not in normalize(fact['value'])):
+            flow.stop('Check the school and program MassCareers read from your résumé.')
+        known[suffix] = (current[0], 'education')
+    return known
+
+
 def _fill(flow, title):
     page = flow.page
-    known = _personal(flow) if title == PERSONAL else {}
+    known = _personal(flow) if title in (PERSONAL, MASS_PERSONAL) else {}
+    if title == 'Education':
+        known = _education(flow)
     fields, proposed = _questions(flow, title, known)
+    facts = {}
+    if title in ('General Questions', 'Job Specific Questions'):
+        from .apply_deck import review_profile
+        candidate = review_profile(flow.store, flow.scope)
+        facts = candidate[2] if candidate else {}
 
     def prepare(values):
         values.update(proposed)
         for field in fields:
-            if title == QUALIFICATIONS and field.type == 'single_select':
-                values[field.id] = _qualification(field, values[field.id], flow.profile)
+            if title in (QUALIFICATIONS, 'General Questions', 'Job Specific Questions') and field.type == 'single_select':
+                values[field.id] = _qualification(field, values[field.id], flow.profile, facts)
 
     draft = flow.draft(fields, title, prepare=prepare)
     for field in fields:
@@ -208,7 +284,7 @@ def _fill(flow, title):
 
 def run_steps(flow):
     page = flow.page
-    for title in STEPS:
+    for title in MASS_STEPS if flow.posting.host == MASS else STEPS:
         if page.title() != title:
             continue
         _check(flow, title)

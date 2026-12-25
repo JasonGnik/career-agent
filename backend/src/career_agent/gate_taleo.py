@@ -10,7 +10,8 @@ from .ats_schema import FormField
 HOST = 'cookcountyil.taleo.net'
 PUBLIC = '/careersection/200/'
 STARBUCKS = 'tas-starbucks.taleo.net'
-SECTIONS = {HOST: PUBLIC, STARBUCKS: '/careersection/1000222ef/'}
+MASS = 'massanf.taleo.net'
+SECTIONS = {HOST: PUBLIC, STARBUCKS: '/careersection/1000222ef/', MASS: '/careersection/ex/'}
 STATEMENT = '/careersection/careersection/privacyagreement/statementBeforeAuthentification.jsf'
 ACCESS = '/careersection/iam/accessmanagement/'
 FLOW = '/careersection/careersection/candidateacquisition/flow.jsf'
@@ -26,9 +27,9 @@ def requisition(posting):
     if (posting.ats != 'taleo' or link.scheme != 'https' or link.netloc != posting.host or link.fragment
             or (link.netloc, link.path) not in {
                 (HOST, PUBLIC + 'jobdetail.ftl'), (HOST, '/careersection/250/jobdetail.ftl'),
-                (STARBUCKS, SECTIONS[STARBUCKS] + 'jobdetail.ftl')}):
+                (STARBUCKS, SECTIONS[STARBUCKS] + 'jobdetail.ftl'), (MASS, SECTIONS[MASS] + 'jobdetail.ftl')}):
         return None
-    pattern = r'job=([0-9]+)'
+    pattern = r'job=([0-9A-Z]{8})' if posting.host == MASS else r'job=([0-9]+)'
     match = re.fullmatch(pattern, link.query)
     return match[1] if match else None
 
@@ -96,6 +97,9 @@ def allowed_write(request, posting, email):
             or not source.netloc == target.netloc == posting.host
             or not source.scheme == target.scheme == 'https'):
         return False
+    if posting.host == MASS:
+        from .taleo_mass import allowed_write
+        return allowed_write(request, posting, email)
     mime = request.headers.get('content-type', '')
     wizard = (posting.host == HOST and target.path == FLOW and not target.query and source.path in (PUBLIC + 'jobapply.ftl', FLOW))
     if mime.startswith('multipart/form-data;'):
@@ -203,14 +207,14 @@ def sign_in(flow, job):
             page.goto(url, wait_until='domcontentloaded', timeout=20000)
 
 
-def parse_resume(flow):
+def parse_resume(flow, title='Resume Parsing'):
     page = flow.page
-    if page.title() != 'Resume Parsing':
+    if page.title() != title:
         return
     check(flow)
     field = FormField(id='resume', name='resume', label='Resume', type='file', file_upload=True,
                       required=True, raw_type='file')
-    draft = flow.draft([field], 'Resume Parsing')
+    draft = flow.draft([field], title)
     if draft.answers[field.id].value != 'resume' or 'resume' not in flow.files:
         flow.stop('Choose your résumé before continuing.')
     control = page.locator('input[id$=ResumeUploadInputFile]')
@@ -229,7 +233,7 @@ def parse_resume(flow):
     flow.report([field], draft, [dict(id=field.id, label=field.label, value=['resume.pdf'], sha256=actual,
                                      status='filled' if actual == digest else 'unverified')])
     click(flow, page.locator('#' + RESUME), 'Save and Continue')
-    page.wait_for_function("() => document.title !== 'Resume Parsing'", timeout=20000)
+    page.wait_for_function('previous => document.title !== previous', arg=title, timeout=20000)
 
 
 def run(flow):
@@ -252,6 +256,9 @@ def run(flow):
         flow.stop('The public Taleo job is no longer available.')
     if page.url != public or page.title() != title:
         flow.stop('The external Taleo posting does not match this job.')
+    if flow.posting.host == MASS:
+        from .taleo_mass import run as mass_apply
+        return mass_apply(flow)
     sign_in(flow, job)
     check(flow)
     if flow.posting.host == STARBUCKS:
