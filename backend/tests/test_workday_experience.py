@@ -77,3 +77,22 @@ def test_doctorate_exact_match_without_completion_options():
     facts = [dict(key='education.first.degree', value='Doctor of Philosophy in Chemistry')]
     answer = experience('degree', 'Degree', facts, ['PhD', 'JD'])
     assert answer.value == 'PhD' and not answer.needs_review
+
+
+@pytest.mark.parametrize('degree,choices,expected', [
+    ('Bachelor of Science in Math', ['BA', 'BBA', 'BSc'], 'BSc'),
+    ('Bachelor of Arts in Math', ["Bachelor's (B.A., B.S., B.B.A.)", "Master's (M.A., M.S.)"],
+     "Bachelor's (B.A., B.S., B.B.A.)"),
+    ('Bachelor of Business Administration', ['BA', 'BBA', 'BS'], 'BBA'),
+    ('Master of Science in Math', ['BS', 'MA', 'MS'], 'MS'),
+    ('Bachelor of Science in Math', ['BS', 'BSC'], None),
+    ('Bachelor of Science in Math', ['BA', 'BBA'], None),
+    ('Bachelor of Science in Math', ['BS - completed', "Bachelor's (B.A., B.B.A.)"], None),
+    ('Bachelor of Fine Arts', ['BA', 'BSc'], None),
+])
+def test_degree_abbreviations_require_an_explicit_program_and_unique_choice(degree, choices, expected):
+    facts = [dict(key='education.first.degree', value=degree)]
+    answer = experience('degree', 'Degree', facts, choices)
+    assert answer.value == expected
+    if expected:
+        assert answer.evidence == facts and not answer.needs_review
