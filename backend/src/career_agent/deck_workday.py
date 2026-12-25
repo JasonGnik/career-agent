@@ -251,6 +251,16 @@ def settle(page):
     page.wait_for_timeout(400)
 
 
+def ready_step(page):
+    """Bind answers to the mounted page, not the progress heading shown during loading."""
+    step = page.wait_for_function(STEP, timeout=18000).json_value()
+    if step == 'Review':
+        return step
+    settle(page)
+    # A generic "Application Questions" heading can precede numbered page containers.
+    return page.wait_for_function(STEP, timeout=18000).json_value()
+
+
 def open_wizard(page, guard, account, event, *, draft_only=False, inbox=None):
     target = urlsplit(page.url)
     if (target.scheme, target.netloc) != (guard.origin.scheme, guard.origin.netloc) or not guard.navigation(target.path):
@@ -432,7 +442,7 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
                     open_wizard(page, guard, account, report, draft_only=draft_only, inbox=inbox)
                     for _ in range(20):
                         wait_for_captcha(page, report)
-                        step = page.wait_for_function(STEP, timeout=18000).json_value()
+                        step = ready_step(page)
                         check_transient()
                         number = step_numbers.setdefault(step, len(step_numbers) + 1)
                         shot = screenshot.with_stem(f'{screenshot.stem}-step{number}')
@@ -489,7 +499,6 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
                             else:
                                 result.update(status='dry_run_filled', reason='Reached Workday Review in the offline fixture.')
                             break
-                        settle(page)
                         next_button = action(page, 'Save and Continue').or_(action(page, 'Next'))
                         next_button.wait_for()
                         folder = Path(tmp) / str(number)
