@@ -97,3 +97,29 @@ def test_sponsorship_option_restating_no_is_selected():
                       options=[FormOption(label='No, I do not require sponsorship now or in the future', value='n'),
                                FormOption(label='Yes, I will require sponsorship now or in the future', value='y')])
     assert _profile_choice(field, 'No', 'profile.visa_sponsorship.united states', {}) == 'n'
+
+
+def test_private_prior_employment_answer_resolves_ambiguous_affiliates():
+    from career_agent.ats_schema import Option
+    from career_agent.deck_answers import ApplyProfile, StandardAnswer, resolve_screening_answer
+    from career_agent.workday_fields import field_answer
+
+    field = FormField(id='prior', name='prior', label='Have you worked for Example or its affiliates?',
+                      type='single_select', raw_type='radio', required=True,
+                      options=[Option(value='1', label='Yes'), Option(value='2', label='No')])
+
+    def resolve(*, private=True, flag=False, pattern='^have you worked for example or its affiliates$', employer='Other'):
+        cfg = ApplyProfile(previous_employers=[employer],
+                           standard_answers=[StandardAnswer(match=[pattern], answer='No', flag=flag)])
+        cfg._private_rule_count = int(private)
+        draft = resolve_screening_answer(field, {'company': 'Example'}, {}, ats='workday', cfg=cfg)
+        return field_answer(field, draft, 'My Information', {'_employer': 'Example'}, cfg, [])
+
+    answer = resolve()
+    assert answer.value == '2' and not answer.needs_review
+    assert resolve(private=False).needs_review
+    assert resolve(flag=True).needs_review
+    assert resolve(pattern='worked for').needs_review
+    assert resolve(employer='Example').needs_review
+    field.options[1].label = 'No, except temporary staff'
+    assert resolve().needs_review

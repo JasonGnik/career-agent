@@ -14,7 +14,7 @@ from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement
 from .ats_drafting import Answer, DECLINE_OPTIONS, Draft, _choice
 from .ats_filler import _attr
 from .ats_schema import FormField, Option, coverage
-from .deck_answers import draft_answers, policy_answer, selected_letter_answer, standard, writable_letter
+from .deck_answers import draft_answers, matching_rule, policy_answer, selected_letter_answer, standard, writable_letter
 from .deck_browser import dry_run_attachments
 from .deck_writing import letter_pdf
 from .employment_history import previous_employer_answer
@@ -97,6 +97,14 @@ def field_answer(f, answer, step, profile, cfg, facts, *, authorized=True):
     if policy := policy_answer(f, cfg):
         return policy
     if prior := previous_employer_answer(f, profile.get('_employer', ''), profile, cfg, facts):
+        if (prior.value is None and answer.source == 'standard answer' and not answer.needs_review
+                and f.type == 'single_select' and answer.value):
+            question = normalize(f.label).rstrip('?.: ')
+            rule = matching_rule(question, cfg.standard_answers[:cfg._private_rule_count or 0])
+            if rule and not rule.flag and any(re.fullmatch(p, question, re.I) for p in rule.match):
+                reply = normalize(rule.answer or '')
+                if reply in ('yes', 'no') and any(o.value == answer.value and normalize(o.label) == reply for o in f.options):
+                    return answer
         return prior
     if f.type == 'boolean' and f.required and (
             (disclosure and any(normalize(f.label) == normalize(label)
@@ -371,6 +379,13 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
     labels = [label for _, label, _ in offered]
     field.options = [Option(value=s, label=s) for s in labels]
     answer = answer_for(field)
+    if answer.source == 'source proposal' and fallbacks and not (strict or eligibility_question(field)):
+        for preferred in fallbacks:
+            matches = [i for i, label in enumerate(labels) if normalize(label) == normalize(preferred)]
+            if len(matches) == 1:
+                index = matches[0]
+                options.nth(offered[index][0]).click()
+                return standard(labels[index], 'Matched a configured job board.', 'profile.source_fallbacks')
     if answer.value and answer.needs_review:
         close_popups(page)
         if searchable:
@@ -397,13 +412,32 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
             page.wait_for_timeout(1500)
             nested = nested_now(5000)
         if nested:
-            names = [x[1] for x in nested]
-            child = None
-            if not strict and not any(map(eligibility_text, names)):
+            for _ in range(20):
+                names = [x[1] for x in nested]
+                child = None
+                if strict or any(map(eligibility_text, names)):
+                    break
                 for preferred in (answer.value, *fallbacks):
                     child = closest_option(preferred, names)
                     if child is not None:
                         break
+                if child is not None or not fallbacks or not nested:
+                    break
+                # Workday renders long source lists one viewport at a time.
+                moved = options.nth(nested[0][0]).evaluate("""el => {
+                    for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+                        if (!/^(auto|scroll)$/.test(getComputedStyle(p).overflowY) ||
+                            p.scrollHeight <= p.clientHeight) continue;
+                        const before = p.scrollTop;
+                        p.scrollTop += Math.ceil(p.clientHeight * 0.85);
+                        return p.scrollTop > before;
+                    }
+                    return false;
+                }""")
+                if not moved:
+                    break
+                page.wait_for_timeout(250)
+                nested = nested_now()
             if child is None:
                 close_popups(page)
                 field.options = [Option(value=x[1], label=x[1]) for x in nested]
