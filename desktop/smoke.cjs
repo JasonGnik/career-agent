@@ -1,4 +1,5 @@
 const { _electron } = require('playwright')
+const { FuseV1Options, getCurrentFuseWire } = require('@electron/fuses')
 const assert = require('node:assert/strict')
 const { execFileSync } = require('node:child_process')
 const { createHash } = require('node:crypto')
@@ -241,6 +242,16 @@ if len(sys.argv) > 3:
 }
 
 async function main() {
+  const wire = await getCurrentFuseWire(executablePath)
+  const fuse = name => String.fromCharCode(wire[FuseV1Options[name]])
+  assert.equal(fuse('RunAsNode'), '1')
+  assert.equal(fuse('EnableNodeCliInspectArguments'), '1')
+  assert.equal(fuse('OnlyLoadAppFromAsar'), '1')
+  assert.equal(fuse('EnableCookieEncryption'), '1')
+  assert.equal(fuse('EnableNodeOptionsEnvironmentVariable'), '0')
+  assert.equal(fuse('GrantFileProtocolExtraPrivileges'), '0')
+  if (['win32', 'darwin'].includes(process.platform)) assert.equal(fuse('EnableEmbeddedAsarIntegrityValidation'), '1')
+
   cloud.listen(0, '127.0.0.1')
   await once(cloud, 'listening')
   try {
