@@ -53,9 +53,9 @@ def test_one_call_across_races_and_reopens(queue, monkeypatch):
     def extract(*args):
         calls.append(args[2])
         return card_extract.Extraction(company_summary='Hospital software.', role_summary='Lead deployments.',
-            required_skills=[dict(label='Implementation', quote='implementation', fact=999),
-                             dict(label='Python', quote='consulting', fact=1)],
-            preferred_skills=[dict(label='AWS', quote='AWS required', fact=1)])
+            required_skills=[dict(label='Implementation', quote='implementation'),
+                             dict(label='Python', quote='consulting')],
+            preferred_skills=[dict(label='AWS', quote='AWS required')])
 
     monkeypatch.setattr(card_extract, 'extract_card', extract)
     with ThreadPoolExecutor(4) as pool:
@@ -127,10 +127,64 @@ def test_invalid_extraction_gets_one_bounded_retry(monkeypatch):
     def generate(*args):
         prompts.append(args[6])
         return dict(company_summary='Sample makes tools.', role_summary='Lead deployments.',
-                    required_skills=[] if len(prompts) > 1 else [dict(fact='unknown')], preferred_skills=[])
+                    required_skills=[] if len(prompts) > 1 else [dict(label='SQL')], preferred_skills=[])
 
     monkeypatch.setattr(card_extract, 'create_provider', lambda *args, **kwargs: object())
     monkeypatch.setattr(card_extract, 'structured_result', generate)
-    result = card_extract.extract_card(None, SCOPE, 'run', POSTING, [])
+    result = card_extract.extract_card(None, SCOPE, 'run', POSTING)
     assert result.role_summary == 'Lead deployments.'
     assert len(prompts) == 2 and prompts[0] != prompts[1]
+
+
+@pytest.mark.parametrize('phrase', [
+    'languages such as Python, Java or Ruby',
+    'languages, for example Python, Java, Ruby',
+    'Python or Java or Ruby',
+    'languages (e.g. Python, Java and Ruby)',
+])
+def test_skill_lists_are_one_choice_and_keep_the_next_requirement(tmp_path, phrase):
+    candidate = evidence(Store(tmp_path), SCOPE, Profile(skills=['Built tools with Ruby']))
+    _, result = grade(dict(description=f'Required: Experience with {phrase}; SQL'), candidate)
+    assert [(chip['label'], chip['status']) for chip in result['required_skills']] == [
+        ('Python or Java or Ruby', 'matched'), ('SQL', 'gap')]
+
+
+def test_skill_needs_one_supporting_fact_even_with_cached_model_match(tmp_path):
+    candidate = evidence(Store(tmp_path), SCOPE, Profile(skills=['Advised customer', 'success planning']))
+    posting = dict(description='Required: Customer success')
+    model = dict(fit_key=candidate.key, required_skills=[dict(label='Customer success', status='matched')])
+    for cached in [None, model]:
+        _, details = grade(posting, candidate, cached)
+        assert details['required_skills'][0]['status'] == 'gap'
+    facts = ['Built and tested twelve integrations ' + str(i) for i in range(90)] + ['Customer success lead']
+    _, details = grade(posting, evidence(Store(tmp_path), SCOPE, Profile(skills=facts)))
+    assert details['required_skills'][0]['reason'] == 'Customer success lead'
+
+
+def test_same_url_changed_text_invalidates_score_and_extraction(queue, monkeypatch):
+    calls = []
+
+    def extract(*args):
+        calls.append(args[3]['description'])
+        return card_extract.Extraction(company_summary='', role_summary='Reviewed role.',
+                                       required_skills=[], preferred_skills=[])
+
+    monkeypatch.setattr(card_extract, 'extract_card', extract)
+    queue.put(SCOPE, 'apply_card', 'finder-1', dict(status='ready'))
+    assert card_extract.enrich_card(queue, SCOPE, 1)
+    with queue.db() as db:
+        db.execute('UPDATE finder_jobs SET posting=?', (json.dumps(dict(POSTING, description='Required: SQL')),))
+    assert card_extract.pending_summaries(queue) == [(SCOPE, 1)]
+    refresh_fit(queue, SCOPE, 'default', evidence(queue, SCOPE))
+    with queue.db() as db:
+        data = json.loads(db.execute('SELECT assessment FROM finder_jobs').fetchone()[0])
+    assert data['required_skills'][0]['label'] == 'SQL'
+    assert data['role_summary'] != 'Reviewed role.'
+    assert card_extract.enrich_card(queue, SCOPE, 1)
+    assert not card_extract.enrich_card(queue, SCOPE, 1)
+    assert calls == [POSTING['description'], 'Required: SQL']
+    with queue.db() as db:
+        db.execute('UPDATE finder_jobs SET posting=?', (json.dumps(dict(POSTING, ats='greenhouse')),))
+    assert card_extract.pending_summaries(queue) == []
+    assert card_extract.enrich_card(queue, SCOPE, 1)
+    assert calls == [POSTING['description'], 'Required: SQL']
