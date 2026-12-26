@@ -41,17 +41,19 @@ def fill(store, scope, run_id, provider, facts, questions, targets, today):
     charge = store.reserve(scope, run_id, amount, float(config['CAREER_TOTAL_CAP_USD']), float(config['CAREER_RUN_CAP_USD']))
     store.event(scope, run_id, 'request_started', dict(charge_id=charge, provider=name, tool='fill_answers'))
     key = 'META_MODEL_API_KEY' if name == 'meta' else 'ANTHROPIC_API_KEY'
+    def settle(usage):
+        store.settle(scope, charge, cost_usd(name, usage), answer_usage=dict(provider=name, usage=usage))
+
     try:
         answers, usage = request_answers(name, effort, facts, questions, today.isoformat(), limit, api_key=config[key])
     except InvalidAnswers as exc:
-        store.settle(scope, charge, cost_usd(name, exc.usage))
+        settle(exc.usage)
         raise
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code in (400, 401, 403, 429):
             store.settle(scope, charge, 0)
         raise
-    store.settle(scope, charge, cost_usd(name, usage))
-    store.event(scope, run_id, 'answer_usage', dict(provider=name, usage=usage))
+    settle(usage)
     return verified_answers(facts, questions, answers, targets, today)
 
 

@@ -75,14 +75,18 @@ def calls(db, scope, start, stop):
         if kind == 'cost_context':
             context[rid] = meta
         elif kind == 'answer_usage':
-            if rid in answers:
-                answers.pop(rid).update(meta['usage'], provider=meta['provider'], model=meta.get('model'))
+            pending = answers.get(rid, set())
+            if not cid and len(pending) == 1:
+                cid = next(iter(pending))
+            if cid in paid and paid[cid][0] == rid:
+                pending.discard(cid)
+                paid[cid][2].update(meta['usage'], provider=meta['provider'], model=meta.get('model'))
         elif cid:
             if cid in paid and paid[cid][0] == rid:
                 target = paid[cid][2]
                 target.update(meta)
                 if meta.get('tool') == 'fill_answers':
-                    answers[rid] = target
+                    answers.setdefault(rid, set()).add(cid)
         elif meta.get('provider') in ('codex', 'claude') and kind in ('model_request', 'usage'):
             key = rid, meta.get('call_id') or eid
             subscriptions.setdefault(key, (stamp, {}))[1].update(meta)
