@@ -16,13 +16,15 @@ _SCAN = r"""(nodes, markFinal) => {
     const refs = (el, attr) => text(el.getAttribute(attr)).split(' ')
         .map(id => el.getRootNode().getElementById(id)?.textContent).filter(Boolean).join(' ');
     const aria = el => text(refs(el, 'aria-labelledby') || el.getAttribute('aria-label'));
+    const labelText = (label, widgets) => {
+        if (!label) return '';
+        if (!label.querySelector(widgets)) return label.innerText;
+        const copy = label.cloneNode(true);
+        copy.querySelectorAll(widgets).forEach(child => child.remove());
+        return copy.textContent;
+    };
     const label = el => {
-        const name = aria(el) || text(Array.from(el.labels || [], l => {
-            if (!l.querySelector('select, textarea')) return l.innerText;
-            const copy = l.cloneNode(true);
-            copy.querySelectorAll('select, textarea').forEach(child => child.remove());
-            return copy.textContent;
-        }).join(' '));
+        const name = aria(el) || text(Array.from(el.labels || [], l => labelText(l, 'select, textarea')).join(' '));
         return el.type === 'file' ? name.replace(/\s+choose file$/i,'') : name;
     };
     const visible = el => el?.checkVisibility({visibilityProperty:true}) && el.getClientRects().length;
@@ -81,11 +83,13 @@ _SCAN = r"""(nodes, markFinal) => {
         const el = group[0], id = 'generic_' + index;
         group.forEach(item => item.dataset.careerField = id);
         const raw = el.matches('input:not([role=combobox]),textarea,select') ? el.type : el.role || el.localName;
-        const fieldset = el.closest('fieldset,[role=radiogroup],[role=group]');
-        const legend = fieldset && (aria(fieldset) || text(fieldset.querySelector(':scope > legend')?.innerText));
+        const grouped = el.type === 'radio' || group.length > 1;
+        const groupsSelector = 'fieldset,[role=radiogroup],[role=group]';
+        const fieldset = el.closest(groupsSelector);
+        const legend = fieldset && (aria(fieldset) || text(fieldset.querySelector(':scope > legend')?.innerText)
+            || (grouped && text(labelText(fieldset.closest('label'), groupsSelector))));
         const wrapper = el.closest('.form-group,.field,.question,[data-field]');
         const heading = text(wrapper?.querySelector('label:not([for]),legend,[class*=label]')?.innerText);
-        const grouped = el.type === 'radio' || group.length > 1;
         const fallback = text((el.name || el.id || '').replace(/([a-z])([A-Z])/g,'$1 $2').replace(/[_-]/g,' '));
         const upload = raw === 'file' && label(el).match(/\bupload (resume|résumé|cv|cover letter)\b/i);
         const question = upload ? upload[1] : (grouped ? legend || heading : label(el) || heading) || el.placeholder || fallback;

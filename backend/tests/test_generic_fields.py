@@ -130,3 +130,23 @@ def test_decorated_contact_and_attachment_labels(page):
         </form>
     """)
     assert [(f.label, f.required) for f in extract_fields(page)] == [('Email', True), ('resume', True)]
+
+
+def test_radio_group_uses_enclosing_question_instead_of_first_choice(page):
+    page.set_content("""
+        <form id=application>
+          <div class="form-group">
+            <label for="source">
+              <span>How did you hear about us?<em> (required)</em></span>
+              <div role="radiogroup">
+                <label><input type="radio" name="source" value="a">Employee referral</label>
+                <label><input type="radio" name="source" value="b">Online Job Board</label>
+              </div>
+            </label>
+          </div>
+        </form>
+    """)
+    field, = extract_fields(page)
+    assert field.label == 'How did you hear about us?'
+    assert field.required
+    assert [option.label for option in field.options] == ['Employee referral', 'Online Job Board']
