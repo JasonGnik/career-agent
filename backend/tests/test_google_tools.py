@@ -5,6 +5,7 @@ from types import SimpleNamespace as NS
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
+from career_agent import credentials
 from career_agent.google_tools import DRIVE_SCOPE, GMAIL_SCOPE, GoogleTools, connect, private_write, replacement_requests
 
 
@@ -63,7 +64,7 @@ def test_desktop_manual_connect_with_gmail_only(tmp_path, monkeypatch, valid_sta
         return
     result = connect(tmp_path, response_file=response_file, announce=write_response)
     assert calls == ['exchange'] and not response_file.exists()
-    assert (tmp_path / 'google/token.json').stat().st_mode & 0o777 == 0o600
+    assert (tmp_path / credentials.GOOGLE).exists() == (not credentials.NATIVE)
     tools = GoogleTools(tmp_path)
     assert tools.status() == {'connected': True, 'scopes': [GMAIL_SCOPE]}
     assert tools.check_connection() == result == {'connected': True, 'email': 'fixture@example.invalid'}

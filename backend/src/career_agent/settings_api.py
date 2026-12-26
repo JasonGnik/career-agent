@@ -1,5 +1,4 @@
 """Local provider setup and read-only Gmail sign-in."""
-import json
 import math
 import os
 import shutil
@@ -13,13 +12,15 @@ from starlette.concurrency import run_in_threadpool
 
 from .anthropic_console import authorize as console_authorize
 from .provider_sign_in import BrowserSignIn, codex_browser_login
-from .config import API_KEYS, MODEL_RATES, PROVIDER_MODELS, environment_settings, provider_settings, resolve_settings, settings
+from .config import (API_KEYS, MODEL_RATES, PROVIDER_MODELS, environment_settings, provider_settings,
+                     resolve_settings, save_provider as persist_provider, settings)
 from .submission_mode import local_switch_available, save_local_switch, submit_enabled
 from .provider_health import Connection, check_connection
 from .composio_gmail import ComposioGmail
 from .gmail_connection import GmailProvider, gmail_router
-from .google_tools import GoogleTools, private_write
+from .google_tools import GoogleTools
 from .models import StrictModel
+from . import credentials
 
 Provider = Literal['anthropic', 'codex', 'openai', 'claude', 'gemini']
 Amount = Annotated[float, Field(gt=0, allow_inf_nan=False, strict=True)]
@@ -141,6 +142,7 @@ async def parse_changes(request):
 def settings_router(store):
     router = APIRouter(prefix='/settings')
     root = store.app_path.parent
+    credentials.migrate(root)
     google = GoogleTools(root)
     router.include_router(gmail_router(google))
     provider_lock = Lock()
@@ -231,7 +233,7 @@ def settings_router(store):
             total = amount(effective.get('CAREER_TOTAL_CAP_USD', ''))
             if run and total and run > total:
                 raise HTTPException(422, 'The per-run limit cannot exceed the total limit.')
-            private_write(root / 'provider.json', json.dumps(values))
+            persist_provider(root, values)
         return read()
 
     @router.patch('')

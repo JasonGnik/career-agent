@@ -3,8 +3,7 @@
 Implemented: `backend/src/career_agent/google_tools.py` and `scripts/google_connect.py`.
 Direct Gmail, Drive and Docs APIs use a Desktop OAuth client. No Codex plugin tokens
 or Waku credentials are reused. OAuth opens a browser only on explicit `connect`;
-normal tool calls refresh tokens without opening a window. Tokens are atomically
-written owner-only to `$CAREER_DATA_DIR/google/token.json` (default `.data/google/token.json`).
+normal tool calls refresh tokens without opening a window. On macOS and Windows, Career Agent saves tokens in Keychain or Credential Manager. Linux servers use an owner-only file at `$CAREER_DATA_DIR/google/token.json`.
 Choose the Desktop OAuth client JSON in Settings → Gmail or place it at
 `$CAREER_DATA_DIR/google/client_secret.json`.
 

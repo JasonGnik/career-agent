@@ -7,6 +7,7 @@ from contextlib import closing
 from pathlib import Path
 
 from .accounts import account_path, verify
+from .credentials import copy_references
 from .portable import DATABASES, inventory
 from .submission_mode import APPROVAL_MARKER
 
@@ -54,4 +55,5 @@ def migrate(root, name, password, data):
                     shutil.copyfile(file, dest)
                 dest.chmod(0o600)
         inventory(stage, data)
+        copy_references(source, stage)
         stage.rename(data)

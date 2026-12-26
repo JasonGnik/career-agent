@@ -4,6 +4,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
+from career_agent import credentials
 from fastapi.testclient import TestClient
 
 from career_agent import monid_connection as monid
@@ -44,7 +45,10 @@ def test_manual_connection_is_checked_and_write_only(client, tmp_path, monkeypat
         {'provider': 'sft', 'endpoint': '/free/linkedin/search'},
     )
     assert monid.monid_headers(tmp_path) == {'Authorization': 'Bearer ' + KEY}
-    assert monid.credential_path(tmp_path).stat().st_mode & 0o777 == 0o600
+    path = monid.credential_path(tmp_path)
+    assert path.exists() == (not credentials.NATIVE)
+    if path.exists():
+        assert path.stat().st_mode & 0o777 == 0o600
     assert client.delete(PATH).json()['connected'] is False
     assert monid.monid_headers(tmp_path) is None
 

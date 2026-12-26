@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
+from career_agent import credentials
 import requests
 from fastapi.testclient import TestClient
 from google_auth_oauthlib.flow import InstalledAppFlow
@@ -71,8 +72,8 @@ def test_gmail_connect_checks_desktop_consent_and_persists_only_verified_mail(tm
     settings = reloaded.get('/settings')
     assert settings.json()['gmail_connected'] == accept
     token = tmp_path / 'google/token.json'
-    assert token.exists() == accept
-    if accept:
+    assert token.exists() == (accept and not credentials.NATIVE)
+    if token.exists():
         assert token.stat().st_mode & 0o777 == 0o600
     assert all(value not in settings.text for value in ('fixture-private', 'fixture-refresh', 'synthetic@'))
 
@@ -99,7 +100,7 @@ def test_refresh_cannot_overwrite_a_new_consent(tmp_path, monkeypatch):
 
     monkeypatch.setattr(Credentials, 'refresh', refresh)
     assert google.credentials().token == 'refreshed-but-old-token'
-    assert json.loads((google.home / 'token.json').read_text()) == replacement
+    assert json.loads(credentials.read(tmp_path / credentials.GOOGLE)) == replacement
 
 
 @pytest.mark.parametrize('receipt_page', [2, 5])

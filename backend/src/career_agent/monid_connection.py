@@ -1,7 +1,7 @@
 """Monid credentials for a local workspace and the native OAuth connection flow."""
 import base64
 import hashlib
-from .file_io import lock_exclusive, private_fd
+from .file_io import lock_exclusive
 import json
 import os
 import re
@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from pydantic import Field, SecretStr, ValidationError
 
-from .google_tools import private_write
+from . import credentials
 from .models import StrictModel
 
 API = 'https://api.monid.ai'
@@ -66,15 +66,18 @@ def saved_credential(root):
     if os.getenv('CAREER_CONFIG_ENV_ONLY') == '1':
         return {}
     try:
-        with os.fdopen(private_fd(credential_path(root)), encoding='utf-8') as file:
-            value = json.load(file)
+        path = credential_path(root)
+        with credentials.locked(path):
+            value = json.loads(credentials.read(path) or '{}')
             return value if isinstance(value, dict) else {}
     except (OSError, ValueError):
         return {}
 
 
 def store_credential(root, values):
-    private_write(credential_path(root), json.dumps(values))
+    path = credential_path(root)
+    with credentials.locked(path):
+        credentials.write(path, json.dumps(values))
 
 
 def valid_token(value):
@@ -287,7 +290,9 @@ def monid_connection_router(root):
         editable()
         with flow_lock, credential_lock(root):
             revision += 1
-            credential_path(root).unlink(missing_ok=True)
+            path = credential_path(root)
+            with credentials.locked(path):
+                credentials.delete(path)
             consent = workspace_choice = None
         return state()
 

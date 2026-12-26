@@ -8,7 +8,7 @@ import json
 import os
 import re
 import tempfile
-from .file_io import lock_exclusive, private_fd
+from . import credentials
 from hmac import compare_digest
 from pathlib import Path
 from time import monotonic, sleep
@@ -34,18 +34,11 @@ def private_write(path, content):
 
 
 def save_oauth_token(home, content, *, previous=None):
-    home.mkdir(parents=True, exist_ok=True, mode=0o700)
     path = home / 'token.json'
-    fd = private_fd(home / 'token.lock', os.O_WRONLY | os.O_CREAT)
-    with os.fdopen(fd, 'w', encoding='utf-8') as guard:
-        lock_exclusive(guard)
-        if previous is not None:
-            try:
-                if not os.path.samestat(previous, path.lstat()):
-                    return
-            except FileNotFoundError:
-                return
-        private_write(path, content)
+    with credentials.locked(path):
+        if previous is not None and credentials.revision(path) != previous:
+            return
+        credentials.write(path, content)
 
 
 def manual_consent(flow, response_file, *, timeout, announce):
@@ -187,10 +180,12 @@ class GoogleTools:
     def credentials(self, required_scope=GMAIL_SCOPE, *, refresh=True):
         from google.oauth2.credentials import Credentials
         path = self.home / 'token.json'
-        with os.fdopen(private_fd(path), encoding='utf-8') as token:
-            info = json.load(token)
-            previous = os.fstat(token.fileno())
-        creds = Credentials.from_authorized_user_info(info)
+        with credentials.locked(path):
+            token = credentials.read(path)
+            if token is None:
+                raise FileNotFoundError
+            previous = credentials.revision(path)
+        creds = Credentials.from_authorized_user_info(json.loads(token))
         if not creds.has_scopes([required_scope]):
             raise ValueError('Reconnect Google to grant the required permission.')
         if refresh and not creds.valid and creds.refresh_token:
@@ -240,10 +235,11 @@ class GoogleTools:
         state = self.gmail_settings()
         if state.get('provider') == 'composio':
             return {'connected': ComposioGmail(state.get('account')).connected}
-        if not (self.home / 'token.json').exists(): return {'connected': False, 'reason': 'Sign-in required'}
         try:
             creds = self.credentials(refresh=refresh)
             return {'connected': True, 'scopes': creds.scopes}
+        except FileNotFoundError:
+            return {'connected': False, 'reason': 'Sign-in required'}
         except Exception:
             return {'connected': False, 'reason': 'Authorization needs reconnection'}
 
