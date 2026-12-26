@@ -65,7 +65,7 @@ function killTree(child) {
   if (!child.pid) return
   if (windows) {
     execFile(path.join(process.env.SystemRoot, 'System32', 'taskkill.exe'),
-      ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true })
+      ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, timeout: 2000 })
   } else {
     try { process.kill(-child.pid, 'SIGKILL') }
     catch (error) { if (error.code !== 'ESRCH') throw error }
@@ -74,11 +74,19 @@ function killTree(child) {
 
 async function stop() {
   await Promise.all([...children].map(async child => {
-    const closed = once(child, 'close')
-    child.stdin.end()
-    const timer = setTimeout(() => killTree(child), 8000)
-    await closed
-    clearTimeout(timer)
+    const closed = once(child, 'close', { signal: AbortSignal.timeout(10000) })
+    const force = setTimeout(() => {
+      try { killTree(child) }
+      catch { console.warn('Unable to stop a child process.') }
+    }, 8000)
+    try {
+      child.stdin.end()
+      await closed
+    } catch {
+      console.warn('A child process failed during shutdown.')
+    } finally {
+      clearTimeout(force)
+    }
   }))
 }
 
