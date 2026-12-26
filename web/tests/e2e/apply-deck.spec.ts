@@ -582,7 +582,7 @@ test('review activity separates dry runs, unconfirmed attempts and confirmed sub
   const unconfirmed = page.locator('details').filter({hasText:'Other Studio · Analyst · Ashby · Possibly submitted'});
   await unconfirmed.locator('summary').click();
   await expect(unconfirmed).toContainText('Check for an employer receipt before applying again.');
-  await expect(unconfirmed.getByRole('link', {name:'Open job posting'})).toHaveCount(0);
+  await expect(unconfirmed.getByRole('link')).toHaveCount(0);
   submitted = true;
   await expect(page.getByRole('heading',{name:'Submitted (1)'})).toBeVisible();
   await page.getByText('Example Studio · Analyst · Lever · Filled, not submitted (dry run)', {exact:true}).click();
@@ -603,9 +603,9 @@ test('copy a manual iCIMS proposal without submitting', async ({page, context}) 
   await page.getByRole('link', {name:/1 for manual review/}).click();
   const row = page.locator('details').filter({has: page.getByText('Manual Studio · Engineer · iCIMS · Needs attention / manual', {exact:true})});
   await expect(row.locator('summary')).toContainText('Open the posting on iCIMS and complete the form manually.');
+  await expect(row.getByRole('link',{name:'Apply on the company site'})).toHaveAttribute('href', card.job.url);
   await expect(page.getByRole('heading',{name:'Submitted (0)',exact:true})).toBeVisible();
   await row.locator('summary').click();
-  await expect(row.getByRole('link',{name:'Open job posting'})).toHaveAttribute('href', card.job.url);
   await expect(row.getByLabel('Proposed cover letter', {exact:true})).toHaveValue('Hello Manual Studio');
   await page.getByRole('button',{name:'Copy proposed answers', exact:true}).click();
   await expect(page.getByText('Copied', {exact:true})).toBeVisible();
@@ -615,6 +615,32 @@ test('copy a manual iCIMS proposal without submitting', async ({page, context}) 
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('changed@example.invalid');
   await row.getByRole('button',{name:'Copy proposed cover letter',exact:true}).click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('Hello Manual Studio');
+});
+
+test('a blocked generic form links directly to the employer before and after review', async ({page}) => {
+  const card: Card = {finder_id:8, version:1, status:'needs_you', reason:'',
+    job:{company:'Manual Studio', title:'Engineer', location:'Remote', url:'https://freehire.me/jobs/1',
+      employer_url:'https://careers.example.org/job/1', web_fill_supported:true},
+    form:{fields:[{id:'city', label:'City', type:'text', required:true, options:[]}]}, review_question_ids:['city']};
+  await page.route('**/api/apply-deck', route => route.fulfill({json:{
+    cards:[card], counts:{}, cost_usd:0, unprepared:0, submit_enabled:false,
+  }}));
+  await page.route('**/api/apply-deck/8/decision', route => {
+    expect(route.request().postDataJSON()).toMatchObject({action:'accept',live:false});
+    card.status = 'needs_manual';
+    card.reason = 'Sign in to continue.';
+    card.screenshot = '/apply-deck/8/screenshot';
+    return route.fulfill({json:{status:card.status}});
+  });
+  await page.goto('/apply');
+  const action = {name:'Apply on the company site'};
+  await expect(page.getByRole('article').getByRole('link', action)).toHaveAttribute('href',card.job.employer_url!);
+  await page.getByRole('button',{name:'Application answers',exact:true}).click();
+  await page.getByRole('textbox',{name:'City'}).fill('Chicago');
+  await page.getByRole('button',{name:'Yes — Dry run',exact:true}).click();
+  const progress = page.getByRole('region',{name:'Last approved application'});
+  await expect(progress).toContainText('Sign in to continue.');
+  await expect(progress.getByRole('link',action)).toHaveAttribute('href',card.job.employer_url!);
 });
 
 test('save an answer without approving, then skip with a reason', async ({page}) => {

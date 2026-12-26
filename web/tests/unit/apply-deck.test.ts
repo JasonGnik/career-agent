@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { ApplyCard } from '../../app/apply/card';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { type Card, boardName, fieldSummary, followUpStep, formatManualAnswers, pipelineStage, reviewable, sourceLabel, type Field } from '../../app/apply/state';
+import { type Card, boardName, companySiteUrl, fieldSummary, followUpStep, formatManualAnswers, pipelineStage, reviewable, sourceLabel, type Field } from '../../app/apply/state';
 
 test('required alternatives count once when satisfied and whitespace stays blank', () => {
   const resume:Field = {id:'resume',type:'file',label:'Resume',required:true,alternative_group:'cv',options:[]};
@@ -14,6 +14,9 @@ test('required alternatives count once when satisfied and whitespace stays blank
   assert.equal(sourceLabel({value:'test',source:'answer memory',reason:'',needs_review:false}), 'Answer memory');
 });
 test('template and deferred profile answers show their source and review state', () => {
+  for (const source of ['model', 'model cache']) {
+    assert.equal(sourceLabel({value:'Chicago',source,reason:'',needs_review:true}), 'Model draft');
+  }
   assert.equal(sourceLabel({value:'cover_letter',source:'letter template',reason:'',needs_review:false}), 'Letter template');
   assert.equal(sourceLabel({value:'92000',source:'salary estimate',reason:'',needs_review:true}), 'Salary estimate · Review before applying');
   assert.equal(sourceLabel({value:'0',source:'standard answer',reason:'',needs_review:false}), 'Standard answer');
@@ -104,6 +107,20 @@ test('manual boards identify the destination and keep ready cards out of the fil
   const job = {url:'javascript:void(0)'};
   assert.equal(boardName(job), 'Unknown job board');
   assert.match(followUpStep({job, status:'unsupported'}), /Find this role on the employer’s careers site/);
+});
+
+test('the company site action requires an employer destination and no pending checks', () => {
+  const job = {url:'https://careers.example.org/job/1'};
+  const item = {job, status:'needs_manual'};
+  assert.equal(companySiteUrl(item), job.url);
+  for (const status of ['submission_unconfirmed', 'verification_pending', 'captcha_pending', 'awaiting_verification']) {
+    assert.equal(companySiteUrl({...item, status}), undefined);
+  }
+  assert.equal(companySiteUrl({...item, captcha:'image_challenge'}), undefined);
+  assert.equal(companySiteUrl({...item, job:{...job, ats:'aggregator'}}), undefined);
+  for (const url of ['javascript:void(0)', 'https://freehire.me/1', 'https://jobs.lever.co/studio/123']) {
+    assert.equal(companySiteUrl({...item, job:{url}}), undefined);
+  }
 });
 
 test('the decision stack requires prepared questions on a supported board', () => {

@@ -8,6 +8,7 @@ import { QuestionInstructions } from './question-instructions';
 import { Posting } from './posting';
 import type { RecruiterControls } from '../recruiters/contacts';
 import { useAnswerPreparation } from './answer-preparation';
+import { companySiteLink } from './company-site';
 import { fieldSummary, hasValue, sourceLabel, type Answer, type Card, type Field, type Value } from './state';
 
 function WrittenAnswer({ref, ...props}: React.ComponentProps<'textarea'> & {ref?: React.RefObject<HTMLTextAreaElement | null>}) {
@@ -295,7 +296,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
       <p className="review-note">We left eligibility choices blank because your profile doesn’t answer them. Yes fills the rest. Review these choices before submitting.</p>}
     {dealbreakers?.map(flag => <p className="review-note" key={flag}>{flag}</p>)}
     {!preparingAnswers && missingAnswer && <p className="review-note" role="status">
-      Needs review. The employer requires an answer to “{missingAnswer.label || missingAnswer.id}”.
+      Needs review. The employer requires an answer to “{missingAnswer.label || missingAnswer.id}”. {companySiteLink(card)}
     </p>}
     {preparingAnswers && <p className="review-note" role="status">Preparing application answers…</p>}
     {preparation === 'failed' && <p className="review-note" role="alert">Answers couldn’t be prepared. You can enter them now.</p>}
