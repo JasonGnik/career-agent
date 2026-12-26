@@ -1,6 +1,7 @@
 import { AccountGate } from './account';
 import { UsageProvider } from './usage';
 import { BudgetProvider } from './costs/budget';
+import { connection } from 'next/server';
 import type { Metadata } from 'next';
 import '@fontsource/ibm-plex-sans/latin-400.css';
 import '@fontsource/ibm-plex-sans/latin-500.css';
@@ -24,7 +25,8 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  if (process.env.NEXT_PUBLIC_CAREER_DESKTOP !== '1') await connection();
   const workspace = <UsageProvider><BudgetProvider>{children}</BudgetProvider></UsageProvider>;
   return <html lang="en"><body>{process.env.NEXT_PUBLIC_CAREER_ACCOUNTS ? <AccountGate>{workspace}</AccountGate> : workspace}</body></html>;
 }

@@ -202,7 +202,7 @@ def walkthrough(page, store, evidence, flow):
         expect(page.get_by_role('button', name=re.compile('taylor@example.com'))).to_be_visible()
         assert store.get(SCOPE, 'settings', 'finder_profile') is None
         shot('01-manual')
-    page.goto(BASE + '/settings')
+    page.goto(BASE + '/settings#advanced')
     page.get_by_role('radio', name='Anthropic').check()
     page.get_by_label('Paste your Anthropic API key').fill('valid-fixture')
     click('Connect Anthropic')
@@ -315,7 +315,7 @@ def walkthrough(page, store, evidence, flow):
     if flow:
         return review_matches(page, store, shot, started)
     assert store.get(SCOPE, 'settings', 'finder_profile')['criteria']['years']['stretch'] == 4
-    page.goto(BASE + '/settings')
+    page.goto(BASE + '/settings#advanced')
     page.get_by_role('radio', name='Codex CLI').check()
     click('Test connection')
     expect(page.get_by_text('Codex CLI is signed in with ChatGPT.')).to_be_visible()
@@ -325,7 +325,7 @@ def walkthrough(page, store, evidence, flow):
     find(page, store)
     shot('finder-results')
     draft('codex')
-    page.goto(BASE + '/settings')
+    page.goto(BASE + '/settings#advanced')
     page.get_by_role('radio', name='Anthropic').check()
     click('Replace Anthropic key')
     key = page.get_by_label('Paste your Anthropic API key')

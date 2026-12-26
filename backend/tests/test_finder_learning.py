@@ -347,3 +347,81 @@ We are an equal opportunity employer."""
         assert client.get('/finder/backlog').json() == [row]
         with store.db() as db:
             assert db.execute('SELECT revision FROM deck_versions WHERE scope=?', (LOCAL_SCOPE,)).fetchone()[0] == revision
+
+
+def test_poor_fits_follow_stronger_matches_even_when_fresh(store):
+    today = datetime.now(timezone.utc).date()
+    for job_id, (age, fit) in enumerate(((0, 29), (8, 40), (7, 30)), 1):
+        job = add(store, job_id, score=fit, posted_at=(today - timedelta(days=age)).isoformat())
+        store.put(LOCAL_SCOPE, 'apply_card', f'finder-{job_id}',
+                  dict(finder_id=job_id, status='ready', version=1, job=job))
+    rows, _ = Backlog(store, LOCAL_SCOPE).rank(Criteria(enabled_routes=[]), today)
+    assert [r['id'] for r in rows] == [3, 2, 1]
+    assert [c['finder_id'] for c in deck(store, LOCAL_SCOPE)['cards']] == [3, 2, 1]
+
+
+def test_positive_ranking_reason_names_the_liked_job(store):
+    from career_agent.finder.ranking import toggle_signal
+
+    add(store, 1)
+    add(store, 2)
+    backlog = Backlog(store, LOCAL_SCOPE)
+    backlog.mark(1, 'yes', None)
+    rows, _ = backlog.rank(Criteria(enabled_routes=[]), datetime.now(timezone.utc).date())
+    match = next(r for r in rows if r['id'] == 2)
+    assert 'Data Analyst at Employer 1' in match['rank_reason']
+    store.put(LOCAL_SCOPE, 'apply_card', 'finder-2', dict(finder_id=2, status='ready', version=1, job=match))
+    toggle_signal(store, LOCAL_SCOPE, 1, False)
+    job = deck(store, LOCAL_SCOPE)['cards'][0]['job']
+    assert not job.get('rank_reason') and job.get('rank_score') is None
+
+
+def test_only_top_five_current_reviewable_nonpoor_picks_are_highlighted(store):
+    from career_agent.apply_deck import chicago_today, week_start
+    for n in range(1, 9):
+        job = add(store, n, score=90 - n if n != 8 else 29)
+        form = dict(ats='workday' if n == 4 else 'greenhouse', board='orbit', job_id=str(n), title=job['title'],
+                    apply_url=job['url'], source_url=job['url'], fields=[
+                        dict(id='city', name='city', label='City', type='text', raw_type='text', required=False)])
+        store.put(LOCAL_SCOPE, 'apply_card', f'finder-{n}',
+                  dict(finder_id=n, status='awaiting_answer' if n == 4 else 'ready', version=1, job=job, form=form,
+                       answers={'city': dict(value=None, source='', reason='', needs_review=False)}))
+        if n != 1:
+            with store.db() as db:
+                db.execute('INSERT INTO weekly_picks VALUES (?,?,?)', (LOCAL_SCOPE, week_start(chicago_today()), n))
+
+    def focus():
+        return [c['finder_id'] for c in deck(store, LOCAL_SCOPE)['cards'] if c['job'].get('weekly_focus')]
+
+    assert focus() == [2, 3, 4, 5, 6]
+    for n in (2, 3):
+        Backlog(store, LOCAL_SCOPE).mark(n, 'no', None)
+    assert focus() == [4, 5, 6, 7]
+
+
+def test_pay_context_uses_independent_recent_local_employers_and_reports_prior_listing(store):
+    today = datetime.now(timezone.utc).date()
+
+    def add_recent(n, age=5, **kwargs):
+        return add(store, n, posted_at=(today - timedelta(days=age)).isoformat(), **kwargs)
+
+    job = add_recent(1, company='Studio', location='Chicago, IL')
+    store.put(LOCAL_SCOPE, 'apply_card', 'finder-1', dict(finder_id=1, status='ready', version=1, job=job))
+    add_recent(2, company='Studio', location='Chicago, IL', age=40)
+    pay = 'USD 80000–110000 year'
+    for n, overrides in enumerate([dict(company='First'), dict(company='First Inc.'),
+                                  dict(salary='CAD 80000–110000 year'), dict(title='Analyst II'),
+                                  dict(scope='other'), dict(location='Boston, MA'), dict(age=100),
+                                  dict(salary='USD 80000–110000'), dict(salary='USD 80–110 hour'),
+                                  dict(salary='80000–110000 year'), dict(salary='USD 90000–120000 year')], 3):
+        add_recent(n, **({'location': 'Chicago, IL', 'salary': pay} | overrides))
+    result = deck(store, LOCAL_SCOPE)['cards'][0]['job']
+    assert not result.get('pay_estimate')
+    assert result['previous_listing'] == (today - timedelta(days=40)).isoformat()
+    add_recent(14, location='Chicago, IL', salary='USD 100000–130000 year')
+    result = deck(store, LOCAL_SCOPE)['cards'][0]['job']
+    assert result['pay_estimate']['range'] == '$90,000–$120,000'
+    assert len(result['pay_estimate']['employers']) == 3
+    store.put(LOCAL_SCOPE, 'apply_card', 'finder-1',
+              dict(finder_id=1, status='ready', version=2, job=dict(job, salary=pay)))
+    assert not deck(store, LOCAL_SCOPE)['cards'][0]['job'].get('pay_estimate')

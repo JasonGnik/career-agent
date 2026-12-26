@@ -141,10 +141,10 @@ weekly allowance. Finder uses the per-run default described above.
 Optional hidden-key terminal setup remains available:
 
 ```sh
-python3 scripts/configure.py
+uv run --project backend python scripts/configure.py
 ```
 
-This stores configuration in ignored `.data/provider.json` with mode 0600.
+On macOS and Windows, Settings and the setup script save API keys in Keychain or Credential Manager. The app moves previously saved keys there when you open the workspace. Remaining settings stay in `.data/provider.json`. On Linux, the file also contains the keys and has owner-only permissions. Environment files stay in plaintext on every platform.
 **Precedence:** process environment > nonempty `backend/.env` values > nonempty root `.env` values > provider.json.
 Use one main configuration location to avoid confusion. Neither file is an encrypted credential vault.
 The key is not included in browser responses or traces. Setup sends no API requests.

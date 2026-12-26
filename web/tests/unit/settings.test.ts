@@ -35,9 +35,10 @@ test('Codex offers installation help only when missing and needs no Anthropic in
   assert.match(html, /Codex CLI not found/);
   assert.match(html, /name="codex_model" value="gpt-6-luna"/);
   assert.match(html, /Codex uses medium reasoning effort/);
-  assert.match(html, /npm install/);
+  assert.match(html, /Install Codex<\/a>/);
+  assert.doesNotMatch(html, /npm install/);
   assert.doesNotMatch(html, /anthropic_api_key|input_rate|output_rate/);
   const detected = render({ model_provider: 'codex', codex_available: true });
   assert.match(detected, /Codex CLI detected/);
-  assert.doesNotMatch(detected, /npm install/);
+  assert.doesNotMatch(detected, /Install Codex|npm install/);
 });

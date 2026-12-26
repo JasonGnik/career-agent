@@ -191,7 +191,10 @@ class Branch:
         if self.graph.verify:
             if not url or (self.graph.criteria.auto_apply_only and not parse_deck_posting(url)):
                 return None
-            if not self.graph.verify(replace(job, url=url)):
+            live = self.graph.verify(replace(job, url=url))
+            if live is None:
+                return f"{employer['ats']} verification temporarily unavailable"
+            if not live:
                 return None
         return employer
 
@@ -211,6 +214,9 @@ class Branch:
     def save(self, candidate, employer):
         g, stats = self.graph, self.stats
         job, key, company, stable_key, decision, unverified, identity = candidate
+        if isinstance(employer, str):
+            self.event('verification_pending', **identity, reason=employer)
+            return
         if employer is None:
             stats.unavailable += 1
             self.event('filter_reject', **identity, reason='posting link unavailable')

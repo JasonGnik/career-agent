@@ -140,10 +140,17 @@ def company_tags(applications, company, job_id):
     return [f"You’ve applied to this company {count} {'time' if count == 1 else 'times'}"]
 
 
+def _schema(db):
+    return db.execute("""SELECT name,sql FROM sqlite_master
+                         WHERE tbl_name='finder_jobs' AND type!='trigger' ORDER BY name""").fetchall()
+
+
 class Backlog:
     def __init__(self, store, scope, search_id=DEFAULT_SEARCH):
         self.store, self.scope, self.search_id = store, scope, search_id
         with store.db() as db:
+            if store.finder_schemas.get(scope) == _schema(db):
+                return
             db.execute('BEGIN IMMEDIATE')
             columns = {row['name']: row for row in db.execute('PRAGMA table_info(finder_jobs)')}
             # Run history and stale review tabs can still refer to a cleared job's ID.
@@ -205,6 +212,8 @@ class Backlog:
             if active_company:
                 db.execute('DROP INDEX IF EXISTS finder_active_company')
                 self.restore_trimmed(db, datetime.now(timezone.utc))
+            version = _schema(db)
+        store.finder_schemas[scope] = version
 
     def restore_trimmed(self, db, today):
         """Only undo score-based overflow documented by the old worker, in the same migration transaction."""
