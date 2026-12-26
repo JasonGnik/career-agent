@@ -20,7 +20,7 @@ _PLACES = {
     'bengaluru': 'India', 'sao paulo': 'Brazil', 'são paulo': 'Brazil', 'porto alegre': 'Brazil',
     **{place.casefold(): 'United States' for place in (
         'Atlanta', 'Austin', 'Boston', 'Chicago', 'New York City', 'Palo Alto', 'San Francisco', 'Seattle',
-        'NYC', 'Washington DC', 'District of Columbia', *US_STATES - {'Georgia'},
+        'NYC', 'SF Bay Area', 'DC', 'Washington DC', 'Washington D.C.', 'District of Columbia', *US_STATES - {'Georgia'},
     )},
 }
 # In a structured country property these codes cannot be US state abbreviations.
@@ -63,8 +63,8 @@ def posting_locations(ats: str, payload: dict) -> list[str]:
 
 
 def work_site_label(site: str) -> str:
-    site = re.sub(r'^remote\s*(?:[-–:(]\s*|in\s+)', '', site.strip(), flags=re.I).rstrip(')').strip()
-    site = re.sub(r'(?:\s+only|\s*[-–:]\s*remote)$', '', site, flags=re.I)
+    site = re.sub(r'^(?:remote|hybrid)\s*(?:[-–:(]\s*|in\s+)', '', site.strip(), flags=re.I).rstrip(')').strip()
+    site = re.sub(r'(?:\s+(?:only|office)|\s*[-–:]\s*remote)$', '', site, flags=re.I)
     return site.strip()
 
 
@@ -72,20 +72,25 @@ def label_country(label: str) -> str:
     """Resolve a work-site label when every component identifies the same country."""
     countries = set()
     for site in re.split(r'[;/|\n]|\s+(?:or|and|&)\s+', label, flags=re.I):
+        site = re.sub(r'\s+\((?:strongly )?preferred\)(?=,)', '', site, flags=re.I)
         site = work_site_label(site)
         site = re.sub(r'^greater (.+?)(?: metropolitan| bay)? area$', r'\1', site, flags=re.I)
-        parts = [part.strip() for part in site.split(',')]
-        if qualified := _QUALIFIED.get(', '.join(parts[:2]).casefold()):
-            countries.add(qualified)
-            parts = parts[2:]
-        # A comma can separate three different offices or city, region and country.
-        # Resolve each component and abstain if any remains unidentified.
-        for part in parts:
-            name = country_name(part).casefold()
-            country = _COUNTRIES.get(name) or _PLACES.get(name)
-            if not country:
-                return ''
-            countries.add(country)
+        address = re.fullmatch(
+            r'(?:\d+ [\w. -]+ (?:street|st|road|rd|avenue|ave|boulevard|blvd)\.?,\s*)?'
+            r'([^,]+),\s*([A-Z]{2})\s+\d{5}(?:-\d{4})?', site, re.I)
+        if address:
+            countries.add(_QUALIFIED.get(f'{address[1]}, {address[2]}'.casefold(), ''))
+            continue
+        parts = [part.strip() for part in re.split(r',|\s+[-–]\s+', site)]
+        while parts:
+            if qualified := _QUALIFIED.get(', '.join(parts[:2]).casefold()):
+                countries.add(qualified)
+                del parts[:2]
+            else:
+                name = country_name(parts.pop(0)).casefold()
+                if not (country := _COUNTRIES.get(name) or _PLACES.get(name)):
+                    return ''
+                countries.add(country)
     return countries.pop() if len(countries) == 1 else ''
 
 
