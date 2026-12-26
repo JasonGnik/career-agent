@@ -8,6 +8,16 @@ Under **Recruiter outreach**, expand a job to see who connected and when. Use **
 
 Google grants permission to read the mailbox. Career Agent searches for application updates, accepted LinkedIn invitations, Greenhouse verification codes, and Workday activation links. The direct connection processes messages on the computer running Career Agent. The Tracker keeps status labels, receipt times, and message IDs. For connections it stores the saved profile URL and the notification time. Career Agent uses read-only Gmail calls.
 
+## Verify an employer account
+
+On desktop, approving a candidate account card lets Career Agent create an account or reuse the email and generated password saved for that employer. The app can save an employer draft. Keep the app open during verification.
+
+When the employer requests a code or Workday activation link, Career Agent checks for a matching email. If Gmail is disconnected or the message is delayed, paste the code or link in **Application review** within five minutes. A Workday link must match the employer site.
+
+For a CAPTCHA, choose **Show security check**, solve it in the open employer window and leave the window open. Filling resumes automatically.
+
+The app encrypts credentials in `private/workday-accounts.json` under the current user's data directory. Keep `.secrets/candidate-accounts.key` with your private backup. Anyone who can read both files can decrypt the vault. A missing key cannot be regenerated for existing credentials.
+
 ## Setting up Google for a local install
 
 If Settings asks for a Google setup file, select the Desktop OAuth JSON from your Google Cloud project. An installer or workspace administrator can provision that file at `google/client_secret.json` in the Career Agent data directory before setup. Users with a provisioned client can go straight to **Connect Gmail**. The client file and local token are outside the repository and written with owner-only permissions.

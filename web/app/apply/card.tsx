@@ -128,6 +128,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const waiting = card.status === 'awaiting_answer';
   const dealbreakers = card.flags?.filter(flag => flag.startsWith('Possible dealbreaker'));
   const publicWorkday = card.job.ats === 'workday' && !fields.length;
+  const accountGate = fields[0]?.id === 'candidate_email';
+  const employerDraft = accountGate || (publicWorkday && workdayDraft);
   const requiresLive = publicWorkday && !live && !workdayDraft && !card.offline;
   const letterFields = fields.filter(f => card.letter_field_ids?.includes(f.id) ?? (['file','text','textarea'].includes(f.type)
     && /cover[\s_-]*letter/i.test(f.label + ' ' + f.name)
@@ -305,7 +307,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
         'Yes fills and checks the available answers. It leaves missing answers blank and won’t submit.'}
     </p>}
     {waiting && <p className="review-note">Your application tab is open. Answer here to continue.</p>}
-    {publicWorkday && <p className="review-note">{requiresLive ? 'This Workday form requires a live application.' : 'Workday questions open after Yes'}</p>}
+    {employerDraft && <p className="review-note">Yes opens the employer site and may create a candidate account or save a draft. You review the application before submission.</p>}
+    {publicWorkday && !employerDraft && <p className="review-note">{requiresLive ? 'This Workday form requires a live application.' : 'Workday questions open after Yes'}</p>}
     <div className="dossier-body">
       <div aria-hidden={!!panel} inert={!!panel}>
         <Dossier job={card.job}/>
@@ -409,7 +412,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
         {waiting && <button disabled={busy} onClick={() => decide('later')}>Answer later</button>}
         <Button className="graphite-yes" disabled={!canDecide} data-agent-confirm={live || waiting ? "Continue a live application" : undefined} onClick={approve}>
           {requiresLive ? 'Dry run unavailable' : <>
-            {waiting ? 'Continue application' : partial ? 'Yes — Fill only' : live ? 'Yes — Apply' : 'Yes — Dry run'} <kbd aria-hidden="true">Y</kbd>
+            {waiting ? 'Continue application' : partial ? 'Yes — Fill only' : employerDraft ? 'Yes — Save draft' : live ? 'Yes — Apply' : 'Yes — Dry run'} <kbd aria-hidden="true">Y</kbd>
           </>}
         </Button>
       </div>
