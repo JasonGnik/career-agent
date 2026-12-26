@@ -96,3 +96,20 @@ def test_explicit_no_experience_instruction_precedes_related_work():
     assert draft.value == 'N/A' and draft.needs_review
     candidate = profile('Built a dashboard in Salesforce for customer records.', 'Analyst')
     assert 'Salesforce' in review_examples(job, [question], candidate[2]['experience'])['q'].value
+
+
+def test_accomplishment_draft_cites_an_outcome_without_inventing_initiative():
+    prompt = 'What is the most exceptional thing you have done that nobody asked you to do?'
+    quote = 'Built a scheduler and reduced delays for dispatchers.'
+    candidate = profile(quote, 'Engineer')
+    form = SimpleNamespace(fields=[field('q', prompt)])
+    answers = written_drafts(form, {'company': 'Example'}, {'q': {}}, candidate)
+    result = answers['q']
+    assert result['value'] == 'I built a scheduler and reduced delays for dispatchers.'
+    assert result['needs_review'] and 'initiative' in result['reason']
+    assert result['evidence'][0]['quote'] == quote
+    assert not answer(prompt, profile('I was assigned to a team that reduced delays.', 'Engineer'))
+    assert not answer(prompt + ' Do not use AI.', candidate)
+    assert not answer(prompt, profile('Managed a team of six dispatchers.', 'Manager'))
+    assert not answer('What exceptional work have you done in fundraising?', candidate)
+    assert 'scheduler' in answer('What exceptional work have you done for dispatchers?', candidate)
