@@ -875,3 +875,57 @@ def test_workday_loaded_menu_reuses_only_a_confirmed_adult_threshold(store, thre
     assert answers['age'].value == expected
     if expected:
         assert answers['age'].source == 'profile.age_eligibility' and not answers['age'].needs_review
+
+
+def test_continuously_changing_fields_stop_review(store, tmp_path):
+    from playwright.sync_api import sync_playwright
+    from career_agent.ats_schema import ApplicationForm
+    from career_agent.deck_answers import load_profile
+    from career_agent.workday_fields import fill_step
+
+    card = prepare(store)
+    profile, _, cfg = load_profile(store, SCOPE)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.set_content("""<input name="firstName"><script>
+          let i=0;
+          function change() {
+            document.querySelector('input').id='field'+i++;
+            document.querySelector('input').setAttribute('aria-label','First name '+i);
+            requestAnimationFrame(change);
+          }
+          change();
+        </script>""")
+        with pytest.raises(ValueError, match='kept changing'):
+            fill_step(page, ApplicationForm.model_validate(card['form']), 'My Experience',
+                      store, SCOPE, card, profile, cfg, [], tmp_path, False, originals=True, written={})
+        browser.close()
+
+
+def test_checkbox_vanishing_after_scan_cannot_confirm_no(store, tmp_path, monkeypatch):
+    from playwright.sync_api import sync_playwright
+    from career_agent import workday_fields
+    from career_agent.ats_schema import ApplicationForm
+    from career_agent.deck_answers import load_profile
+
+    card = prepare(store)
+    profile, _, cfg = load_profile(store, SCOPE)
+    monkeypatch.setattr(workday_fields, 'field_answer',
+                        lambda *a, **kw: workday_fields.standard('No', 'Reviewed', 'job_answer'))
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.set_content("""<label>Optional<input type=checkbox checked></label>
+            <script>
+              const box=document.querySelector('input');
+              new MutationObserver(() => {
+                if (!box.checked) box.remove();
+              }).observe(box, {attributes:true});
+            </script>""")
+        rows, gaps, _, _ = workday_fields.fill_step(
+            page, ApplicationForm.model_validate(card['form']), 'My Experience',
+            store, SCOPE, card, profile, cfg, [], tmp_path, False, originals=True, written={})
+        assert not page.locator('input').count()
+        assert gaps and rows[0]['status'] == 'mismatch'
+        browser.close()
