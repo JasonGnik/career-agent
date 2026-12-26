@@ -701,6 +701,14 @@ def test_workday_never_guesses_a_single_unrelated_source():
         browser.close()
 
 
+CONFIRM_UPLOAD = """function confirmUpload(file) {
+  const name=document.createElement('span');
+  name.dataset.automationId='file-upload-item-name';
+  name.textContent=file.files[0].name;
+  file.after(name);
+}"""
+
+
 def test_workday_uses_card_letter_for_text_and_upload_in_offline_wizard(store, monkeypatch):
     from career_agent.profile_facts import record_answer
 
@@ -710,12 +718,12 @@ def test_workday_uses_card_letter_for_text_and_upload_in_offline_wizard(store, m
     record_answer(store, SCOPE, 'application.salary_expectation', 'USD 95000')
     ready = prepare(store)
     upload = """<div data-automation-id="formField-coverLetterUpload">
-        <label>Cover letter<input name="letter-file" type="file"></label></div>"""
+        <label>Cover letter<input name="letter-file" type="file" onchange="confirmUpload(this)"></label></div>"""
     text = """<div data-automation-id="formField-coverLetterText">
         <label>Cover letter<textarea name="letter-text"></textarea></label></div>"""
     pay = """<div data-automation-id="formField-pay">
         <label>Amount<input type="number" placeholder="Expected annual base salary (USD)"></label></div>"""
-    html = workday_offline.HTML.replace("if(n>0) button(", f"if(n===1) root.insertAdjacentHTML('beforeend', {json.dumps(upload + text + pay)});\n"
+    html = workday_offline.HTML.replace('<script>', '<script>' + CONFIRM_UPLOAD).replace("if(n>0) button(", f"if(n===1) root.insertAdjacentHTML('beforeend', {json.dumps(upload + text + pay)});\n"
                                        "  if(n>0) button(", 1)
     monkeypatch.setattr(workday_offline, 'local_wizard', lambda: local_wizard(html=html))
     accepted = apply_deck.decide(store, SCOPE, 2, action='accept', version=ready['version'])
@@ -747,8 +755,9 @@ def test_workday_upload_uses_the_exact_card_letter(tmp_path, store):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         page = browser.new_page()
+        page.add_script_tag(content=CONFIRM_UPLOAD)
         page.set_content("""<main><section><h3>Cover letter</h3>
-            <input type="file" name="cover-letter"><p>Successfully uploaded</p></section></main>""")
+            <input type="file" name="cover-letter" onchange="confirmUpload(this)"></section></main>""")
         rows, gaps, _, _ = fill_step(page, ApplicationForm.model_validate(card['form']), 'My Experience',
                                      store, SCOPE, card, profile, cfg, [], tmp_path, False, originals=True,
                                      written={}, letter_path=tmp_path / 'cover-letter.pdf')
@@ -768,16 +777,16 @@ def test_workday_required_blank_letter_reaches_fixture_unchanged(store, monkeypa
     upload = """if(n===1) {
       root.insertAdjacentHTML('beforeend',input('coverLetter','Cover letter','file'));
       const file = root.querySelector('[data-automation-id=coverLetter]');
-      file.onchange = () => {
+      file.onchange = async () => {
         const data = new FormData(); data.append('file',file.files[0]);
-        write('/wday/cxs/example/attachments',data);
+        if ((await write('/wday/cxs/example/attachments',data)).ok) confirmUpload(file);
       };
     }"""
     requests = []
 
     @contextmanager
     def wizard():
-        html = workday_offline.HTML.replace("if(n>0) button(", upload + " if(n>0) button(", 1)
+        html = workday_offline.HTML.replace("if(n>0) button(", CONFIRM_UPLOAD + upload + " if(n>0) button(", 1)
         with local_wizard(html=html) as (url, calls):
             yield url, calls
             requests.extend(calls)
