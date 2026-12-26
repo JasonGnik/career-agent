@@ -1145,6 +1145,23 @@ def test_eligible_copy_can_recover_after_bad_location_or_inconclusive_link(tmp_p
     assert [row['url'] for row in rows] == [job().url]
 
 
+def test_adjacent_delivery_managers_do_not_include_sales_owners():
+    from career_agent.finder.titles import role_matcher
+
+    title = 'Manager, Professional Services'
+    match = role_matcher(derive(Selections(custom_roles=['Implementation Consultant'])))
+    delivery = 'Oversee customer implementation delivery and work with sales.'
+    assert match(title, delivery)
+    assert not match(title, delivery + ' Own the revenue target for the region.')
+    assert not match(title, delivery + ' Own pricing quotas for the team.')
+    assert not match(title, delivery + ' Lead service sales.')
+    assert not match(title, delivery + ' Lead selling of services to clients.')
+    for phrase in ('sell', 'sells', 'selling', 'sales of'):
+        assert not match(title, delivery + ' Responsible for ' + phrase + ' professional services')
+    direct = role_matcher(derive(Selections(custom_roles=[title])))
+    assert direct(title, delivery + ' Own a sales quota.')
+
+
 def test_refresh_retains_only_previously_verified_unknowns_until_rechecked(tmp_path):
     original, _ = graph(tmp_path, [job()], verify=lambda _: True).run()
     pending, _ = graph(tmp_path, [job(2)], verify=lambda _: None).run()
