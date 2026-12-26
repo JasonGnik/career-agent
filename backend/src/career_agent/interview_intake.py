@@ -147,7 +147,7 @@ def _prefill(facts, target):
 
 
 def _rule_values(rules):
-    for key in LABELS:
+    for key in LABELS.keys() & FIELDS.keys():
         parent, dot, child = key.partition('.')
         value = rules.get(parent)
         if dot and value is not None:
@@ -200,8 +200,7 @@ def _validate(key, value, field):
                 or len(value) != len({v.casefold() for v in value})):
             raise ValueError('Use distinct job titles up to 120 characters.')
     elif key in LABELS:
-        if not VALIDATOR.evolve(schema=criterion(key)).is_valid(value) or (
-                key in ('skip', 'company_history_tags') and not set(value).issubset(DEFAULTS[key])):
+        if not VALIDATOR.evolve(schema=criterion(key)).is_valid(value):
             raise ValueError('Check the options and limits.')
     elif field['kind'] == 'number':
         if type(value) is not int or not field['min'] <= value <= field['max']:
@@ -312,9 +311,6 @@ def _draft(store, scope, turn=None, *, resume=None, session=None, proposal=None,
         rules = finder.get('selections', {}).get('rule_profile')
         if rules:
             base.update(_rule_values(rules))
-        for key in ('skip', 'company_history_tags'):
-            if key in base:
-                base[key] = DEFAULTS[key]
         invalid = {k: v for k, v in saved.get('invalid', {}).items() if k in fields}
         deferred = saved.get('deferred', [])
         if proposal:
@@ -389,9 +385,6 @@ def _draft(store, scope, turn=None, *, resume=None, session=None, proposal=None,
         withheld = [key for key, value in edits.items() if (key.startswith('eeo_') or key in CLEARABLE) and value is None]
         for key in withheld:
             values.pop(key, None)
-        for key in ('skip', 'company_history_tags'):
-            values[key] = DEFAULTS[key]
-            invalid.pop(key, None)
         if 'location' not in values and values.get('city') and values.get('state'):
             values['location'] = f"{values['city']}, {values['state']}"
         if 'target_roles' in values:

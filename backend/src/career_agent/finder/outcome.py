@@ -16,7 +16,10 @@ def finished_outcome(db, scope, run_id, overall, *, historical=False):
     found = overall['jobs_found']
     scanned = overall.get('scanned', found)  # Older runs counted every encountered row as found.
     omitted = 'title outside selected roles' if historical else 'incomplete source listings'
-    reasons = Counter({omitted: max(0, scanned - found)})
+    off_title = db.execute("""SELECT coalesce(sum(json_extract(payload,'$.off_title')),0) FROM events
+        WHERE scope=? AND run_id=? AND kind='finder_feed_fetch'""", (scope, run_id)).fetchone()[0]
+    reasons = Counter({omitted: max(0, scanned - found - off_title)})
+    reasons['title outside selected roles'] += off_title
     if 'above_threshold' in overall:  # Older workers discarded unreadable judgments.
         reasons['unreadable judgments'] = overall.get('judge_invalid', 0)
     matched = found

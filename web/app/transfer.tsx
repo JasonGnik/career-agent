@@ -11,6 +11,8 @@ export type Account = {
   needs_profile?: boolean;
   local_accounts?: string[];
   checkpoint_pending?: boolean;
+  backup_locked?: boolean;
+  backup_enabled?: boolean;
 };
 
 type Session = { account: Account; activate: (account: Account) => void };
@@ -35,6 +37,12 @@ export function ImportAccount({ account, activate }: Session) {
     }
   }
 
+  if (account.backup_locked) return <section className="account-form">
+    <h1>Restore your profile</h1>
+    <p>Your backup is encrypted. Use the separate passphrase you chose in Settings. Your sign-in password cannot unlock it.</p>
+    <EncryptedBackup account={account} activate={activate} />
+  </section>;
+
   return <form className="account-form" onSubmit={event => {
     event.preventDefault();
     void open(new FormData(event.currentTarget));
@@ -51,6 +59,50 @@ export function ImportAccount({ account, activate }: Session) {
   </form>;
 }
 
+function EncryptedBackup({ account, activate }: Session) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const restore = account.backup_locked;
+
+  return <form className="private-backup" onSubmit={async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const passphrase = fields.get('passphrase');
+    if (!restore && !account.backup_enabled && passphrase !== fields.get('repeat')) {
+      setMessage('The passphrases do not match.');
+      return;
+    }
+    if (!restore && !account.backup_enabled && !window.confirm(
+      'Replace any existing cloud backup with this computer’s profile? Only your backup passphrase can restore the new copy.'
+    )) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const path = restore ? '/account/restore' : account.backup_enabled ? '/workspace/save' : '/account/backup';
+      const updated = await api<Account>(path, { method: 'POST', body: passphrase ? JSON.stringify({ passphrase }) : undefined });
+      form.reset();
+      activate(updated);
+      setMessage('Profile backed up.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Transfer failed.');
+    } finally {
+      setBusy(false);
+    }
+  }}>
+    {!restore && <p>{account.backup_enabled
+      ? 'Encrypted backup is on until you sign out. Keep your passphrase safe for your next sign-in.'
+      : 'Cloud backup is off for this session. Back up your profile, résumé and job history with a separate passphrase. We check for changes every two minutes and at sign-out. This replaces the previous backup. We cannot recover your passphrase.'}</p>}
+    {!account.backup_enabled && <>
+      <label>Backup passphrase<input name="passphrase" type="password" required minLength={16} maxLength={256}
+        placeholder="At least 16 characters" autoComplete="off" /></label>
+      {!restore && <label>Repeat passphrase<input name="repeat" type="password" required autoComplete="off" /></label>}
+    </>}
+    <button disabled={busy}>{busy ? 'Working…' : restore ? 'Restore profile' : 'Back up now'}</button>
+    {message && <p role="status">{message}</p>}
+  </form>;
+}
+
 export function Transfer() {
   const [busy, setBusy] = useState(false);
   const session = useContext(Active);
@@ -62,7 +114,7 @@ export function Transfer() {
     setBusy(true);
     setMessage('');
     try {
-      const path = desktop ? '/account/backup' : '/workspace/' + action;
+      const path = '/workspace/' + action;
       if (action === 'save' || action === 'start') {
         const account = await api<Account>(path, { method: 'POST' });
         activate(account);
@@ -103,10 +155,11 @@ export function Transfer() {
       <button disabled={busy} onClick={() => run('start')}>Start empty</button>
     </> : <>
       <h2>Private profile</h2>
-      <p>{desktop ? 'Career Agent backs up your profile, résumé and job history. Sign in on a new computer to restore them. Your keys stay here.'
-        : 'Downloads contain sensitive personal information. Store them securely.'}</p>
-      <button disabled={busy} onClick={() => run('save')}>Back up now</button>
-      {!desktop && <button disabled={busy} onClick={() => run('export')}>Download profile</button>}
+      {desktop ? <EncryptedBackup {...session} /> : <>
+        <p>Downloads contain sensitive personal information. Store them securely.</p>
+        <button disabled={busy} onClick={() => run('save')}>Back up now</button>
+        <button disabled={busy} onClick={() => run('export')}>Download profile</button>
+      </>}
     </>}
     <p role="status">{busy ? 'Working…' : message}</p>
   </section>;

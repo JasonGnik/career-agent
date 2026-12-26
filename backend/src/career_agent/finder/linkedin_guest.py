@@ -10,6 +10,7 @@ import httpx
 from ..posting_guard import VOID, clean_posting
 from ..profile_projection import country_name
 from .backlog import SEEN
+from .titles import role_matcher
 from .criteria import JobRecord
 from .job_key import employer_name
 from .options import metro_groups
@@ -116,6 +117,7 @@ class LinkedInGuest:
                 self.next_request = monotonic() + self.delay
 
     def search(self, query, criteria, budget):
+        relevant = role_matcher(criteria, query)
         local = criteria.local_workplace if criteria.local_workplace is not None else ['On-site', 'Hybrid']
         # Query remote hiring regions separately from city-based openings. A guest card
         # may say only "United States"; a remote-only source facet supplies the missing mode.
@@ -146,8 +148,8 @@ class LinkedInGuest:
                 if not parser.cards:
                     raise ValueError('No readable guest listings')
                 cards = [(row, guest_fields(row)) for row in parser.cards[:10]]
-                matches = [(row, fields) for row, fields in cards if fields['title']]
-                feed_result(budget, 'linkedin/search', len(cards), len(matches))
+                matches = [(row, fields) for row, fields in cards if fields['title'] and relevant(fields['title'])]
+                feed_result(budget, 'linkedin/search', len(cards), len(matches), off_title=sum(bool(fields['title']) for _, fields in cards) - len(matches))
             except (httpx.HTTPError, ValueError, AssertionError) as exc:
                 feed_result(budget, 'linkedin/search', 0, 0, exc)
                 budget.end_reason = 'guest search unavailable'
@@ -173,6 +175,8 @@ class LinkedInGuest:
                 except (httpx.HTTPError, ValueError, AssertionError) as exc:
                     feed_result(budget, board, 0, 0, exc)
                     budget.event('filter_reject', reason='guest detail unavailable', company=card['company'], job_title=card['title'])
+                    continue
+                if not relevant(fields['title'] or card['title'], fields['description']):
                     continue
                 yield JobRecord(employer_name(fields['company'], card['company']), fields['title'] or card['title'],
                                 fields['location'] or card['location'], 'https://www.linkedin.com/jobs/view/' + job_id,

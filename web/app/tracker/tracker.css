@@ -33,6 +33,23 @@
     var(--tick) bottom right / 14px 1px, var(--tick) bottom right / 1px 14px;
   background-repeat: no-repeat;
 }
+
+.tracker-followups { margin: 18px 0; border-block: 1px solid var(--color-border); }
+.tracker-followups summary { cursor: pointer; padding-block: 14px; }
+.tracker-followups > summary { font-weight: 600; }
+.tracker-followups p, .tracker-followup summary span { color: var(--color-muted); font-size: 14px; }
+.tracker-followup { margin-left: 18px; border-top: 1px solid var(--color-border); }
+.tracker-followups > p { margin-bottom: 14px; }
+.tracker-followup summary span { float: right; }
+.tracker-followup form, .tracker-followup-draft { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; padding-block: 10px; }
+.tracker-followup form label { display: grid; gap: 4px; font-size: 13px; }
+.tracker-followup-draft textarea { flex: 1 1 320px; min-width: 0; }
+.tracker-followup :is(select, input[type=date], button, textarea) {
+  min-height: 44px; padding: 8px; color: inherit; background: var(--color-bg); border: 1px solid var(--color-control-border);
+}
+@media (max-width: 760px) {
+  .tracker-followup summary span { display: block; float: none; }
+}
 .tracker-heading, .tracker-chart-heading, .tracker-filters, .tracker-legend {
   display: flex;
   align-items: center;

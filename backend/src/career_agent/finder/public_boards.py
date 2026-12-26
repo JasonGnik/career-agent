@@ -8,6 +8,7 @@ from time import sleep
 import httpx
 
 from ..employer_boards import SLUG, smart_listing
+from .titles import role_matcher
 from .criteria import JobRecord
 from .freehire import field_list, field_text, workplace
 from .public_search import read_public
@@ -61,7 +62,10 @@ def _workable_salary(value: object) -> str | None:
 def _workable(token, transport):
     page = _read(f'https://apply.workable.com/api/v1/widget/accounts/{token}?details=true', transport)
     for row in page['jobs']:
-        if row.get('isInternal') or row.get('state', 'published') != 'published':
+        # Widget v1 also uses state for the region. Confirm that against a location.
+        state = row.get('state')
+        if row.get('isInternal') or (state and state != 'published' and not any(
+                isinstance(site, dict) and site.get('region') == state for site in row.get('locations') or [])):
             continue
         code = row.get('shortcode')
         if not isinstance(code, str) or not re.fullmatch(r'[A-Za-z0-9]{5,32}', code):
@@ -83,14 +87,14 @@ def _label(value: object) -> str:
     return field_text(value.get('label')) if isinstance(value, dict) else ''
 
 
-def _smart(token, stopped, transport):
+def _smart(token, stopped, transport, relevant):
     endpoint = f'https://api.smartrecruiters.com/v1/companies/{token}/postings'
     page = _read(endpoint + '?limit=100&country=us', transport)
     for row in page['content'][:100]:
         if stopped():
             return
         listed = smart_listing(token, row)
-        if (not listed or row.get('visibility') != 'PUBLIC'
+        if (not listed or (relevant and not relevant(listed['title'])) or row.get('visibility') != 'PUBLIC'
                 or (row.get('company') or {}).get('identifier', '').casefold() != token.casefold()):
             continue
         try:
@@ -119,12 +123,12 @@ def _smart(token, stopped, transport):
                         detail_verified=bool(listed['description']))
 
 
-def read_board(ats, token, stopped=lambda: False, *, transport=None):
+def read_board(ats, token, stopped=lambda: False, *, transport=None, relevant=None):
     if ats not in ('smartrecruiters', 'workable') or not SLUG.fullmatch(token):
         raise ValueError('Invalid public board')
     jobs = []
     try:
-        listings = _workable(token, transport) if ats == 'workable' else _smart(token, stopped, transport)
+        listings = _workable(token, transport) if ats == 'workable' else _smart(token, stopped, transport, relevant)
         for job in listings:
             if (all(isinstance(v, str) and v.strip() for v in (job.title, job.company))
                     and all(v is None or isinstance(v, str) for v in (job.posted_at, job.employment_type))):
@@ -148,6 +152,7 @@ class PublicBoards:
         self.transport = transport
 
     def search(self, query, criteria, budget):
+        relevant = role_matcher(criteria, query)
         if criteria.auto_apply_only:
             return
         blocked = set()
@@ -158,12 +163,12 @@ class PublicBoards:
                 continue
             board = f'{ats}:{token}'
             budget.event('search', board=board)
-            jobs, errors = read_board(ats, token, budget.stopped, transport=self.transport)
+            jobs, errors = read_board(ats, token, budget.stopped, transport=self.transport, relevant=relevant)
             if any(error.get('backoff') for error in errors):
                 blocked.add(ats)
-            matches = [j for j in jobs if j.detail_verified]
+            matches = [j for j in jobs if j.detail_verified and relevant(j.title, j.description)]
             budget.event('feed_fetch', board=board, listed=len(jobs), scanned=len(jobs),
-                         title_matches=len(matches), errors=errors)
+                         title_matches=len(matches), off_title=sum(j.detail_verified for j in jobs) - len(matches), errors=errors)
             # Workable repeats a shortcode per location. Preserve all sites before Finder claims the URL.
             unique = {}
             for job in matches:

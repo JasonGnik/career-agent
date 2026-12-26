@@ -9,6 +9,7 @@ test('build and check the static download site', async ({ page }, testInfo) => {
   const validator = new HtmlValidate({ extends: ['html-validate:recommended'] });
   const pages = new Map([
     ['/', 'index.html'],
+    ['/changelog', 'changelog/index.html'],
     ['/privacy', 'privacy/index.html'],
     ['/terms', 'terms/index.html'],
     ['/404.html', '404.html'],
@@ -28,7 +29,9 @@ test('build and check the static download site', async ({ page }, testInfo) => {
 
   const release = 'https://github.com/JasonGnik/career-agent/releases/latest/download/';
   const downloads = [release + 'Career-Agent-mac-arm64.dmg', release + 'Career-Agent-win-x64.exe'];
+  const notes = ['0.1.0', '0.1.1', '0.1.2'].map(v => `https://github.com/JasonGnik/career-agent/releases/tag/v${v}`);
   const links = new Set([
+    ...notes, '/privacy#contact', '/review.png',
     ...pages.keys(), ...downloads, 'mailto:kingjay2002@gmail.com',
     'https://developers.google.com/workspace/gmail/api/auth/scopes',
     'https://developers.google.com/terms/api-services-user-data-policy',
@@ -42,8 +45,12 @@ test('build and check the static download site', async ({ page }, testInfo) => {
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     const hrefs = await page.locator('a').evaluateAll(nodes => nodes.map(a => a.getAttribute('href')));
     for (const href of hrefs) expect(links).toContain(href);
-    expect(hrefs).toEqual(expect.arrayContaining(['/', '/privacy', '/terms']));
+    expect(hrefs).toEqual(expect.arrayContaining(['/', '/privacy', '/terms', '/changelog']));
+    if (path === '/changelog') expect(hrefs).toEqual(expect.arrayContaining(notes));
+    if (path === '/privacy') await expect(page.locator('#contact')).toBeVisible();
     if (path === '/') {
+      await expect(page.locator('main img')).toHaveJSProperty('naturalWidth', 1280);
+      await expect(page.getByRole('link', { name: 'Contact support' })).toHaveAttribute('href', '/privacy#contact');
       await expect(page.locator(`a[href="${downloads[0]}"]`)).toContainText('Apple silicon');
       await expect(page.locator(`a[href="${downloads[1]}"]`)).toContainText('x64');
     }
