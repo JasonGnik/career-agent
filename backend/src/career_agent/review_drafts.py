@@ -305,7 +305,7 @@ def required_draft(field, profile, evidence) -> Answer | None:
         for option in field.options:
             code, delimiter, name = option.label.partition(' - ')
             if credentials and delimiter and code.isupper():
-                if normalize(name) in resume or re.search(rf'\b{re.escape(normalize(code))}\b', resume):
+                if normalize(name) in resume or re.search(rf"(?<!\w){re.escape(normalize(code))}(?!\w)", resume):
                     return None
             else:
                 topics.update(terms(option.label))

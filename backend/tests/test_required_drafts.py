@@ -118,11 +118,12 @@ def test_no_absence_inferred_over_related_evidence_or_outside_experience():
         assert review(field, rows=rows)[0] is None
 
 
-@pytest.mark.parametrize('fact', ['Software Engineer', 'Member of ASCE', 'American Society of Civil Engineers',
+@pytest.mark.parametrize('fact', ['Software Engineer', 'ASCE', 'American Society of Civil Engineers', 'Consultant CTA+',
                                   'Licensed Professional Engineer', 'PE', 'Civil engineering license'])
 def test_credential_menus_distinguish_job_titles_from_designations(fact):
     field = question('Which licenses and certifications do you currently hold?',
                      'None', 'PE - Professional Engineer', 'ASCE - American Society of Civil Engineers',
+                     'CTA+ - CompTIA A+ Certification',
                      kind='multi_select')
     rows = [dict(key='experience.a.bullet.1', value='Built services.'), dict(key='experience.a.title', value=fact)]
     value, answer, _ = review(field, rows=rows)
