@@ -121,7 +121,7 @@ async function launch() {
       if (!stopping) report()
     })
   }
-  ipcMain.on('retry-browser', () => { if (status[1]) install() })
+  ipcMain.on('retry-browser', event => { if (trusted(event) && status[1]) install() })
   install()
 }
 

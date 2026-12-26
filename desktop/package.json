@@ -13,6 +13,7 @@
     "electron-updater": "6.8.11"
   },
   "devDependencies": {
+    "@electron/fuses": "1.8.0",
     "electron": "45.8.2",
     "electron-builder": "26.18.0",
     "playwright": "1.65.1"
