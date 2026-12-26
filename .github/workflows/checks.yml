@@ -1,5 +1,12 @@
 name: Offline checks
-on: [push, pull_request]
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -16,12 +23,19 @@ jobs:
         with:
           python-version: '3.12'
       - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
       - run: uv sync --locked
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-chromium-${{ hashFiles('backend/uv.lock') }}
       - run: uv run playwright install --with-deps chromium
         timeout-minutes: 5
       - name: Offline application evaluations
-        run: uv run --locked pytest -qs tests/test_eval_*.py
-      - run: uv run pytest -q --ignore-glob="tests/test_eval_*.py"
+        run: uv run --locked pytest -n auto -qs tests/test_eval_*.py
+      - run: uv run pytest -n auto -q --ignore-glob="tests/test_eval_*.py"
 
   windows-applications:
     runs-on: windows-2025
