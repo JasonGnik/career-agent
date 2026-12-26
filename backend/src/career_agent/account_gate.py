@@ -16,6 +16,7 @@ from .ats_drafting import Draft
 from .ats_schema import ApplicationForm, FormField, coverage
 from .generic_application import parse_deck_posting, public_address
 from .generic_fields import extract_fields, submit_button
+from .signin_pacing import SignInPace
 from .verification_inbox import VerificationInbox
 from .workday_accounts import WorkdayAccount
 
@@ -312,7 +313,9 @@ def run(store, scope, card, form, shot, event, *, account_for=local_account, mai
         page = flow.page = ctx.new_page()
         page.set_default_timeout(8000)
         try:
-            page.goto(posting.apply_url, wait_until='domcontentloaded', timeout=25000)
+            pace = SignInPace(root, posting.host)
+            page.on('response', pace.observe)
+            pace.open(page, posting.apply_url)
             flow.challenge()
             with account_for(root, posting, email) as flow.account:
                 gate.run(flow)
@@ -323,6 +326,8 @@ def run(store, scope, card, form, shot, event, *, account_for=local_account, mai
         except Error:
             result.update(reason='The employer page failed to load or respond. Check the posting in your browser.')
         finally:
+            if pace.limited and not flow.finished and '429' not in result['reason']:
+                result['reason'] = 'Employer rate limit (HTTP 429). Wait before retrying sign-in.'
             try:
                 page.wait_for_timeout(350)
                 page.screenshot(path=shot, full_page=True, timeout=5000, mask=[page.locator(MASK)])

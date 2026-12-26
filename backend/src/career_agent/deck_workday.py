@@ -16,6 +16,7 @@ from .challenge import (CAPTCHA, DESKTOP_WAIT_MS, HEADLESS_CHALLENGE, INSTRUCTIO
                         show_challenge, wait_for_clearance)
 from .deck_browser import CHALLENGE_WAIT_S, dry_run_placeholder_files, submit_enabled
 from .finder.profile import profile_summary
+from .signin_pacing import SignInPace
 from .verification_inbox import VerificationInbox, approved_workday_link
 from .workday_accounts import WorkdayAccount
 from .workday_display import workday_display
@@ -445,6 +446,9 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
 
             guard = WorkdayGuard(context, page, form, card.get('workday_draft_id'), allow_finalize=not draft_only)
             inbox = None if card.get('offline') or card.get('automatic') else VerificationInbox(root, event=event)
+            pace = SignInPace(root, account.host) if live else None
+            if pace:
+                page.on('response', pace.observe)
             step_numbers = {}
             confirmed = {}
 
@@ -455,7 +459,8 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
             for delay in (*RETRY_DELAYS, None):
                 step = 'Posting'
                 try:
-                    response = page.goto(form.apply_url, wait_until='domcontentloaded', timeout=30000)
+                    response = (pace.open(page, form.apply_url) if pace else
+                                page.goto(form.apply_url, wait_until='domcontentloaded', timeout=30000))
                     check_transient()
                     if not response:
                         raise ValueError('Workday posting is unavailable.')
@@ -583,6 +588,9 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
                     if result['status'] == 'verification_pending':
                         if not guard.sent and isinstance(exc, ValueError):
                             result.update(status='needs_manual', reason=str(exc))
+                        break
+                    if pace and pace.limited:
+                        result['reason'] = f'Workday rate limit (HTTP 429) at {step}. Wait before retrying.'
                         break
                     failure = guard.transient_failure
                     if not failure and isinstance(exc, PlaywrightTimeout):
