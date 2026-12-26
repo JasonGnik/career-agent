@@ -7,15 +7,17 @@ import { CommandBar } from '../shell';
 import type { AppState } from '../types';
 import { trackerRows, type TrackerRow, type TrackerStatus } from './activity';
 import { ReceiptList, ReceiptPanel, type Summary } from './receipts';
+import { OfferReview } from './offers';
 import { TrackerChart } from './chart';
+import { ApplicationFollowups, type Followup } from './followups';
 import { TrackedRecruiters, useRecruiterLookups, type RecruiterControls } from '../recruiters/contacts';
 import '../recruiters/contacts.css';
 import './tracker.css';
 
-const filters = ['All', 'Applied', 'Interview', 'Offer', 'Rejected'] as const;
+const filters = ['All', 'Applied', 'No reply', 'Interview', 'Offer', 'Rejected'] as const;
 const formatDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
 
-type TrackerState = AppState & { receipts?: Summary[]; application_tracker?: { no_response?: number }; gmail_connected?: boolean };
+type TrackerState = AppState & { followups?: Followup[]; receipts?: Summary[]; application_tracker?: { no_response?: number }; gmail_connected?: boolean };
 type SyncResult = { connected?: number; updated: number; skipped: number; unmatched: string[]; truncated: boolean };
 type Mark = (row: TrackerRow, outcome: string) => void;
 
@@ -80,7 +82,7 @@ export default function TrackerPage() {
   const busy = phase !== 'idle';
   const [notice, setNotice] = useState('');
   const [updateError, setUpdateError] = useState('');
-  const [filter, setFilter] = useState<TrackerStatus | 'All'>('All');
+  const [filter, setFilter] = useState<TrackerStatus | 'No reply' | 'All'>('All');
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
 
@@ -138,7 +140,7 @@ export default function TrackerPage() {
   }, [attempt, saving]);
 
   const rows = useMemo(() => history ? trackerRows(history.applications ?? []) : null, [history]);
-  const visible = rows?.filter(row => filter === 'All' || row.status === filter) ?? [];
+  const visible = rows?.filter(row => filter === 'All' || (filter === 'No reply' ? row.label === filter : row.status === filter)) ?? [];
   return (
     <div className="tracker">
       {recruiterDialog}
@@ -160,6 +162,9 @@ export default function TrackerPage() {
         </div>
         {notice && <p className="tracker-notice" role="status">{notice}</p>}
         {updateError && <p className="tracker-notice" role="alert">{updateError}</p>}
+        {!error && history && filter === 'Offer' && <OfferReview applications={history.applications} />}
+        {!error && !!history?.followups?.length &&
+          <ApplicationFollowups items={history.followups} refresh={() => setAttempt(value => value + 1)} />}
         {error ? <div className="tracker-message" role="alert">
           <p>{error}</p>
           <button type="button" className="tracker-chip" onClick={() => { setError(''); setAttempt(value => value + 1); }}>Try again</button>

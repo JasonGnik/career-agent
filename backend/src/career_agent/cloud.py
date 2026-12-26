@@ -1,12 +1,13 @@
 """Owner-authorized Supabase profile checkpoints, without a service-role credential."""
 import asyncio
+import hashlib
 import re
 import secrets
 import sqlite3
 import time
 import tempfile
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
@@ -14,7 +15,8 @@ from uuid import UUID
 import httpx
 from fastapi import HTTPException
 
-from .portable import DATABASES, digest, export_profile, import_profile
+from .backup import Backup
+from .portable import DATABASES, export_profile, import_profile
 
 MAX_UPLOAD = 50_000_000
 MANIFESTS = '/rest/v1/profile_snapshots'
@@ -60,6 +62,8 @@ class Login:
     binding: str
     expires: float
     refresh: str | None
+    backup: Backup | None = field(default=None, repr=False)
+    backup_locked: bool = False
 
 
 def account_email(value):
@@ -187,40 +191,91 @@ class Supabase:
             raise HTTPException(403, 'Profile owner mismatch.')
         return rows[0] if rows else None
 
-    async def recover(self, owner, token, data):
+    async def download(self, owner, token, checksum):
+        if not re.fullmatch('[0-9a-f]{64}', checksum):
+            raise ValueError('Invalid backup reference.')
+        path = f'/storage/v1/object/authenticated/career-profiles/{owner}/{checksum}.careerprofile'
+        payload = (await self.request('GET', path, token)).content
+        if len(payload) > MAX_UPLOAD or hashlib.sha256(payload).hexdigest() != checksum:
+            raise HTTPException(503, 'Profile checksum mismatch. Recovery stopped.')
+        return payload
+
+    async def recover(self, owner, token, data, passphrase=None):
         if (data / 'application.db').is_file():
             return True
         saved = await self.latest(owner, token)
         if not saved:
             return False
         checksum = saved['sha256']
-        path = f'/storage/v1/object/authenticated/career-profiles/{owner}/{checksum}.careerprofile'
-        result = await self.request('GET', path, token)
+        encrypted = saved.get('counts', {}).get('encrypted')
+        if encrypted and not passphrase:
+            return None
+        if passphrase and not encrypted:
+            raise ValueError('Backup changed. Sign in again.')
+        payload = await self.download(owner, token, checksum)
+        if encrypted:
+            payload = await asyncio.to_thread(Backup.open, owner, passphrase, payload)
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / 'copy.careerprofile'
-            archive.write_bytes(result.content)
-            if digest(archive) != checksum:
-                raise HTTPException(503, 'Profile checksum mismatch. Recovery stopped.')
+            archive.write_bytes(payload)
             await asyncio.to_thread(restore, archive, data)
         return True
 
-    async def save(self, owner, token, data):
+    async def save(self, login, data, passphrase=None):
+        owner, token = login.owner, login.bearer
+        backup = login.backup
+        checkpoint = backup.checksum if backup and not passphrase else None
         previous = await self.latest(owner, token)
+        if checkpoint and (not previous or previous['sha256'] != checkpoint):
+            raise ValueError('Backup changed on another device. Automatic backup paused.')
+        if previous and previous.get('counts', {}).get('encrypted') and not checkpoint:
+            if not passphrase:
+                raise ValueError('Use the desktop app to access this encrypted backup.')
+            payload = await self.download(owner, token, previous['sha256'])
+            await asyncio.to_thread(Backup.open, owner, passphrase, payload)
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / 'copy.careerprofile'
             counts = await asyncio.to_thread(export_profile, data, archive, include_receipts=False)
             if archive.stat().st_size > MAX_UPLOAD:
                 raise ValueError('Cloud checkpoint exceeds the 50 MB limit.')
-            checksum = digest(archive)
+            payload = archive.read_bytes()
+            if passphrase:
+                backup = await asyncio.to_thread(Backup, owner, passphrase)
+            if backup:
+                payload = await asyncio.to_thread(backup.seal, payload)
+                counts = {'encrypted': True}
+                if len(payload) > MAX_UPLOAD:
+                    raise ValueError('Encrypted backup exceeds the 50 MB limit.')
+            checksum = hashlib.sha256(payload).hexdigest()
             if previous and previous['sha256'] == checksum:
                 return previous
             object_name = f'{owner}/{checksum}.careerprofile'
-            await self.request('POST', f'{OBJECTS}/{object_name}', token, content=archive.read_bytes(),
+            await self.request('POST', f'{OBJECTS}/{object_name}', token, content=payload,
                                headers={'Content-Type': 'application/octet-stream', 'x-upsert': 'true'})
+            if backup:
+                await self.download(owner, token, checksum)
             saved = {'user_id': owner, 'sha256': checksum, 'counts': counts,
                      'saved_at': datetime.now(timezone.utc).isoformat()}
-            await self.request('POST', MANIFESTS, token, json=saved,
-                               headers={'Prefer': 'resolution=merge-duplicates,return=minimal'})
+            if previous:
+                updated = await self.request('PATCH', MANIFESTS, token, json=saved,
+                                             params={'user_id': 'eq.' + owner, 'sha256': 'eq.' + previous['sha256']},
+                                             headers={'Prefer': 'return=representation'})
+            elif backup:
+                updated = await self.request('POST', MANIFESTS, token, json=saved,
+                                             headers={'Prefer': 'resolution=ignore-duplicates,return=representation'})
+            else:
+                await self.request('POST', MANIFESTS, token, json=saved)
+                return saved
+            if not updated.json():
+                if backup:
+                    await self.request('DELETE', OBJECTS, token, json={'prefixes': [object_name]})
+                raise ValueError('Backup changed on another device.')
+            if backup:
+                current = await self.latest(owner, token)
+                if not current or current['sha256'] != checksum:
+                    raise ValueError('Could not verify the saved backup.')
+                backup.checksum = checksum
+                login.backup = backup
             if previous:
                 await self.request('DELETE', OBJECTS, token,
                                    json={'prefixes': [f"{owner}/{previous['sha256']}.careerprofile"]})

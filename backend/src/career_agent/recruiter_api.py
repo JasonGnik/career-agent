@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from typing import Literal
 import re
 
 from fastapi import APIRouter, HTTPException
@@ -8,7 +9,8 @@ from .models import StrictModel
 from .monid_connection import monid_available, monid_connected
 from .monid_people import SEARCH
 from .recruiter_identity import identity
-from .recruiter_lookup import KIND, SEND_LIMITS, enqueue, list_lookups, lookup_preferences, lookup_view
+from .recruiter_lookup import (KIND, SEND_LIMITS, confirmed_contact, enqueue, list_lookups,
+                               lookup_preferences, lookup_view, outreach, update_outreach)
 
 
 class RecruiterRequest(StrictModel):
@@ -22,12 +24,35 @@ class RecruiterPreferences(StrictModel):
     verify_work_email: StrictBool = False
 
 
+class DraftRequest(StrictModel):
+    linkedin_url: str = Field(min_length=1, max_length=512)
+    intent: Literal['recruiter', 'manager', 'connection', 'referral', 'follow-up', 'thank-you', 'contact follow-up']
+
+
+class ContactStatusRequest(StrictModel):
+    linkedin_url: str = Field(min_length=1, max_length=512)
+    status: Literal['sent', 'followed-up', 'replied']
+
+
 def recruiter_router(store, scope):
     router = APIRouter(prefix='/recruiters')
 
     @router.get('')
     def list_for_review():
         return list_lookups(store, scope)
+
+    @router.post('/{job_id}/draft')
+    def draft_for_intent(job_id: str, body: DraftRequest):
+        pair = confirmed_contact(store, scope, job_id, body.linkedin_url)
+        if not pair:
+            raise HTTPException(404, 'Confirmed contact unavailable.')
+        return {'draft': outreach(*pair, body.intent)}
+
+    @router.post('/{job_id}/contact-status')
+    def update_contact_status(job_id: str, body: ContactStatusRequest):
+        if not confirmed_contact(store, scope, job_id, body.linkedin_url):
+            raise HTTPException(404, 'Confirmed contact unavailable.')
+        return update_outreach(store, scope, job_id, body.linkedin_url, body.status)
 
     @router.get('/preferences')
     def preferences():

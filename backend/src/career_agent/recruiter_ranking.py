@@ -8,6 +8,7 @@ RECRUITING = re.compile(r'\b(recruit(?:er|ing|ment)|talent acquisition|talent pa
 SUPPORTING = re.compile(r'\b(coordinator|assistant|operations|employer brand|intern|campus|university)\b', re.I)
 LEADERSHIP = re.compile(r'\b(manager|director|head|vice president|vp|lead)\b', re.I)
 FAMILIES = {
+    'implementation': r'\b(implementation|onboarding|professional services)\b',
     'engineering': r'\b(software|engineer(?:s|ing)?|developer|backend|frontend|full[ -]stack|platform|infrastructure|sre|devops|technical)\b',
     'data': r'\b(data|machine learning|ml|ai|analytics|scientist|research)\b',
     'design': r'\b(design(?:er)?|ux|ui|creative)\b',
@@ -20,7 +21,7 @@ FAMILIES = {
     'security': r'\b(cybersecurity|security|infosec|appsec)\b',
     'customer success': r'\b(customer (?:success|support|experience)|client services)\b',
 }
-MANAGER_QUERY = {'engineering': 'Engineering Manager', 'data': 'Data Science Manager',
+MANAGER_QUERY = {'implementation': 'Implementation Manager', 'engineering': 'Engineering Manager', 'data': 'Data Science Manager',
                  'design': 'Design Manager', 'product': 'Head of Product', 'sales': 'Sales Manager',
                  'marketing': 'Marketing Manager', 'finance': 'Finance Director', 'people': 'Head of People',
                  'operations': 'Operations Manager', 'security': 'Security Engineering Manager',
@@ -68,7 +69,7 @@ def role_families(job):
 
 def manager_title(job):
     matches = role_families(job)
-    order = ('security', 'data', 'product', 'design', 'customer success', 'sales', 'marketing',
+    order = ('implementation', 'security', 'data', 'product', 'design', 'customer success', 'sales', 'marketing',
              'finance', 'operations', 'people', 'engineering')
     return next((MANAGER_QUERY[family] for family in order if family in matches), '')
 
@@ -122,7 +123,12 @@ def rank(job, candidates):
         candidate_families = families(RECRUITING.sub('', title + ' ' + headline))
         in_family = job_families & candidate_families
         supporting = bool(SUPPORTING.search(title))
-        specialist_outside_role = job_families and candidate_families and not in_family
+        specialties_in_title = families(RECRUITING.sub('', title))
+        if recruiter and re.search(r'\b(coordinator|assistant|intern)\b', title, re.I):
+            continue
+        if recruiter and job_families and specialties_in_title and not job_families & specialties_in_title:
+            if not (re.search(r'\btechnical\b', title, re.I) and job_families & {'implementation', 'data', 'security'}):
+                continue
         if not recruiter and not (in_family and LEADERSHIP.search(title) and families(title) & job_families):
             continue
         kind = 'recruiter' if recruiter else 'hiring_manager'
@@ -139,8 +145,6 @@ def rank(job, candidates):
         if location and location not in ('remote', 'anywhere') and location in row['location'].casefold():
             score += 4
             evidence.append('Their listed location overlaps with this job.')
-        if specialist_outside_role:
-            score -= 24
         if supporting:
             score -= 18
         if row.get('profile_checked'):

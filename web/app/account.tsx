@@ -151,7 +151,7 @@ export function AccountGate({ children }: { children: ReactNode }) {
       {forgot && <p>Enter your account email to get a reset code. If you use Google, go back and choose Continue with Google.</p>}
       {reset && <p>If there's an account for <strong>{name}</strong>, look for a code from Career Agent. Check your spam folder too.</p>}
       {!recovery && (desktop ? <>
-        {newPassword && <p>Your private account backs up your profile, résumé and job history.</p>}
+        {newPassword && <p>Your profile stays on this computer unless you enable encrypted backup in Settings.</p>}
         {pending === 'browser' ? <div className="google-pending">
           <p role="status">Continue in your browser.</p>
           <button type="button" onClick={() => window.careerGoogle.cancel()}>Cancel</button>

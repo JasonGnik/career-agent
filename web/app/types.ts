@@ -5,7 +5,7 @@ export type ApplicationEvent = {
 export type Application = {
   id: string;
   job_id: string;
-  job: { title: string; company: string; url?: string };
+  job: { title: string; company: string; url?: string; salary?: string | null };
   status: string;
   version: number;
   events: ApplicationEvent[];

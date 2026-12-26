@@ -361,3 +361,23 @@ for (const [name, url] of [
     await expect(setup).toHaveCount(0);
   });
 }
+
+test('usage counts start on request and disappear on reload', async ({ page }) => {
+  await page.route('**/api/**', route => route.abort());
+  await page.route('**/api/settings', route => route.fulfill({ json: {
+    model_provider: 'codex', locked: [], read_only: false, live_enabled: false,
+  } }));
+  await page.goto('/settings');
+  const panel = page.getByRole('region', { name: 'Usage summary' });
+  const counts = panel.locator('pre');
+  await expect(counts).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Start counting' }).click();
+  await expect(counts).toHaveText('Interview 0 Finder 0 Review 0 Tracker 0');
+  await page.getByRole('link', { name: 'Tracker', exact: true }).click();
+  await expect(page).toHaveURL(/\/tracker$/);
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await expect(counts).toHaveText('Interview 0 Finder 0 Review 0 Tracker 1');
+  await page.reload();
+  await expect(panel.getByRole('button', { name: 'Start counting' })).toBeVisible();
+  await expect(counts).toHaveCount(0);
+});

@@ -354,6 +354,8 @@ def _append_event(store, scope, id, request: ApplicationEventRequest | GmailEvid
                     _write(db, scope, 'apply_card', id, card, stamp)
                     _write(db, scope, 'pending_voice', id, {}, stamp)
         _write(db, scope, 'application', id, payload, stamp)
+        if status == "interview" and (not mail or mail.classification == "interview_invite"):
+            _write(db, scope, "tracker_followup", id, {}, stamp)
     return {'id': id, **payload, 'created_at': current['created_at']}, True
 
 
@@ -422,8 +424,24 @@ def list_applications(store, scope):
     return store.all(scope, 'application')
 
 
+def offer_posting(job):
+    from .ats_schema import parse_deck_posting
+    from .deck_answers import posting_salary
+
+    source = parse_deck_posting(job.get('employer_url') or job.get('url'))
+    if not source:
+        return {}
+    url = source.apply_url
+    if source.ats in ('lever', 'ashby'):
+        url = url.rsplit('/', 1)[0]
+    # Aggregator pay fields can be estimates. Only quote the posting text for those.
+    salary = job.get('salary') if job.get('route') in ('ats_board_seed', 'job_link', 'public_boards') else None
+    return {'url': url, 'salary': posting_salary({'salary': salary, 'description': job.get('description')}) or None}
+
+
 def tracker_history(store, scope):
     from .receipts import receipt_summaries
+    from .tracker_followups import next_actions
     from .google_tools import GoogleTools
 
     rows = list_applications(store, scope)
@@ -433,6 +451,8 @@ def tracker_history(store, scope):
                                            'submitted_at', 'updated_at', 'created_at') if key in row}
         job = row.get('job') or {}
         item['job'] = {key: job.get(key) or '' for key in ('company', 'title')}
+        if row.get('status') == 'offer':
+            item['job'].update(offer_posting(job))
         item['events'] = []
         for event in row.get('events', []):
             entry = {key: event.get(key) for key in ('id', 'status', 'occurred_at', 'origin')}
@@ -445,10 +465,11 @@ def tracker_history(store, scope):
     gmail_connected = GoogleTools(store.app_path.parent).status(refresh=False)['connected']
     return dict(applications=applications, receipts=receipt_summaries(store, scope),
                 application_tracker=tracker_summary(store, scope, rows=rows),
+                followups=next_actions(store, scope, applications),
                 gmail_connected=gmail_connected)
 
 
-def tracker_summary(store, scope, no_response_days=14, *, rows=None):
+def tracker_summary(store, scope, no_response_days=21, *, rows=None):
     """Cumulative first milestones, plus age-based no response (never rejection)."""
     if not isinstance(no_response_days, int) or not 1 <= no_response_days <= 365:
         raise ValueError('No-response window must be 1–365 days')

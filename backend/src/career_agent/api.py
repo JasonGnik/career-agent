@@ -16,6 +16,7 @@ from .monid_connection import monid_connection_router
 from .recruiter_api import recruiter_router
 from .interview_resume import import_resume
 from .receipt_api import receipt_router
+from .tracker_followups import followup_router
 from .deck_api import deck_router
 from .deck_views import DeckViews
 from .finder.api import finder_router
@@ -34,7 +35,6 @@ from .criteria import criteria_from_facts, match_criteria
 from .learning import save_feedback, replay_saved_jobs
 from .application_approvals import ApproveApplicationRequest, approve_application, review_queue
 from .applying import submit_approved_application
-from .application_browser import inspect_application_form, fill_application_form
 from .applications import (ApplicationProfile, PrepareApplicationRequest, RefreshApplicationRequest,
     ApplicationEventRequest, save_application_profile, save_letter_settings, get_application_profile, prepare_application,
     refresh_application, record_application_event, list_applications, sync_gmail, tracker_summary)
@@ -67,15 +67,6 @@ class InterviewAnswer(ProfileEdit):
 class CriteriaMatchRequest(StrictModel):
     job_id: str | None = Field(default=None, min_length=1, max_length=200)
     job: dict | None = Field(default=None, max_length=80)
-
-
-class InspectApplicationFormRequest(StrictModel):
-    url: str = Field(min_length=1, max_length=2000)
-
-
-class FillApplicationFormRequest(StrictModel):
-    expected_form_fingerprint: str = Field(min_length=64, max_length=64)
-    employer_confirmed: Literal[True]
 
 
 class DraftRequest(StrictModel):
@@ -113,6 +104,7 @@ def create_app(data_dir=None):
     views = DeckViews(store, LOCAL_SCOPE)
     app.include_router(deck_router(store, LOCAL_SCOPE, views))
     app.include_router(receipt_router(store, LOCAL_SCOPE))
+    app.include_router(followup_router(store, LOCAL_SCOPE))
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
     web_port = os.getenv("CAREER_WEB_PORT", "3000")
     api_port = os.getenv("CAREER_API_PORT", "8000")
@@ -451,21 +443,6 @@ def create_app(data_dir=None):
         try:
             return record_application_event(store, LOCAL_SCOPE, id, **body.model_dump())
         except ValueError as exc:
-            raise HTTPException(409, str(exc))
-
-    @app.post('/applications/{id}/inspect-form')
-    def inspect_form(id: str, body: InspectApplicationFormRequest):
-        try:
-            return inspect_application_form(store, LOCAL_SCOPE, id, body.url)
-        except (ValueError, BrowserStop) as exc:
-            raise HTTPException(409, str(exc))
-
-    @app.post('/applications/{id}/fill-form')
-    def fill_form(id: str, body: FillApplicationFormRequest):
-        try:
-            return fill_application_form(store, LOCAL_SCOPE, id, body.expected_form_fingerprint,
-                                         employer_confirmed=body.employer_confirmed)
-        except (ValueError, BrowserStop) as exc:
             raise HTTPException(409, str(exc))
 
     @app.get('/applications/{id}/trace')

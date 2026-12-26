@@ -86,18 +86,20 @@ function Skills({label, skills = []}: {label:string; skills?: Skill[]}) {
 
 export function Dossier({job}: {job: Card['job']}) {
   const snapshot = job.snapshot;
-  const brief = job.role_summary || job.brief || snapshot?.role_overview || snapshot?.duties[0];
+  const company = job.company_summary?.endsWith('is the listed employer. See the full posting for company details.') ? '' : job.company_summary;
+  const brief = [job.role_summary, job.brief, snapshot?.role_overview, snapshot?.duties[0]]
+    .find(text => text?.trim() && !text.startsWith('See the full posting for the duties of this '));
   const fallback = /listed on behalf of/i.test(brief ?? '') && job.description?.split(/\n\s*\n/).find(line =>
     !/listed on behalf of/i.test(line) && line.trim());
   return <>
-    <section className="dossier-row dossier-summary">
-      {job.company_summary && <>
+    {(company || brief) && <section className="dossier-row dossier-summary">
+      {company && <>
         <h2 className="g-label">Company</h2>
-        <p className="dossier-company" title={job.company_summary}>{job.company_summary}</p>
+        <p className="dossier-company" title={company}>{company}</p>
       </>}
-      <h2 className="g-label">Role</h2>
-      <p title={fallback || brief || undefined}>{fallback || brief || 'Open the full posting for role details.'}</p>
-    </section>
+      {brief && <><h2 className="g-label">Role</h2>
+      <p title={fallback || brief}>{fallback || brief}</p></>}
+    </section>}
     <Skills label="Required" skills={job.required_skills}/>
     <Skills label="Preferred" skills={job.preferred_skills}/>
   </>;
