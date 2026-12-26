@@ -123,3 +123,13 @@ def test_private_prior_employment_answer_resolves_ambiguous_affiliates():
     assert resolve(employer='Example').needs_review
     field.options[1].label = 'No, except temporary staff'
     assert resolve().needs_review
+
+
+def test_sponsorship_time_and_country_are_independent():
+    from career_agent.ats_drafting import sponsorship_scope
+
+    for when in ('any time', 'at any time', 'at any point'):
+        question = f'will you now or {when} in the future require sponsorship to work in the US?'
+        assert sponsorship_scope(question, 'Acme', 'Canada') == ('both', 'United States', False)
+    assert sponsorship_scope('will you in the future require sponsorship?', 'Acme', 'Canada') == (
+        'future', 'Canada', False)
