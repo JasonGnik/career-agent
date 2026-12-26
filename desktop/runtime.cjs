@@ -24,6 +24,13 @@ function run(module, ...args) {
     SUPABASE_URL: cloud,
     SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_nhfURwsQNFPWzEykROFv5A_mRF4IAe9',
   })
+  if (!test && module === 'career_agent.desktop') {
+    const { clientId, clientSecret } = require('./package.json').googleOAuth
+    if (clientId && clientSecret) {
+      env.CAREER_GOOGLE_DESKTOP_ID = clientId
+      env.CAREER_GOOGLE_DESKTOP_SECRET = clientSecret
+    }
+  }
   if (test) Object.assign(env, {
     CAREER_DESKTOP_TEST: '1', CAREER_LEGACY_ACCOUNTS_DIR: path.join(data, 'legacy'),
     SUPABASE_PUBLISHABLE_KEY: 'offline',
