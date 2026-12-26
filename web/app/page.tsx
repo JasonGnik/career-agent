@@ -1,5 +1,6 @@
 'use client';
 
+import { LoadState } from './load-state';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
@@ -22,6 +23,10 @@ export default function LandingPage() {
       .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
   }, []);
+  if (!progress) return <>
+    <CommandBar />
+    <main className="landing"><LoadState subject="your progress" error={failed} /></main>
+  </>;
   const resume = progress?.resume_step;
   const ready = progress?.started && !resume;
   const quickStart = process.env.NEXT_PUBLIC_CAREER_DESKTOP === '1' && !ready && !resume;
@@ -57,16 +62,14 @@ export default function LandingPage() {
             : offerSetup ? 'Connect AI to turn your résumé into a profile and draft applications. You can also start without AI.'
             : quickStart ? 'Add your résumé, choose a role and set your location to find jobs. You can finish the interview later.'
               : 'Start with your résumé. I’ll find matching jobs and prepare applications for you to review.'}</p>
-          {failed ? <p role="alert">Couldn’t load your progress. <button onClick={() => location.reload()}>Try again</button></p>
-            : !progress ? <p role="status">Checking your progress…</p> :
-            <div className="hero-actions">
+          <div className="hero-actions">
               {offerSetup && <button className="primary-button" onClick={() => setSetup(true)}>Connect an AI provider <ArrowRight size={17}/></button>}
               {quickStart && <Link className={offerSetup ? 'queue-link' : 'primary-button'} href="/finder?setup=1">Set up your search <ArrowRight size={17}/></Link>}
               <Link className={quickStart || offerSetup ? 'queue-link' : 'primary-button'} href={ready ? '/finder?view=applications' : review ? '/interview#review' : '/interview'}>
                 {ready ? 'Find jobs' : review ? 'Review profile' : resume ? 'Continue interview' : 'Start the interview'} <ArrowRight size={17}/>
               </Link>
               {progress.started && <Link className="queue-link" href="/apply">Review jobs</Link>}
-            </div>}
+          </div>
         </div>
       </main>
     </>

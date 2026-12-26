@@ -1,4 +1,6 @@
 'use client';
+import { LoadState } from '../load-state';
+import { CommandBar } from '../shell';
 import Link from 'next/link';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
@@ -100,7 +102,9 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
       }
       setData(snapshot);
       setError('');
-    } catch (e) {if (id === generation.current) setError(e instanceof Error ? e.message : 'Could not load deck.');}
+    } catch {
+      if (id === generation.current) setError('Couldn’t refresh applications. Try again in a moment.');
+    }
   }, [searchId]);
   const refresh = useCallback(() => load(), [load]);
   const awaitingWork = !!((detail?.finder_id === selectedId && detail?.draft_pending) || data?.counts.preparing || data?.counts.filling ||
@@ -250,6 +254,10 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
       `Queued ${queued} ${queued === 1 ? 'form' : 'forms'} for review.`);
     setQueuing(false);
   }
+  if (!data) return <>
+    <CommandBar current="Review" searchId={searchId} />
+    <main><LoadState subject="applications" error={error} retry={() => {setError(''); void refresh();}} /></main>
+  </>;
   return <main className="graphite">
     {recruiterDialog}
     <ReviewBar position={position} total={cards.length} selected={selected} filter={filter} searchId={searchId}
@@ -264,7 +272,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
           {item.handoff ? <VerificationAction key={item.handoff.id} item={item}/> : dismiss(item)}
         </p>)}
       </div>}
-      {error && <p role="alert">{error} <button className="finder-new" onClick={() => setError('')}>Dismiss</button></p>}
+      {error && (!summary || card) && <p role="alert">{error} <button className="finder-new" onClick={() => setError('')}>Dismiss</button></p>}
       {!!delayed.length && <p className="graphite-pauses retry-notices" role="status">
         The job board limited requests. Retrying {delayed.length} {delayed.length === 1 ? 'form' : 'forms'} automatically.
       </p>}
@@ -314,6 +322,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
         {card ? <ApplyCard key={card.finder_id + '-' + card.version} card={card} live={live} workdayDraft={workdayDraft} saveDecision={saveDecision} refresh={refresh}
           onEngage={() => setSelectedId(card.finder_id)}
           canLeave={canLeave} recruiterControls={recruiterControls}/> :
+          summary && error ? <LoadState subject="this application" error retry={refresh} /> :
           summary ? <article className="graphite-card" aria-busy="true">
             <header className="dossier-heading" role="status">
               <div className="g-label">{summary.job.company}</div>
@@ -325,7 +334,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
             <p>Choose All to review the full deck.</p></section> :
           <section className="graphite-empty" role="status">
             <div className="flow-label">Applications</div>
-            <h1>{!data ? 'Loading applications…' : preparing ? 'Preparing your applications…' : searching ? 'Finding jobs…' : 'No jobs to review.'}</h1>
+            <h1>{preparing ? 'Preparing your applications…' : searching ? 'Finding jobs…' : 'No jobs to review.'}</h1>
             {data && !pauses.length && <p>{preparing || searching ? 'Your first match will appear here automatically.' : data.counts.filling ? 'Approved applications are being filled.'
               : data.weekly && data.weekly.picked >= data.weekly.limit ? 'Weekly limit reached. Preparation resumes Monday.'
               : data.unprepared ? 'Remaining jobs need a confirmed open posting.' : manual ? 'Open application activity to finish applications on the employer’s site.' : 'Start a search to bring new matches here.'}</p>}

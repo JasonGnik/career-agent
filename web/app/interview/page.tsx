@@ -1,5 +1,6 @@
 'use client';
 
+import { LoadState } from '../load-state';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { CommandBar } from '../shell';
@@ -24,8 +25,7 @@ function IntakePage({ review }: { review: boolean }) {
     return () => controller.abort();
   }, []);
   return <main className="intake" data-career-screen>
-    {error ? <p role="alert">{error} <button onClick={() => location.reload()}>Try again</button></p>
-      : !data ? <p role="status">Loading your profile…</p>
+    {!data ? <LoadState subject="your profile" error={error} />
       : review ? <Review data={data} update={setData} />
       : <Interview data={data} update={setData} />}
   </main>;
