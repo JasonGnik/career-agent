@@ -51,6 +51,6 @@ test('compact navigation keeps the header on one line and preserves the selected
     await expect(links.filter({hasText:'Find jobs'})).toHaveAttribute('href', '/finder?view=applications&search_id=design');
     await page.keyboard.press('Escape');
     await expect(menu).toBeFocused();
-    expect(await page.locator('.command-bar').evaluate(el => el.offsetHeight)).toBeLessThan(60);
+    expect(await page.locator('.command-bar').evaluate(el => el.getBoundingClientRect().height)).toBeLessThan(60);
   }
 });
