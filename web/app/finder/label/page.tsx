@@ -1,5 +1,6 @@
 'use client';
 
+import { LoadState } from '../../load-state';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
@@ -58,8 +59,7 @@ export default function LabelPage() {
     <TopBar context={<><span>Label jobs{total ? ' · ' + counter : ''}</span>
       <nav className="home-nav"><Link href="/finder?view=applications">Back to search plan</Link></nav></>} />
     <main className="rv-stage">
-      {!batch && <div className="rv-card" role="status">{error || 'Loading labeling deck…'} {error &&
-        <button className="finder-new" onClick={() => setRetry(v => v + 1)}>Try again</button>}</div>}
+      {!batch && <LoadState subject="jobs to label" error={error} retry={() => {setError(''); setRetry(v => v + 1);}} />}
       {batch && job && <JobCard job={job} counter={counter} busy={busy} error={error} mode="label" onDecide={decide} />}
       {batch && !job && <article className="rv-card">
         <p className="rv-kicker">Label jobs</p>

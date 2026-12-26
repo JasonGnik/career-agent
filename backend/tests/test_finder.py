@@ -544,7 +544,7 @@ def test_only_scoped_qualification_facts_reach_finder(tmp_path):
     assert not model.calls
 
 
-def test_whole_feed_reaches_rules_including_jobs_with_relevant_duties(tmp_path):
+def test_whole_feed_counts_scans_but_only_matching_titles_reach_rules(tmp_path):
     variants = ['Solutions Engineer', 'Implementation Manager', 'Forward-Deployed Engineer']
     route = 'ats_board_seed'
     matching = ['Sr. Solutions Engineer', 'Senior Implementation Manager, Enterprise', 'Forward Deployed Engineer (Brazil)']
@@ -559,12 +559,12 @@ def test_whole_feed_reaches_rules_including_jobs_with_relevant_duties(tmp_path):
     g = graph(tmp_path, registry={route: SeedBoards(feed, [('greenhouse', 'example')])},
               config=criteria(enabled_routes=[route], seed_titles=variants))
     ranked, summary = g.run()
-    assert {r['title'] for r in ranked} == {*matching, 'Insights Partner', 'Warehouse Supervisor'}
+    assert {r['title'] for r in ranked} == set(matching)
     stats = summary['routes'][route]
-    assert (stats['scanned'], stats['jobs_found'], stats['filter_rejects'], stats['judged']) == (9, 9, 1, 0)
+    assert (stats['scanned'], stats['jobs_found'], stats['filter_rejects'], stats['judged']) == (9, 3, 0, 0)
     events = g.store.events('test', g.run_id)
     fetch, = [e['payload'] for e in events if e['kind'] == 'finder_feed_fetch']
-    assert (fetch['scanned'], fetch['title_matches']) == (9, 9)
+    assert (fetch['scanned'], fetch['title_matches']) == (9, 3)
     rejected = [e['payload'] for e in events if e['kind'] == 'finder_filter_reject']
     assert all(r['reason'] != 'families' for r in rejected)
 
@@ -1137,3 +1137,16 @@ def test_role_words_are_distinct_from_skill_evidence(tmp_path):
     score, details = grade(posting, candidate)
     assert score < grade(dict(posting, title='Implementation Engineer'), candidate)[0]
     assert details['required_skills'][0]['status'] == 'gap'
+
+
+def test_eligible_copy_can_recover_after_bad_location_or_inconclusive_link(tmp_path):
+    checks = iter([None, True])
+    rows, _ = graph(tmp_path, [job(location='Miami'), job(), job(), job()], verify=lambda _: next(checks)).run()
+    assert [row['url'] for row in rows] == [job().url]
+
+
+def test_refresh_retains_only_previously_verified_unknowns_until_rechecked(tmp_path):
+    original, _ = graph(tmp_path, [job()], verify=lambda _: True).run()
+    pending, _ = graph(tmp_path, [job(2)], verify=lambda _: None).run()
+    assert len(original) == 1 and [row['id'] for row in pending] == [original[0]['id']]
+    assert not graph(tmp_path, [], verify=lambda _: False).run()[0]

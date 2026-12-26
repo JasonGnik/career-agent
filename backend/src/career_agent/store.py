@@ -307,6 +307,7 @@ class Store:
 
     def finish(self, scope, id, status, updates):
         with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT payload FROM runs WHERE scope=? AND id=?", (scope, id)).fetchone()
             if not row:
                 raise ValueError("Run not found")
@@ -524,7 +525,7 @@ class Store:
             db.execute("INSERT INTO charges VALUES (?,?,?,?,?,?)", (id, scope, run_id, amount, None, stamp))
         return id
 
-    def settle(self, scope, charge_id, actual):
+    def settle(self, scope, charge_id, actual, *, answer_usage=None):
         if isinstance(actual, bool) or not isinstance(actual, (int, float)) or not math.isfinite(actual) or actual < 0:
             raise ValueError("Actual cost must be a finite nonnegative number; reservation retained")
         with self.db() as db:
@@ -537,6 +538,10 @@ class Store:
                     raise ValueError("Settled charges cannot be rewritten")
                 return
             db.execute("UPDATE charges SET actual=? WHERE scope=? AND id=?", (actual, scope, charge_id))
+            if answer_usage is not None:
+                payload = dict(answer_usage, charge_id=charge_id)
+                db.execute("INSERT INTO events(scope,run_id,kind,payload,created_at) VALUES (?,?,?,?,?)",
+                           (scope, charge['run_id'], 'answer_usage', json.dumps(redact(payload)), now()))
             if actual > charge['reserved']:
                 db.execute("UPDATE experiment_budget SET paused_reason=COALESCE(paused_reason,?) WHERE id=1",
                            ("Reported charge exceeded reservation; pricing review required",))

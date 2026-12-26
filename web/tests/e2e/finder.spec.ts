@@ -80,7 +80,7 @@ async function mockFinder(page: Page, live: boolean, loaded = true) {
     if (pathname.endsWith('/feedback')) state.feedbackRequests++;
     return route.abort();
   });
-  await page.route('**/api/apply-deck', route => route.fulfill({json: {cards: [], counts: {}, clearable_count: state.clearable, unprepared: 0, submit_enabled: false, cost_usd: 0, weekly: {limit: 400}}}));
+  await page.route('**/api/apply-deck', route => route.fulfill({json: {cards: [], counts: {}, clearable_count: state.clearable, unprepared: 0, submit_enabled: false, cost_usd: 0, weekly: {limit: 400, picked: 3}}}));
   return state;
 }
 
@@ -90,6 +90,7 @@ test('application search stays editable after a run and links to the review deck
   await page.goto('/finder?view=applications');
   await expect(page.getByText('of 40 jobs found')).toContainText('40 of 40 jobs found');
   await expect(page.getByRole('heading', {name: 'Weekly target'})).toBeVisible();
+  await expect(page.getByText('3 of 400 picked this week')).toBeVisible();
   await expect(page.getByText('400 reviews')).toBeVisible();
   await expect(page.getByText('Finder looks for 58 jobs per day.')).toBeVisible();
   await expect(page.getByRole('link', {name: 'Edit weekly target'})).toHaveAttribute('href', '/interview#target');
@@ -179,7 +180,12 @@ test('existing search links still scope results, feedback, and the review link',
   await expect(page.getByText('Saved in Full-time', {exact: true})).toBeVisible();
   await page.getByRole('button', {name: 'No', exact: true}).click();
   await expect(page.getByRole('heading', {name: partTime.title})).toBeVisible();
-  expect(decisions).toEqual([{search: 'part', path: '/api/finder/jobs/2/feedback', feedback: 'no'}]);
+  await page.getByRole('button', {name:'Undo'}).click();
+  await expect(page.getByRole('heading', {name:shared.title})).toBeVisible();
+  expect(decisions).toEqual([]);
+  await page.getByRole('button', {name:'No', exact:true}).click();
+  await page.getByRole('button', {name:'Save now'}).click();
+  await expect.poll(() => decisions).toEqual([{search: 'part', path: '/api/finder/jobs/2/feedback', feedback: 'no'}]);
 
   await page.goto('/finder?view=results&search_id=full');
   await expect(page.getByRole('region', {name: 'Saved jobs'})).toContainText(fullTime.title);
@@ -436,19 +442,18 @@ test('qualifications, history, ranking and excluded companies persist independen
   });
 });
 
-test('clearing found jobs requires confirmation and resets the search plan', async ({page}) => {
+test('clearing found jobs offers undo and resets the search plan', async ({page}) => {
   const state = await mockFinder(page, true);
   state.started = state.finish = true;
   state.clearable = 30;
   await page.goto('/finder');
   const clear = page.getByRole('button', {name: 'Clear found jobs'});
   await clear.click();
-  const dialog = page.getByRole('dialog', {name: 'Clear 30 found jobs?'});
-  await dialog.getByRole('button', {name: 'Cancel'}).click();
-  await expect(dialog).toBeHidden();
+  await expect(page.getByText(/Clearing 30 found jobs/)).toBeVisible();
+  await page.getByRole('button', {name:'Undo'}).click();
   expect(state.clearable).toBe(30);
   await clear.click();
-  await dialog.getByRole('button', {name: 'Clear found jobs'}).click();
+  await page.getByRole('button', {name: 'Clear now'}).click();
   await expect(page.getByText('Cleared 30 jobs.', {exact:false})).toBeVisible();
   await page.reload();
   await expect(page.getByRole('button', {name:'Find jobs', exact:true})).toBeEnabled();

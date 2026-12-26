@@ -83,13 +83,9 @@ def _pdf_text(data, kind, *, preserve_layout=False):
     spans = []
     for page in reader.pages:
         start = len(spans)
-        # The PDF interpreter buffers text across operators. A span containing explicitly
-        # invisible text is withheld even when a later operator restores normal rendering.
         modes = [0]
-        hidden_span = False
 
         def rendering(operator, args, _cm, _tm):
-            nonlocal hidden_span
             if operator == b'q':
                 modes.append(modes[-1])
             elif operator == b'Q' and len(modes) > 1:
@@ -97,15 +93,14 @@ def _pdf_text(data, kind, *, preserve_layout=False):
             elif operator == b'Tr' and args:
                 modes[-1] = args[0]
             elif operator in (b'Tj', b'TJ', b"'", b'"') and modes[-1] in (3, 7):
-                hidden_span = True
+                # pypdf may flush the preceding visible line during this operator.
+                # Remove invisible text before it enters the shared text buffer.
+                args[-1] = [] if operator == b'TJ' else ''
 
         def capture(text, cm, tm, _font, _size):
-            nonlocal hidden_span
             if text:
-                if not hidden_span:
-                    x = tm[4] * cm[0] + tm[5] * cm[2] + cm[4]
-                    spans.append((x, text))
-                hidden_span = False
+                x = tm[4] * cm[0] + tm[5] * cm[2] + cm[4]
+                spans.append((x, text))
 
         page.extract_text(visitor_operand_before=rendering, visitor_text=capture)
         if kind == 'cover_letter' and preserve_layout:

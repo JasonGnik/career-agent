@@ -7,6 +7,7 @@ import { api } from '../api';
 import { LetterPolicy } from '../letter-policy';
 import { Transfer } from '../transfer';
 import { Gmail } from './gmail';
+import { UsageSummary } from '../usage';
 import { Monid } from './monid';
 import { CommandBar } from '../shell';
 import { ProviderForm, useSettings, type Settings } from './provider';
@@ -64,6 +65,7 @@ export default function SettingsPage() {
             </section>
             <Gmail settings={settings} />
             <Monid />
+            <UsageSummary />
             <Transfer />
           </aside>
         </div>}

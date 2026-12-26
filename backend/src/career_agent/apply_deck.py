@@ -1519,6 +1519,25 @@ def auto_accept_next(store):
     return False
 
 
+def undo_skip(store, scope, job_id, version, search_id):
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        card = _card(db, scope, job_id)
+        previous = card.pop('before_skip', None)
+        if not previous or card['version'] != version or card['status'] != 'rejected_by_user':
+            raise ValueError('This card has changed. Refresh Review.')
+        job = previous['job']
+        result = db.execute("""UPDATE finder_jobs SET status=?,feedback=?,feedback_at=?,note=?
+            WHERE scope=? AND id=? AND search_id=? AND status='skipped' AND feedback='no'""",
+            (job['status'], job['feedback'], job['feedback_at'], job['note'], scope, job_id, search_id))
+        if not result.rowcount:
+            raise ValueError('This search has changed. Refresh Review.')
+        db.execute("""UPDATE profile_facts SET status='superseded',updated_at=?
+            WHERE scope=? AND key=? AND source_kind='card_rejection' AND status='active'""",
+            (now(), scope, f'preferences.rejection.{job_id}'))
+        transition(db, scope, card, previous['status'], reason=previous['reason'])
+
+
 def decide(store, scope, job_id, *, action, version, edits=None, letter=None, anyway=False, note='', live=False,
            remember=False, reviewed_answers=None, reviewed_snapshot=None, automatic=False):
     with store.db() as db:
@@ -1534,6 +1553,10 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         if waiting and action not in ('save', 'reject'):
             raise ValueError('This application is already open.')
         if action == 'reject':
+            previous = db.execute('SELECT status,feedback,feedback_at,note FROM finder_jobs WHERE scope=? AND id=?',
+                                  (scope, job_id)).fetchone()
+            if previous and not waiting and previous['status'] in ('saved', 'new'):
+                card['before_skip'] = dict(job=dict(previous), status=card['status'], reason=card.get('reason', ''))
             db.execute("UPDATE finder_jobs SET status='skipped',feedback='no',feedback_at=?,note=? WHERE scope=? AND id=?",
                        (now(), note, scope, job_id))
             record_feedback(db, scope, job_id, 'card_rejection')
@@ -1996,7 +2019,10 @@ def queue_found_jobs(store, scope, *, run_id=None, search_id=DEFAULT_SEARCH):
                     return False
                 if run_id and run_id == pool['run_id']:
                     return True
-                if is_live(record({**job, 'url': job.get('employer_url') or job['url']})):
+                live = is_live(record({**job, 'url': job.get('employer_url') or job['url']}))
+                if live is None:
+                    return False
+                if live:
                     return True
                 remove_unavailable(store, scope, job_id, pool['run_id'], search_id)
                 unavailable = True

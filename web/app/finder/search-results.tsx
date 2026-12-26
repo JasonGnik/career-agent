@@ -1,3 +1,4 @@
+import { LoadState } from '../load-state';
 import Link from 'next/link';
 import { useEffect, useState, useRef } from 'react';
 import { api } from '../api';
@@ -21,10 +22,21 @@ export function SearchResults({searchId}: {searchId: string}) {
     return () => controller.abort();
   }, [backlog, retry]);
 
-  const pending = jobs?.filter(job => !job.feedback) ?? [];
+  const [queued, setQueued] = useState<{job:FinderJob; feedback:Decision; note?:string}>();
+  const pending = jobs?.filter(job => !job.feedback && job.id !== queued?.job.id) ?? [];
   const saved = jobs?.filter(job => job.feedback === 'yes') ?? [];
   const job = pending[0];
-  async function decide(feedback: Decision, note?: string) {
+  useEffect(() => {
+    if (!queued) return;
+    const timer = setTimeout(() => void commit(queued), 7000);
+    return () => clearTimeout(timer);
+  }, [queued]);
+  function decide(feedback: Decision, note?: string) {
+    if (!job || locked.current) return;
+    if (queued) void commit(queued);
+    setQueued({job, feedback, note});
+  }
+  async function commit({job, feedback, note}: NonNullable<typeof queued>) {
     if (!job || locked.current) return;
     locked.current = true;
     setBusy(true);
@@ -35,9 +47,10 @@ export function SearchResults({searchId}: {searchId: string}) {
       });
       setJobs(current => current?.map(item => item.id === job.id ? {...item, ...result} : item) ?? null);
       await api<FinderJob[]>(backlog).then(setJobs, () => {});
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save this decision.');
+    } catch {
+      setError('Couldn’t save your feedback. Check your connection and try again.');
     } finally {
+      setQueued(current => current?.job.id === job.id ? undefined : current);
       locked.current = false;
       setBusy(false);
     }
@@ -48,12 +61,15 @@ export function SearchResults({searchId}: {searchId: string}) {
       <Link href={searchPath('/finder', searchId)}>Search plan</Link>
       <Link href={searchPath('/apply', searchId)}>Open application review</Link>
     </nav>
+    {queued && !busy && <div className="undo-toast" role="status">
+      {queued.feedback === 'yes' ? 'Saving' : 'Skipping'} {queued.job.company} in 7 seconds
+      <button onClick={() => setQueued(undefined)}>Undo</button>
+      <button onClick={() => void commit(queued)}>Save now</button>
+    </div>}
     {job ? <JobCard key={job.id} job={job} busy={busy} error={error} onDecide={decide}
       counter={`${pending.length} ${pending.length === 1 ? 'job' : 'jobs'} to review`} /> :
-      <section className="rv-card">
-        <h1>{jobs ? 'No jobs to review.' : error ? 'Could not load results.' : 'Loading results…'}</h1>
-        {error && <><p role="alert">{error}</p><button onClick={() => {setError(''); setRetry(value => value + 1);}}>Try again</button></>}
-      </section>}
+      !jobs ? <LoadState subject="search results" error={error} retry={() => {setError(''); setRetry(v => v + 1);}} /> :
+      <section className="rv-card"><h1>No jobs to review.</h1></section>}
     {!!saved.length && <section className="rv-card finder-saved" aria-label="Saved jobs">
       <h2>Saved in this search</h2>
       <ul>{saved.map(item => <li key={item.id}>

@@ -16,6 +16,7 @@ from .monid_connection import monid_connection_router
 from .recruiter_api import recruiter_router
 from .interview_resume import import_resume
 from .receipt_api import receipt_router
+from .tracker_followups import followup_router
 from .deck_api import deck_router
 from .deck_views import DeckViews
 from .finder.api import finder_router
@@ -113,6 +114,7 @@ def create_app(data_dir=None):
     views = DeckViews(store, LOCAL_SCOPE)
     app.include_router(deck_router(store, LOCAL_SCOPE, views))
     app.include_router(receipt_router(store, LOCAL_SCOPE))
+    app.include_router(followup_router(store, LOCAL_SCOPE))
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
     web_port = os.getenv("CAREER_WEB_PORT", "3000")
     api_port = os.getenv("CAREER_API_PORT", "8000")

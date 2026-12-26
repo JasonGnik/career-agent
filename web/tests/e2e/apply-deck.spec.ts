@@ -545,7 +545,9 @@ test('a prepared Greenhouse card shows every review question and the decision in
   const cardBox = await page.locator('.graphite-card').boundingBox();
   const footer = await page.locator('.graphite-decision').boundingBox();
   expect(footer!.y + footer!.height).toBeLessThanOrEqual(page.viewportSize()!.height);
-  expect(cardBox!.width).toBe(760);
+  expect(cardBox!.width).toBe(1200);
+  const heading = await page.locator(".dossier-heading").boundingBox();
+  expect((await proposal.boundingBox())!.x).toBeGreaterThanOrEqual(heading!.x + heading!.width);
   expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(900);
 });
 
@@ -1007,14 +1009,14 @@ test('the review page shows the approved form as it fills', async ({page}) => {
   await expect(page.getByRole('article')).toContainText('Next Studio');
 });
 
-test('Review links directly to the profile target', async ({page}) => {
+test('Review keeps weekly targets out of the queue', async ({page}) => {
   await page.route('**/api/apply-deck', route => route.fulfill({json:{
     cards:[], counts:{}, unprepared:0, cost_usd:0, submit_enabled:false,
     weekly:{limit:70, revision:3, monday:'2026-12-07', found:1, picked:1},
   }}));
   await page.goto('/apply');
-  await expect(page.getByText('1 of 70 picked this week')).toBeVisible();
-  await expect(page.getByRole('link', {name:'Edit weekly target'})).toHaveAttribute('href','/interview#target');
+  await expect(page.getByText('No jobs to review.')).toBeVisible();
+  await expect(page.getByText(/picked this week|Edit weekly target/)).toHaveCount(0);
 });
 
 test('Review shows employer prompts on saved answers and lets a missing profile URL be entered once', async ({page}) => {
@@ -1044,7 +1046,7 @@ test('Review shows employer prompts on saved answers and lets a missing profile 
   await expect.poll(() => saved).toBe(url);
 });
 
-test('Clear review confirms the whole search even when only ready cards are visible', async ({page}) => {
+test('Clear review can be undone for the whole search even when only ready cards are visible', async ({page}) => {
   const ready = {finder_id:1, status:'ready', version:1, reason:'',
     form:{fields:[{id:'city', type:'text', label:'City', required:false, options:[]}]},
     job:{company:'Studio', title:'Designer', location:'Remote', url:'https://jobs.lever.co/studio/1'}};
@@ -1065,16 +1067,15 @@ test('Clear review confirms the whole search even when only ready cards are visi
   await page.goto('/apply?search_id=design');
   await page.getByRole('button', {name:'Ready (1)'}).click();
   const clear = page.getByRole('button', {name:'Clear review'});
+  await page.getByRole('button', {name:'Queue options'}).click();
   await clear.click();
-  const dialog = page.getByRole('dialog', {name:'Clear 140 found jobs?'});
-  await expect(dialog).toContainText('profile, interview answers');
-  await expect(dialog).toContainText('application history');
-  await expect(dialog).toContainText('future searches');
-  await dialog.getByRole('button', {name:'Cancel'}).click();
+  await expect(page.getByText(/Clearing 140 found jobs/)).toBeVisible();
+  await page.getByRole('button', {name:'Undo'}).click();
   await expect(page.getByRole('article')).toContainText('Designer');
   expect(count).toBe(140);
+  if (!await clear.isVisible()) await page.getByRole('button', {name:'Queue options'}).click();
   await clear.click();
-  await dialog.getByRole('button', {name:'Clear review'}).click();
+  await page.getByRole('button', {name:'Clear now'}).click();
   await expect(page.getByRole('heading', {name:'No jobs to review.'})).toBeVisible();
   await expect(clear).toHaveCount(0);
   await page.reload();
@@ -1260,4 +1261,38 @@ test('a paused application accepts a code, link or focus request only for its cu
   }
   await expect(page.getByRole('alert').filter({hasText:job.company})).toHaveCount(0);
   expect(step).toBe(3);
+});
+
+test('queue navigation stays separate from the header and preserves filtered order', async ({page}) => {
+  const cards = ['Studio', 'Orbit', 'Harbor'].map((company, index) => ({
+    finder_id:index + 1, version:1, status:index === 1 ? 'needs_you' : 'ready', reason:'',
+    form:{fields:[{id:'city',type:'text',label:'City',required:false,options:[]}]},
+    job:{company, title:'Designer', location:'Remote', url:'https://jobs.lever.co/studio/' + index},
+  }));
+  await page.route('**/api/apply-deck', route => route.fulfill({json:{cards, counts:{}, submit_enabled:false}}));
+  await page.goto('/apply');
+  const previous = page.getByRole('button', {name:'Previous card'});
+  const next = page.getByRole('button', {name:'Next card'});
+  const article = page.getByRole('article');
+  await expect(article).toContainText('Studio');
+  for (const width of [900, 1100, 1440]) {
+    await page.setViewportSize({width, height:900});
+    expect(await page.locator('.command-bar').evaluate(el => el.clientHeight)).toBeLessThan(60);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+  await next.click();
+  await expect(article).toContainText('Orbit');
+  await previous.click();
+  await expect(article).toContainText('Studio');
+  await page.getByRole('button', {name:'Ready (2)'}).click();
+  await page.keyboard.press('ArrowRight');
+  await expect(article).toContainText('Harbor');
+  await page.keyboard.press('ArrowLeft');
+  await expect(article).toContainText('Studio');
+  await page.getByRole('button', {name:'Show review queue'}).click();
+  await page.getByRole('button', {name:/Harbor/}).click();
+  await expect(article).toContainText('Harbor');
+  await page.getByRole('button', {name:'Needs you (1)'}).click();
+  await expect(previous).toBeDisabled();
+  await expect(next).toBeDisabled();
 });

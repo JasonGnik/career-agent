@@ -1,5 +1,6 @@
 'use client';
 
+import { LoadState } from '../load-state';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { SearchPlan } from './plan';
 import type { Deck } from '../apply/state';
@@ -112,8 +113,7 @@ function Finder({searchId}: {searchId: string}) {
     finally { locked.current = false; setStarting(false); }
   }
   if (!options || !criteria || !status || !profile) {
-    return <div className="rv-card" role="status">{error || 'Loading Finder…'} {error &&
-      <button className="finder-new" onClick={() => setRetry(v => v + 1)}>Try again</button>}</div>;
+    return <LoadState subject="your search" error={error} retry={() => {setError(''); setRetry(v => v + 1);}} />;
   }
 
   if (editing) {

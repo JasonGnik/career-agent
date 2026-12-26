@@ -1,3 +1,4 @@
+import { LoadState } from '../load-state';
 import { Button } from '@ui-sdk/react/button';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
@@ -44,7 +45,8 @@ export function ApplicationControls() {
   return <main className="interview">
     <header><h1>Application controls</h1><a href="#target">Back to profile</a></header>
     <div className="conversation interview-transcript">
-      {error && <p role="alert">{error}</p>}
+      {!setup && <LoadState subject="application controls" error={error} />}
+      {setup && error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
       {setup && <form onChange={() => setNotice('')} onSubmit={async event => {
         event.preventDefault();
@@ -152,9 +154,7 @@ export function JobQuestions({ individual }: { individual: boolean }) {
           </span>}
         </div>
         {error && <p role="alert">{error}</p>}
-        {factsError ? <>
-          <p role="alert">{factsError}</p><button onClick={refreshFacts}>Try again</button>
-        </> : !facts ? 'Checking your deck…' : fact && 'token' in fact ?
+        {!facts ? <LoadState subject="shared answers" error={factsError} retry={refreshFacts} /> : fact && 'token' in fact ?
           <RankedFact key={fact.token} question={fact} busy={busy} save={entries => answerQuestion(fact, entries)} />
           : fact ? <>
           <p>{fact.companies.join(' · ')} · Saved answers carry over to matching questions.</p>

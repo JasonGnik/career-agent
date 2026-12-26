@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, HTTPException, UploadFile
 
 from .composio_gmail import ComposioGmail
-from .google_tools import connect, private_write, save_oauth_token
+from .google_tools import connect, packaged_client, private_write, save_oauth_token
 
 GmailProvider = Literal['direct', 'composio']
 PENDING_COMPOSIO = {'INITIALIZING', 'INITIATED'}
@@ -112,7 +112,7 @@ def gmail_router(google):
     @router.post('/connect')
     def start(provider: GmailProvider = 'direct'):
         nonlocal latest
-        if provider == 'direct' and not client_file.is_file():
+        if provider == 'direct' and not client_file.is_file() and not packaged_client():
             raise HTTPException(409, 'Add your Google Desktop OAuth setup file first.')
         if provider == 'composio' and not ComposioGmail().configured:
             raise HTTPException(409, 'Ask your workspace administrator to set up Composio first.')

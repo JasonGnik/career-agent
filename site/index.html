@@ -3,6 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; font-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
   <title>Career Agent | Job search and application drafts</title>
   <meta name="description" content="Download Career Agent for Mac (Apple silicon) or Windows. It finds matching jobs and drafts applications. You approve every one before it’s sent.">
   <link rel="icon" href="/favicon-16.png" type="image/png" sizes="16x16">
@@ -14,7 +16,7 @@
   <header>
     <div class="bar">
       <a class="brand" href="/"><img src="/wordmark-white.svg" alt="Career Agent" width="72" height="34"></a>
-      <nav aria-label="Main"><a href="/privacy">Privacy</a> <span aria-hidden="true">·</span> <a href="/terms">Terms</a></nav>
+      <nav aria-label="Main"><a href="/changelog">Changelog</a> <span aria-hidden="true">·</span> <a href="/privacy">Privacy</a> <span aria-hidden="true">·</span> <a href="/terms">Terms</a></nav>
     </div>
   </header>
   <main class="home">
@@ -23,22 +25,28 @@
       <a class="button primary" href="https://github.com/JasonGnik/career-agent/releases/latest/download/Career-Agent-mac-arm64.dmg">Download for Mac (Apple silicon)</a>
       <a class="button" href="https://github.com/JasonGnik/career-agent/releases/latest/download/Career-Agent-win-x64.exe">Download for Windows (x64)</a>
     </div>
+    <p class="requirements">Requires a Mac with Apple silicon or a Windows x64 PC and an internet connection.</p>
+    <p class="requirements">The Windows installer for v0.1.2 is unsigned. SmartScreen may warn you. <a href="/privacy#contact">Contact support</a></p>
+    <figure>
+      <a href="/review.png"><img src="/review.png" width="1280" height="720" alt="Review card for a sample engineering job with one answer to check. Open full-size screenshot."></a>
+      <figcaption>Application review with sample data in dry-run mode.</figcaption>
+    </figure>
     <h2>How it works</h2>
     <ol>
       <li>
         <h3>It finds matching jobs.</h3>
-        <p>Searches for roles that fit what you're looking for.</p>
+        <p>Choose roles and locations to narrow your search.</p>
       </li>
       <li>
         <h3>It drafts each application.</h3>
-        <p>Prepares each application for you to look over.</p>
+        <p>Check the suggested answers and fill in any gaps.</p>
       </li>
       <li>
         <h3>You review and approve.</h3>
-        <p>Nothing is sent until you approve it.</p>
+        <p>You decide whether to submit. Employers can receive details as their forms are filled.</p>
       </li>
     </ol>
-    <p class="note">Your data stays on your computer, with a private backup to your account.</p>
+    <p class="note">Career Agent stores your workspace on this computer and backs it up to your account. <a href="/privacy">See what goes into a backup</a>.</p>
   </main>
   <footer>
     <div class="bar">

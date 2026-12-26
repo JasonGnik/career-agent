@@ -303,3 +303,12 @@ def test_tap_filters_reach_search_and_job_decisions():
     assert rejection(record(dict(job, title='Solutions Consultant')), criteria, now) == 'outside selected titles'
     assert rejection(record(dict(job, description='Travel 51%')), criteria, now) == 'travel'
     assert rejection(record(dict(job, posted_at=(now - timedelta(hours=25)).isoformat())), criteria, now)
+
+
+@pytest.mark.parametrize('key,value', [('skip', ['declined']), ('company_history_tags', [])])
+def test_fixed_history_filters_are_not_editable(client, key, value):
+    state = client.get(URL).json()
+    assert key not in state['fields']
+    assert 'posting_age' in state['fields']
+    assert client.post(URL, json={'edits': {'city': 'Denver', key: value}}).status_code == 422
+    assert client.get(URL).json()['values'] == state['values']
