@@ -237,13 +237,6 @@ def finder_router(store, scope):
         fields = ('id', 'rule_reasons', 'company_history_tags', 'posting_level', 'company', 'company_token', 'title', 'location', 'url', 'posted_at', 'route', 'score', 'overall', 'band',
                   'rank_score', 'rank_reason', 'scores', 'strengths', 'gaps', 'eligibility_unverified', 'status', 'feedback', 'criteria_checks', 'mismatch_flag', 'summary',
                   'employment_type', 'salary', 'remote_status', 'posting_flag', 'ats', 'employer_url', 'saved_in_other_searches')
-        resolved_new = False
-        for row in rows:
-            if not row.get('ats'):
-                resolved = backlog.resolve(row['id'])
-                resolved_new |= bool(resolved.get('employer_url'))
-        if resolved_new:
-            rows, _ = backlog.rank(criteria, today, trim=False, annotate_saved=True)
         return [{**{k: r.get(k) for k in fields}, **dossier(r, r['strengths'], r['gaps'], r.get('description'))} for r in rows]
 
     @router.post('/jobs/{job_id}/feedback')
