@@ -68,10 +68,15 @@ def enqueue(store, scope, submitted=None, *, search_id=DEFAULT_SEARCH, scheduled
         db.execute("""UPDATE runs SET status='interrupted' WHERE scope=? AND status='queued'
             AND json_extract(payload,'$.agent')='finder' AND json_extract(payload,'$.retry_provider')!=?""",
             (scope, provider_settings()['CAREER_MODEL_PROVIDER']))
-        active = db.execute("""SELECT id FROM runs WHERE scope=? AND status IN ('queued','running')
+        active = db.execute("""SELECT id, payload FROM runs WHERE scope=? AND status IN ('queued','running')
             AND json_extract(payload,'$.agent')='finder' AND coalesce(json_extract(payload,'$.dry_run'),0)=0
             AND coalesce(json_extract(payload,'$.search_id'),'default')=?""", (scope, search_id)).fetchone()
         if active:
+            if submitted is not None:
+                running = json.loads(active['payload'])
+                if (running['criteria'] != criteria.model_dump(mode='json')
+                        or isinstance(settings, Selections) and running.get('selections') != settings.model_dump(mode='json')):
+                    raise ValueError('A search with different filters is already running. Your changes were not applied.')
             return active['id']
         instant = scheduled_at or datetime.now(timezone.utc)
         day = instant.astimezone(ZoneInfo(store.preferences(scope)['timezone'])).date().isoformat()
