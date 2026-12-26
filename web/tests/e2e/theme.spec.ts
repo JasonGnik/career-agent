@@ -13,7 +13,7 @@ test('primary navigation stays in place and uses mint only during interaction', 
   const nav = page.getByRole('navigation', {name: 'Primary'});
   const tabs = nav.getByRole('link');
   const mint = 'rgb(159, 230, 195)';
-  for (const width of [360, 1024, 1440]) {
+  for (const width of [900, 1024, 1440]) {
     await page.setViewportSize({width, height: 900});
     await page.goto('/interview');
     await expect(tabs).toHaveCount(6);
@@ -34,5 +34,23 @@ test('primary navigation stays in place and uses mint only during interaction', 
     await page.getByRole('link', {name: 'Career Agent home'}).focus();
     await page.keyboard.press('Tab');
     await expect(nav.locator(':focus-visible')).toHaveCSS('outline-color', mint);
+  }
+});
+
+test('compact navigation keeps the header on one line and preserves the selected search', async ({page}) => {
+  await page.route('**/api/**', route => route.abort());
+  for (const width of [360, 760, 899]) {
+    await page.setViewportSize({width, height:900});
+    await page.goto('/apply?search_id=design');
+    const menu = page.getByRole('button', {name:'Navigation'});
+    await expect(menu).toBeVisible();
+    await menu.focus();
+    await page.keyboard.press('Enter');
+    const links = page.getByRole('navigation', {name:'Navigation'}).getByRole('link');
+    await expect(links).toHaveCount(6);
+    await expect(links.filter({hasText:'Find jobs'})).toHaveAttribute('href', '/finder?view=applications&search_id=design');
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeFocused();
+    expect(await page.locator('.command-bar').evaluate(el => el.offsetHeight)).toBeLessThan(60);
   }
 });
