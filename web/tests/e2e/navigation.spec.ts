@@ -280,5 +280,5 @@ test('Today counts reviewable jobs and recovers from failed activity reads', asy
   await page.getByRole('button', {name:'Try again'}).click();
   await expect(page.getByRole('link', {name:/1 Job to review 1 needs your input/})).toBeVisible();
   await expect(page.getByRole('link', {name:/4 Matches this week/})).toBeVisible();
-  await expect(page.getByRole('link', {name:/2 Interviews.*1 follow-ups due/})).toBeVisible();
+  await expect(page.getByRole('link', {name:/2 Interviews.*1 follow-up due/})).toBeVisible();
 });

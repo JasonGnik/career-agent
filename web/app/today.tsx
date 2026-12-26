@@ -36,7 +36,7 @@ export function Today() {
       <strong>{deck.weekly.found}</strong><span>Matches this week<small>{deck.weekly.picked} picked for review</small></span><ArrowRight/>
     </Link>}
     <Link href="/tracker" className="today-row">
-      <strong>{current.interview ?? 0}</strong><span>{current.interview === 1 ? 'Interview' : 'Interviews'}<small>{current.offer ?? 0} offers · {no_response} unanswered{due !== undefined && ` · ${due} follow-ups due`}</small></span><ArrowRight/>
+      <strong>{current.interview ?? 0}</strong><span>{current.interview === 1 ? 'Interview' : 'Interviews'}<small>{current.offer ?? 0} {current.offer === 1 ? "offer" : "offers"} · {no_response} unanswered{due !== undefined && ` · ${due} follow-up${due === 1 ? "" : "s"} due`}</small></span><ArrowRight/>
     </Link>
   </section>;
 }
