@@ -50,6 +50,20 @@ def normalize(text):
     return ' ' + ' '.join(re.findall(r'[\w+#]+', text.casefold())) + ' '
 
 
+def posting_hash(job):
+    inputs = [job.get(k) for k in ('company', 'title', 'description', 'experience_years_min')]
+    return hashlib.sha256(json.dumps(inputs, ensure_ascii=False).encode()).hexdigest()
+
+
+def register_posting_hash(db):
+    db.create_function('posting_hash', 1, lambda raw: posting_hash(json.loads(raw)), deterministic=True)
+
+
+def fact_text(value):
+    value = re.sub(r'\bgo[ -](?:live|to|forward|ahead|getter|between)\b', '', value, flags=re.I)
+    return normalize(re.sub(r'\bgo\b', '', value).replace('Golang', 'Go'))
+
+
 @dataclass(frozen=True)
 class Evidence:
     text: str
@@ -63,7 +77,7 @@ class Evidence:
 
     @cached_property
     def indexed(self):
-        return [(normalize(value), value) for value in self.facts]
+        return [(fact_text(value), value) for value in self.facts] or [(self.text, self.text)]
 
 
 def evidence(store, scope, profile=None):
@@ -71,12 +85,10 @@ def evidence(store, scope, profile=None):
     values = [str(f['value']) for f in facts]
     if profile:
         values.extend([*profile.skills, *profile.domains])
-    facts = tuple(v[:500] for v in sorted(set(values), key=lambda v: (-len(v), v))[:80])
-    text = '\n'.join(sorted(set(values)))
-    text = re.sub(r'\bgo[ -](?:live|to|forward|ahead|getter|between)\b', '', text, flags=re.I)
-    text = normalize(re.sub(r'\bgo\b', '', text).replace('Golang', 'Go'))
+    facts = tuple(sorted(set(values), key=lambda v: (-len(v), v)))
+    text = fact_text('\n'.join(facts))
     years = profile.years.experience if profile and profile.years else None
-    return Evidence(text, years, hashlib.sha256(f'v6:{years}:{text}:{facts}'.encode()).hexdigest(), facts)
+    return Evidence(text, years, hashlib.sha256(f'v7:{years}:{facts}'.encode()).hexdigest(), facts)
 
 
 # Each pattern must hold within one fact. A job title alone doesn't imply account ownership.
@@ -106,9 +118,10 @@ def concept(label):
 
 def support(label, candidate):
     term = concept(label)
-    if normalize(label) in candidate.text or f' {term} ' in candidate.text:
-        exact = next((v for text, v in candidate.indexed if f' {term} ' in text or normalize(label) in text), label)
-        return short_excerpt(exact)
+    literal = normalize(label)
+    for text, value in candidate.indexed:
+        if literal in text or f' {term} ' in text:
+            return short_excerpt(value)
     pattern = RELATED.get(term)
     if pattern:
         for text, value in candidate.indexed:
@@ -159,11 +172,18 @@ def qualifications(line, section, chips, candidate):
 
 
 def alternatives(line, terms):
+    def emit(items, choice):
+        if choice:
+            yield items[0].start(), [item[0] for item in items]
+        else:
+            for item in items:
+                yield item.start(), [item[0]]
+
     group = []
     end = 0
-    examples = re.search(r'\b(?:such as|tools like|e\.g\.|for example)\s*', line, re.I)
+    choice = examples = False
     for match in terms:
-        if match.start() < end or examples and match.start() >= examples.end():
+        if match.start() < end:
             continue
         end = match.end()
         if match[0].lower() in ('operations', 'leadership', 'documentation', 'recruiting') or match[0] in ('go', 'excel'):
@@ -172,21 +192,20 @@ def alternatives(line, terms):
             continue
         if group:
             separator = line[group[-1].end():match.start()].strip().lower()
-            if separator in ('/', 'and/or'):
+            if separator in ('/', 'and/or') and not choice:
                 for item in group[:-1]:
                     yield item.start(), [item[0]]
                 group = group[-1:]
             if separator in ('or', ', or', '/', 'and/or', ', or similar', ', or another', 'or similar'):
-                yield group[0].start(), [item[0] for item in group] + [match[0]]
+                choice = True
+            elif not (separator == ',' and not choice or examples and separator in (',', 'and', ', and')):
+                yield from emit(group, choice)
                 group = []
-                continue
-            if separator != ',':
-                for item in group:
-                    yield item.start(), [item[0]]
-                group = []
+        if not group:
+            examples = bool(re.search(r'\b(?:such as|tools like|e\.g\.|for example)[:,]?\s*$', line[:match.start()], re.I))
+            choice = examples
         group.append(match)
-    for item in group:
-        yield item.start(), [item[0]]
+    yield from emit(group, choice)
 
 
 def extract(job, candidate):
@@ -241,9 +260,6 @@ def grade(job, candidate, cached=None):
             brief = cached.get('role_summary') or brief
 
         def rematch(chip):
-            term = concept(chip['label'])
-            if cached.get('fit_key') == candidate.key and term not in ('saas', 'account management'):
-                return chip
             reason = next((r for label in chip['label'].split(' or ') if (r := support(label, candidate))), None)
             return dict(chip, status='matched' if reason else 'gap', reason=reason or 'No matching profile evidence.')
 
@@ -269,23 +285,27 @@ def grade(job, candidate, cached=None):
         company = f"{job.get('company') or 'The employer'} is the listed employer. See the full posting for company details."
     if not brief:
         brief = f"See the full posting for the duties of this {job.get('title') or 'position'}."
-    return score, dict(fit_key=candidate.key, company_summary=company, role_summary=brief,
+    return score, dict(fit_key=candidate.key, posting_hash=posting_hash(job),
+                       company_summary=company, role_summary=brief,
                        brief=brief,
                        required_skills=required, preferred_skills=preferred)
 
 
 def refresh_fit(store, scope, search_id, candidate):
     with store.db() as db:
+        register_posting_hash(db)
         rows = db.execute("""SELECT f.id, posting, assessment, c.payload AS cached FROM finder_jobs f
-            LEFT JOIN records c ON c.scope=f.scope AND c.kind='card_extraction' AND c.id=f.canonical_url
+            LEFT JOIN records c ON c.scope=f.scope AND c.kind='card_extraction' AND c.id=posting_hash(f.posting)
             WHERE f.scope=? AND search_id=?
-            AND (overall IS NULL OR json_extract(assessment,'$.fit_key') <> ?)""",
+            AND (overall IS NULL OR json_extract(assessment,'$.fit_key') <> ?
+                OR (json_extract(assessment,'$.fit_key') IS NOT NULL
+                    AND json_extract(assessment,'$.posting_hash') IS NOT posting_hash(f.posting)))""",
             (scope, search_id, candidate.key)).fetchall()
     updates = []
     for row in rows:
         score, details = grade(json.loads(row['posting']), candidate, json.loads(row['cached'] or 'null'))
-        updates.append((score, score, json.dumps(details), scope, row['id'], row['assessment']))
+        updates.append((score, score, json.dumps(details), scope, row['id'], row['assessment'], row['posting']))
     if updates:
         with store.db() as db:
             db.executemany("""UPDATE finder_jobs SET score=?,overall=?,assessment=json_patch(coalesce(assessment,'{}'),?)
-                WHERE scope=? AND id=? AND assessment IS ?""", updates)
+                WHERE scope=? AND id=? AND assessment IS ? AND posting=?""", updates)
