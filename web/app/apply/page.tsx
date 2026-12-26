@@ -203,11 +203,23 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
     setSelected(name);
     deckStart.current?.querySelector('article')?.focus();
   }
-  function next() {
-    if (deciding.current || !canLeave.current?.()) return;
-    setSelectedId(cards[position % cards.length].finder_id);
+  function jump(index: number) {
+    if (deciding.current || canLeave.current?.() === false) return;
+    setSelectedId(cards[index].finder_id);
     requestAnimationFrame(() => deckStart.current?.querySelector('article')?.focus());
   }
+  useEffect(() => {
+    function navigate(event: KeyboardEvent) {
+      if (cards.length < 2 || event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey ||
+          event.shiftKey || event.isComposing || document.querySelector('dialog[open], :popover-open') ||
+          event.target instanceof HTMLElement && event.target.closest('input, select, textarea, [contenteditable=true]')) return;
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      jump((position + cards.length - (event.key === 'ArrowLeft' ? 2 : 0)) % cards.length);
+    }
+    window.addEventListener('keydown', navigate);
+    return () => window.removeEventListener('keydown', navigate);
+  });
   const live = !!data?.submit_enabled && !card?.offline;
   const workdayDraft = !!data?.workday_draft_only && card?.job.ats === 'workday' && !card.offline;
   async function saveDecision(body: object) {
@@ -260,11 +272,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
   </>;
   return <main className="graphite">
     {recruiterDialog}
-    <ReviewBar position={position} total={cards.length} selected={selected} filter={filter} searchId={searchId}
-      counts={{All:all.length, Ready:prepared, 'Needs you':questions.length}}
-      next={cards.length > 1 ? next : undefined}>
-      <ClearJobs searchId={searchId} count={data?.clearable_count} label="Clear review" disabled={searching} onCleared={onCleared}/>
-    </ReviewBar>
+    <CommandBar current="Review" searchId={searchId} />
       {!!pauses.length && <div className="graphite-pauses">
         {pauses.map(item => <p key={item.id ?? item.finder_id} role="alert">
           <strong>{item.status === 'captcha_pending' ? 'Security check needed' : 'Verification required'} · {item.job.company} · {item.job.title}</strong>
@@ -319,6 +327,11 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
           <button className="finder-new" onClick={() => setLastYes(undefined)}>Dismiss</button>
         </section>}
         {requestedRecruiter && latestRecruiter && <RecruiterContacts lookup={latestRecruiter} showJob />}
+        <ReviewBar position={position} cards={cards} selected={selected} filter={filter} jump={jump}
+          counts={{All:all.length, Ready:prepared, 'Needs you':questions.length}}>
+          {!!data.clearable_count && <ClearJobs searchId={searchId} count={data.clearable_count} label="Clear review"
+            disabled={searching} onCleared={onCleared}/>}
+        </ReviewBar>
         {card ? <ApplyCard key={card.finder_id + '-' + card.version} card={card} live={live} workdayDraft={workdayDraft} saveDecision={saveDecision} refresh={refresh}
           onEngage={() => setSelectedId(card.finder_id)}
           canLeave={canLeave} recruiterControls={recruiterControls}/> :
@@ -347,8 +360,6 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
           </section>}
         {data && <div className="review-hint">
           {workdayDraft && <span>Workday draft only</span>}
-          {data.weekly && <span>{data.weekly.picked} of {data.weekly.limit} picked this week</span>}
-          <Link href="/interview#target">Edit weekly target</Link>
           {!manual && !!pipeline.length && <Link href="/apply/activity">Application activity</Link>}
           {manual > 0 && <Link href="/apply/activity">{manual} for manual review ↗</Link>}
         </div>}
