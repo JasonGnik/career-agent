@@ -481,14 +481,23 @@ def profile_menu(field, question, profile, interview, rows, job, cfg):
             value = unique_option(field, includes_notice)
             reason = 'Check this start window against your saved notice period.'
     elif question == 'preferred employment type':
+        wanted = interview.get('employment_types', ())
         preferred = job.get('employment_type')
-        if preferred and preferred in interview.get('employment_types', ()):
-            value = unique_option(field, lambda label: label.replace('-', '_').replace(' ', '_') == preferred)
-            reason = 'This position matches one of your preferred employment types.'
+        if field.type == 'single_select' and preferred in wanted:
+            wanted = [preferred]
+        labels = [o.label for o in field.options if normalize(o.label).replace('-', '_').replace(' ', '_') in wanted]
+        value = _choice(field, '\n'.join(labels)) if labels else None
+        reason = 'Check the employment types you selected in your interview.'
     elif question == 'which type of employment arrangement are you open to for this role':
-        if {'full_time', 'contract'} <= set(interview.get('employment_types', ())):
+        wanted = set(interview.get('employment_types', ()))
+        employee = bool(wanted & {'full_time', 'part_time'})
+        if employee and 'contract' in wanted:
             value = remembered_choice(field, 'Open to either W2 or 1099')
-            reason = 'You selected both full-time and contract work. Check the proposed arrangement.'
+        elif employee:
+            value = unique_option(field, lambda label: label in ('w2 employee', 'w-2 employee'))
+        elif 'contract' in wanted:
+            value = remembered_choice(field, '1099 Contractor')
+        reason = 'Your interview lists employment types. Confirm the proposed arrangement for this role.'
     elif question == 'salary expectations' and prefs.get('accept_compensation'):
         estimate = salary_answer(field.model_copy(update={'type': 'number'}), question, job, cfg)
         if estimate.value and str(estimate.value).isdigit() and '(USD)' in estimate.reason:
