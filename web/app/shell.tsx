@@ -7,7 +7,7 @@ import Link from 'next/link';
 import { searchPath } from './finder/search-path';
 
 export function Brand() {
-  return <Link href="/" className="brand" aria-label="Career Agent home">
+  return <Link href="/" prefetch={false} className="brand" aria-label="Career Agent home">
     Career Agent
   </Link>;
 }
@@ -34,7 +34,7 @@ export function CommandBar({current, children, searchId}: {current?: keyof typeo
   const pages = {...routes, 'Review activity': '/apply/activity', Preferences: '/preferences'};
   const title = path === '/finder/label' ? 'Label jobs' : Object.entries(pages).find(([, url]) => url.split('?')[0] === path)?.[0] ?? 'Page not found';
   const links = Object.entries(routes).map(([name, href]) =>
-    <Link key={name} href={href}
+    <Link key={name} prefetch={false} href={href}
       aria-current={name === current ? 'page' : undefined}>{name}</Link>);
   return <header className="command-bar">
     <Brand/>
