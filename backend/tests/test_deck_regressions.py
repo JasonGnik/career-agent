@@ -122,11 +122,16 @@ def test_greenhouse_board_location_binds_to_the_hosted_city_picker():
     markup = """<input name="location" id="outside-location"><form id="application-form">
         <div class="select__control"><span class="select__single-value"></span>
         <label for="candidate-location">Location (City)*</label>
-        <input id="candidate-location" role="combobox" aria-required="true" aria-controls="cities">
-        <div role="listbox" id="cities" hidden><div role="option">Chicago, Illinois, United States</div>
+        <style>
+          @keyframes slide { to { transform: translateX(80px) } }
+          .select__input,.select__option { animation: slide 10s infinite linear }
+        </style>
+        <input id="candidate-location" class="select__input" role="combobox" aria-required="true" aria-controls="cities">
+        <div role="listbox" id="cities" hidden><div role="option" class="select__option">Chicago, Illinois, United States</div>
           <div role="option">Chicago Heights, Illinois, United States</div></div></div></form>
         <script>
         const input=document.querySelector('#candidate-location'), list=document.querySelector('[role=listbox]');
+        input.onkeydown=e=>{if(e.key==='ArrowDown')input.setAttribute('aria-expanded','true')};
         input.oninput=()=>{list.hidden=!input.value};
         list.onclick=e=>{document.querySelector('span').textContent=e.target.textContent; list.hidden=true};
         </script>"""

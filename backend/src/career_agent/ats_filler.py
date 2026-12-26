@@ -269,19 +269,18 @@ def select_autocomplete_location(page, control, value):
     if not city:
         raise ValueError('A city is required for the employer location search.')
     for _ in range(2):
-        control.click(timeout=5000)
+        open_dropdown(control)
         control.fill('', timeout=5000)
         control.press_sequentially(city, delay=35)
         deadline = monotonic() + 5
         while monotonic() < deadline:
-            options = page.get_by_role('option')
+            menu = control.get_attribute('aria-controls')
+            scope = page.locator(_attr('id', menu)) if menu else page
+            options = scope.get_by_role('option')
             labels = [t.strip() for t in options.all_inner_texts()]
             hits = [t for t in labels if location_matches(t, value)]
             if len(hits) == 1:
-                option = page.get_by_role('option', name=hits[0], exact=True)
-                if option.count() != 1 or option.evaluate("e=>e.type==='submit' && !!e.form"):
-                    raise ValueError('Location option would submit the form.')
-                option.click(timeout=4000)
+                activate_option(scope.get_by_role('option', name=hits[0], exact=True))
                 return hits[0]
             page.wait_for_timeout(150)
     raise ValueError('Employer offered no matching location.')
