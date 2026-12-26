@@ -59,6 +59,7 @@ export function SearchPlan({criteria, options, run, view, deck, busy, warning, e
     </p>}
     {searching ? <>
       <RunProgress run={run} view={view}/>
+      {run.selections && <Criteria criteria={run.selections} options={options}/>}
       <div className="plan-links"><Link href={searchPath('/apply', searchId)}>Review jobs <ArrowRight size={16}/></Link>
         <small>Search continues in the background.</small></div>
     </> : <>
