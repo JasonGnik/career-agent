@@ -1044,7 +1044,7 @@ test('Review shows employer prompts on saved answers and lets a missing profile 
   await expect.poll(() => saved).toBe(url);
 });
 
-test('Clear review confirms the whole search even when only ready cards are visible', async ({page}) => {
+test('Clear review can be undone for the whole search even when only ready cards are visible', async ({page}) => {
   const ready = {finder_id:1, status:'ready', version:1, reason:'',
     form:{fields:[{id:'city', type:'text', label:'City', required:false, options:[]}]},
     job:{company:'Studio', title:'Designer', location:'Remote', url:'https://jobs.lever.co/studio/1'}};
@@ -1067,16 +1067,13 @@ test('Clear review confirms the whole search even when only ready cards are visi
   const clear = page.getByRole('button', {name:'Clear review'});
   await page.getByRole('button', {name:'Queue options'}).click();
   await clear.click();
-  const dialog = page.getByRole('dialog', {name:'Clear 140 found jobs?'});
-  await expect(dialog).toContainText('profile, interview answers');
-  await expect(dialog).toContainText('application history');
-  await expect(dialog).toContainText('future searches');
-  await dialog.getByRole('button', {name:'Cancel'}).click();
+  await expect(page.getByText(/Clearing 140 found jobs/)).toBeVisible();
+  await page.getByRole('button', {name:'Undo'}).click();
   await expect(page.getByRole('article')).toContainText('Designer');
   expect(count).toBe(140);
   if (!await clear.isVisible()) await page.getByRole('button', {name:'Queue options'}).click();
   await clear.click();
-  await dialog.getByRole('button', {name:'Clear review'}).click();
+  await page.getByRole('button', {name:'Clear now'}).click();
   await expect(page.getByRole('heading', {name:'No jobs to review.'})).toBeVisible();
   await expect(clear).toHaveCount(0);
   await page.reload();

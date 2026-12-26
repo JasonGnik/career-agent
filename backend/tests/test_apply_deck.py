@@ -3198,3 +3198,20 @@ def test_apply_fills_reviewable_eligibility_text_without_an_extra_approval(store
     assert result['status'] == 'dry_run_filled', result['reason']
     row = next(item for item in result['readback'] if item['id'] == 'story')
     assert row['status'] == 'filled' and row['value'] == draft['value']
+
+
+def test_undo_skip_restores_card_and_removes_skip_preference(store):
+    store_axon_card(store, [field('Travel')])
+    client = TestClient(create_app(store.app_path.parent))
+    with store.db() as db:
+        before = tuple(db.execute('SELECT status,feedback,note FROM finder_jobs WHERE id=1').fetchone())
+    response = client.post('/apply-deck/1/decision', json=dict(action='reject', version=1, note='Salary'))
+    url = '/apply-deck/1/undo-skip?version=' + str(response.json()['undo_version'])
+    assert client.post(url + '&search_id=other').status_code == 409
+    assert client.post(url).json() == {'restored': True}
+    assert client.post(url).status_code == 409
+    assert store.get(SCOPE, 'apply_card', 'finder-1')['status'] == 'needs_you'
+    with store.db() as db:
+        assert tuple(db.execute('SELECT status,feedback,note FROM finder_jobs WHERE id=1').fetchone()) == before
+        assert not db.execute("SELECT 1 FROM profile_facts WHERE source_kind='card_rejection' AND status='active'").fetchone()
+    assert not store.all(SCOPE, 'submission_attempt')
