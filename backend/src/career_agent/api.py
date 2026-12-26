@@ -24,6 +24,7 @@ from .config import readiness, settings
 from .workflow_models import ResearchRequest, JourneyRequest
 from .research_models import known_employer
 from .registry import catalog, inspect_agent
+from .costs import costs_router
 from .store import Store
 from .tracing import redact
 from .profile_facts import (MEDIA_TYPES, candidate_profile, edit_fact, import_document,
@@ -105,6 +106,7 @@ def create_app(data_dir=None):
     app = FastAPI(title="Career Agent — local development", version="0.1.0", lifespan=lifespan)
     app.state.store = store
     app.include_router(settings_router(store))
+    app.include_router(costs_router(store, LOCAL_SCOPE))
     app.include_router(monid_connection_router(store.app_path.parent))
     app.include_router(recruiter_router(store, LOCAL_SCOPE))
     app.include_router(finder_router(store, LOCAL_SCOPE))

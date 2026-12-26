@@ -91,6 +91,10 @@ class PaidProvider:
         return self.generate(messages, tools, system, output_limit=4000 if any(t.get("name") == "submit_jobs" for t in tools) else None)
 
     def check_configuration(self):
+        try:
+            self.store.check_daily_cap(self.scope)
+        except ValueError as exc:
+            raise BudgetStop(str(exc)) from None
         config = settings(self.store.app_path.parent)
         current = readiness(config, model_key=self.readiness_model)
         if current['model_provider'] != self.name:

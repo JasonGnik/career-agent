@@ -119,6 +119,7 @@ def enrich_card(store, scope, job_id):
     if cached is None:
         run_id = ident()
         try:
+            store.event(scope, run_id, 'cost_context', dict(application_job_id=f'finder-{job_id}', ats=posting.get('ats')))
             result = extract_card(store, scope, run_id, posting, candidate.facts)
             cached = dict(grounded(result, posting, candidate.facts), fit_key=candidate.key, summary_version=1)
         except Exception as error:

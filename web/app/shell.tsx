@@ -20,7 +20,7 @@ export function TopBar({ context }: { context: ReactNode }) {
 
 const destinations = {
   Interview: '/interview', 'Find jobs': '/finder?view=applications', Review: '/apply',
-  Tracker: '/tracker', Settings: '/settings',
+  Tracker: '/tracker', Costs: '/costs', Settings: '/settings',
 };
 
 export function CommandBar({current, children, searchId}: {current?: keyof typeof destinations; children?: ReactNode; searchId?: string}) {
