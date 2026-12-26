@@ -3,9 +3,21 @@ import ipaddress
 import socket
 from base64 import urlsafe_b64encode
 from datetime import datetime, timezone
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 import pytest
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_collection(session):
+    # Importing career_agent.api opens SQLite before fixtures run.
+    with pytest.MonkeyPatch.context() as env:
+        if hasattr(session.config, 'workerinput'):
+            data = TemporaryDirectory()
+            session.config.add_cleanup(data.cleanup)
+            env.setenv('CAREER_DATA_DIR', data.name)
+        return (yield)
 
 
 def local(address):
