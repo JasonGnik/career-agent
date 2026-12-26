@@ -1,6 +1,7 @@
 """Candidate-scoped Apply deck. API, CLI and worker share queue transitions."""
 import argparse
 from .receipts import save_receipt
+from .ats_consent import JOB_CHOICE, explicit_choice, personal_choice
 from .file_io import atomic_write, lock_exclusive, private_fd
 import hashlib
 import json
@@ -1636,6 +1637,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                 value = ('cover_letter' if f.file_upload else card['letter']) if card['letter'] else None
                 answers[f.id] = standard(value, 'Reviewed letter.', 'job_answer').model_dump()
         school_before = next((answers[f.id]['value'] for f in form.fields if ashby_education_part(f) == 'school'), None)
+        personal = {f.id for f in form.fields if personal_choice(f)}
         requested_edits = edits or {}
         edits = {}
         for key, value in requested_edits.items():
@@ -1668,7 +1670,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                 if not set(value if isinstance(value, list) else [value]) <= {o.value for o in f.options}:
                     raise ValueError('Choose an offered option.')
             prior = answers[key]
-            if (value and prior['needs_review'] and prior['value'] == value
+            if (key not in personal and value and prior['needs_review'] and prior['value'] == value
                     and (reviewed_answers is not None or prior['source'] == 'model draft')):
                 continue
             if prior['source'] == 'model draft' and prior['value']:
@@ -1678,12 +1680,19 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                 answers[key] = Answer(value=value, source='job_answer',
                                       reason='Saved your text. Enter a complete date before approving.').model_dump()
             else:
-                answers[key] = standard(value or None, 'Explicit answer for this job.', 'job_answer').model_dump()
+                answers[key] = standard(value or None, JOB_CHOICE, 'job_answer').model_dump()
         if edits and form.ats != 'workday':
             profile, cfg, evidence = candidate or ({}, None, {})
             resolve_selected_sponsorship(form, card['job'], answers, profile, memories, edits=edits)
             reconcile_ashby_education(form, answers, evidence.get('education', []), edits=edits, previous_school=school_before)
             resolve_follow_ups(form, answers, job=card['job'], cfg=cfg)
+        if action == 'accept' or waiting:
+            for key in personal:
+                if explicit_choice(answers[key]):
+                    continue
+                if fields[key].required:
+                    raise ValueError('Choose an answer for this declaration or consent on this application.')
+                answers[key] = Answer(reason='Optional consent left blank.').model_dump()
         if action == 'accept':
             if (form.ats in PARTIAL_FILL_ATS and not automatic and reviewed_snapshot and reviewed_answers is not None
                     and (remaining := missing(form, answers))
@@ -1693,6 +1702,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             if live or automatic:
                 require_capacity(store, db, scope)
         for field_id, value in edits.items():
+            if field_id in personal:
+                continue
             field = fields[field_id]
             if fact := reusable_edit(field, value, card['job']):
                 _replace(db, scope, {**fact, 'source_kind': 'card_edit',
@@ -1709,6 +1720,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         country = eligibility_country(form, card['job'])
         country_fields = selected_sponsorship_fields(form)
         for f in form.fields:
+            if f.id in personal:
+                continue
             answer = answers[f.id]
             value = answer['value']
             if approving and f.id in review_ids and answer['source'] == 'profile.interview':
@@ -1734,7 +1747,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         if waiting and blanks:
             raise ValueError('Answer the outstanding questions or leave this card for later.')
         if waiting or form.ats == 'workday' and action == 'accept':
-            for key in review_ids:
+            for key in review_ids - personal:
                 if answers[key]['value']:
                     answers[key] = standard(answers[key]['value'], 'Reviewed on this application.',
                                             'job_answer').model_dump()
@@ -1799,6 +1812,9 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
         else:
             require_dispatch(store, scope, card)
             form = ApplicationForm.model_validate(card['form'])
+            if any(personal_choice(f) and (f.required or card['answers'][f.id]['value'])
+                   and not explicit_choice(card['answers'][f.id]) for f in form.fields):
+                raise PolicyBlocked('Review the consent or declaration before continuing.')
             posting = parse_deck_posting(card['job']['employer_url'])
             if not posting or form.apply_url != posting.apply_url or form.ats != posting.ats:
                 raise ValueError('Employer identity changed since review.')
@@ -2124,7 +2140,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
             reconcile_employer(card)
         applied = bool(company_tags(history, card['job']['company'], job_id))
         if card['status'] in ('ready', 'needs_you', 'awaiting_answer') or (card['status'] == 'needs_manual' and eligible):
-            fingerprint = digest('applicant-prompts-v22', shared_inputs(), card, applied, eligible, assessments.get(job_id))
+            fingerprint = digest('applicant-prompts-v22-personal', shared_inputs(), card, applied, eligible, assessments.get(job_id))
             if job_id in cached and cached[job_id]['fingerprint'] == fingerprint:
                 cards[index] = json.loads(cached[job_id]['payload'])
                 continue
@@ -2169,6 +2185,8 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
                     answers[field.id] = Answer(source='draft unavailable', reason=(
                         'Answer drafting is off: the model is not configured. Enter your own answer.')).model_dump()
             complete_review(form, card, job, candidate(), applied)
+            card['personal_choice_ids'] = [f.id for f in form.fields
+                                           if personal_choice(f) and not explicit_choice(answers[f.id])]
             card['missing'] = missing(form, answers)
             if handoffs := eligibility_handoffs(form, answers):
                 card['eligibility_handoffs'] = handoffs
@@ -2177,6 +2195,8 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
                         'Your profile does not establish which option applies. We left this blank for you to check.'))
             if form.ats != 'workday':
                 card['status'] = 'needs_you' if card['missing'] else 'ready'
+            if card['status'] == 'ready' and any(f.required and f.id in card['personal_choice_ids'] for f in form.fields):
+                card['status'] = 'needs_you'
             letter_ids = [f['id'] for f in form_to_review['fields'] if writable_letter(FormField.model_validate(f))]
             card['review_question_ids'] = review_question_ids(form_to_review['fields'], answers, letter_ids)
             card['note_draft_ids'] = [f.id for f in form.fields if f.id in card['review_question_ids']
