@@ -1,4 +1,5 @@
 """Native credential storage for desktop workspaces. Linux servers keep private files."""
+import hashlib
 import json
 import os
 import sys
@@ -55,7 +56,9 @@ def _entries(path, ref):
         ident, total = ref.split('/')
         ident, total = UUID(ident), int(total)
         if 1 <= total <= 128:
-            return [f'Career Agent/{path.name}/{ident}/{index}' for index in range(total)]
+            location = os.path.normcase(str(path.parent.resolve() / path.name))
+            scope = hashlib.sha256(os.fsencode(location)).hexdigest()
+            return [f'Career Agent/{scope}/{ident}/{index}' for index in range(total)]
     except (AttributeError, ValueError):
         pass
     raise CredentialError('Invalid credential reference.')
@@ -98,7 +101,7 @@ def _remove(entries, *, staged=False):
             raise CredentialError('Unlock the system credential store and retry.') from None
 
 
-def write(path, value):
+def write(path, value, *, destination=None):
     """Caller holds the credential lock. Publish a new reference only after readback."""
     if not NATIVE:
         atomic_write(path, value)
@@ -115,7 +118,7 @@ def write(path, value):
     staged = []
     try:
         vault = backend()
-        for service, chunk in zip(_entries(path, new), chunks, strict=True):
+        for service, chunk in zip(_entries(destination or path, new), chunks, strict=True):
             vault.set_password(service, 'Career Agent', chunk)
             staged.append(service)
             if vault.get_password(service, 'Career Agent') != chunk:
@@ -177,7 +180,7 @@ def migrate(root):
         provider_settings(root)
 
 
-def copy_references(source, stage):
+def copy_references(source, stage, destination):
     if not NATIVE:
         return
     for name in PATHS:
@@ -188,4 +191,4 @@ def copy_references(source, stage):
                 if value is None:
                     raise CredentialError('Credential missing during profile migration.')
                 ref.unlink()
-                write(stage / name, value)
+                write(stage / name, value, destination=destination / name)

@@ -55,5 +55,5 @@ def migrate(root, name, password, data):
                     shutil.copyfile(file, dest)
                 dest.chmod(0o600)
         inventory(stage, data)
-        copy_references(source, stage)
+        copy_references(source, stage, data)
         stage.rename(data)

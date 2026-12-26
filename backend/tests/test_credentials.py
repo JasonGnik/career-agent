@@ -64,7 +64,12 @@ def test_migrate_and_copy_preserve_both_profiles(tmp_path, native):
     assert not any((source / path).exists() for path in credentials.PATHS)
     assert json.loads(provider.read_text()) == {'CAREER_RUN_CAP_USD': '3'}
     copytree(source, target)
-    credentials.copy_references(source, target)
+    with pytest.raises(credentials.CredentialError):
+        credentials.read(target / credentials.GOOGLE)
+    destination = tmp_path / 'imported'
+    credentials.copy_references(source, target, destination)
+    target.rename(destination)
+    target = destination
     credentials.erase(source)
     assert credentials.read(target / credentials.GOOGLE) == token
     assert credentials.read(target / credentials.WORKDAY) == key.decode()
