@@ -74,6 +74,7 @@ from .review_examples import review_examples
 from .sources import public_feed
 from .submitted_voice import flush_submissions, voice_examples
 from .finder.backlog import Backlog, company_applications, company_tags, review_decision, rejected_ids, saved_elsewhere, visible_job_ids
+from .finder.listings import ListingHistory
 from .finder.ranking import record_feedback, review_score, review_sort_key, signals
 from .finder.labels import LABEL_KIND, labels_for
 from .finder.model import verdict_band
@@ -2270,18 +2271,20 @@ def deck(store, scope, search_id=DEFAULT_SEARCH):
                     and board_employer(c['job']['company'], c['job'].get('description'))}
         by_id = {card['finder_id']: card['job'] for card in cards}
         recognized = saved_elsewhere(db, scope, search_id, (row for row in rows if row['id'] in by_id))
+        listings = ListingHistory(today)
         for job_id, status, posting, assessment, strengths, gaps, overall, feedback, _, _ in rows:
+            job = json.loads(posting)
+            listings.add(job)
             if job_id in by_id and overall is not None:
                 by_id[job_id].update(score=round(overall), overall=overall, band=verdict_band(overall))
             assessments[job_id] = (assessment, strengths, gaps)
             if job_id not in visible or job_id in rejected:
                 filtered.add(job_id)
                 continue
-            job = json.loads(posting)
             decision, excluded = review_decision(job, criteria, today, profile)
             if job_id in by_id:
-                if job.get('posted_at'):
-                    by_id[job_id]['posted_at'] = job['posted_at']
+                if 'posted_at' in job or 'posted_at' in by_id[job_id]:
+                    by_id[job_id]['posted_at'] = job.get('posted_at')
                 decisions[job_id] = decision
                 if status == 'new' and criteria.rule_profile and decision.cut:
                     filtered.add(job_id)
@@ -2291,7 +2294,10 @@ def deck(store, scope, search_id=DEFAULT_SEARCH):
                                    excluded=feedback == 'no' or job_id in outside or labels.get(job_id, {}).get('label') == 'no'))
         skipped = {row[0] for row in db.execute("SELECT id FROM finder_jobs WHERE scope=? AND search_id=? AND status='skipped'",
                                                (scope, search_id))}
-    scores = {c['finder_id']: review_score(c['job'], c['finder_id'], history, today) for c in cards}
+    for job in by_id.values():
+        for key in ('rank_adjustment', 'rank_score', 'rank_reason'):
+            job.pop(key, None)
+    scores = {job_id: review_score(job, job_id, history, today) for job_id, job in by_id.items()}
 
     for job_id, decision in decisions.items():
         scores[job_id].update(rule_rank=decision.rank,
@@ -2341,6 +2347,17 @@ def deck(store, scope, search_id=DEFAULT_SEARCH):
     cards = [card for card in cards if card['status'] != 'rejected_by_user']
     ranked_picks = (card['finder_id'] for card in cards if card['finder_id'] in used)
     weekly_review_ids = review_ids(ranked_picks, pipeline)
+    weekly = set(weekly_review_ids)
+    waiting = {item['finder_id'] for item in pipeline if item['status'] == 'awaiting_answer'} & used
+    focus = 0
+    for card in cards:
+        job = card['job']
+        if card['status'] in ('ready', 'needs_you', 'awaiting_answer'):
+            job.update(listings.context(job))
+            reviewable = card['finder_id'] in waiting or (card['finder_id'] in weekly and job.get('web_fill_supported'))
+            if focus < 5 and reviewable and (job.get('overall') or 0) >= 30:
+                focus += 1
+                job['weekly_focus'] = focus
     card_ids = {card['id'] for card in pipeline}
     for record in applications.values():
         if search_id != DEFAULT_SEARCH or record['id'] in card_ids or record['id'].startswith('finder-'):
