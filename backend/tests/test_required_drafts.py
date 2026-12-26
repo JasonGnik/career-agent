@@ -92,3 +92,27 @@ def test_hispanic_interview_answer_matches_latinx():
                      'I prefer not to say', kind='multi_select', survey=True)
     value, _, _ = review(field, eeo={'ethnicity': 'Hispanic or Latino'})
     assert value == ['Latinx']
+
+
+@pytest.mark.parametrize('field, expected', [
+    (question('How often do you use coding tools (Cursor, Copilot)?', 'Often', 'Not yet'), 'Not yet'),
+    (question('How many years of startup experience do you have?', 'None', '1–2'), 'None'),
+    (question('Select all professional organizations in which you are a member.',
+              'NONE', 'ABC - Association of Builders', kind='multi_select'), ['NONE']),
+    (question('Which tools have you used?', 'RStudio', 'Tableau', 'None of the above',
+              kind='multi_select'), ['None of the above']),
+])
+def test_unmatched_experience_menu_drafts_explicit_none_for_review(field, expected):
+    rows = [dict(key='experience.a.bullet.1', value='Managed hotel bookings.')]
+    value, answer, blanks = review(field, rows=rows)
+    assert value == expected and not blanks
+    assert answer['needs_review'] and answer['reason']
+
+
+def test_no_absence_inferred_over_related_evidence_or_outside_experience():
+    rows = [dict(key='experience.a.bullet.1', value='Created Tableau reports for sales.')]
+    for field in (question('How many years of experience do you have with reporting?', 'None', '1–2'),
+                  question('Which tools have you used?', 'Tableau / Looker', 'None', kind='multi_select'),
+                  question('Which tools have you used?', 'Excel', 'None', 'None of the above', kind='multi_select'),
+                  question('Which licenses will you need?', 'None', 'Driver')):
+        assert review(field, rows=rows)[0] is None
