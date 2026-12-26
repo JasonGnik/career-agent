@@ -401,3 +401,22 @@ def test_contact_aliases_never_reuse_a_phone_for_a_reference():
     profile = dict(phone='3125550142')
     assert answer(control('Mobile Phone'), **profile).value == profile['phone']
     assert not answer(control('Primary Phone', section='Reference'), **profile)
+
+
+def test_office_schedule_with_accommodation_notice_is_still_a_schedule():
+    notice = 'If you need an accommodation, we will work with you. '
+    field = control('We work in the office twice a week. ' + notice + 'Can you work in our office on Tuesdays?', kind='boolean')
+    prefs = dict(willing_any_location=True)
+    assert answer(field, prefs).value == 'Yes'
+    assert not answer(field, dict(willing_any_location=False))
+    assert not answer(control(notice + 'Can you work in our office without an accommodation?', kind='boolean'), prefs)
+    assert not answer(control(notice + 'Can you work in our office without visa sponsorship?', kind='boolean'), prefs)
+
+
+def test_current_city_is_independent_of_willingness_to_commute():
+    field = control('This is an in-office role. Are you currently based in Austin or Seattle?',
+                    ['Austin, TX', 'Seattle, WA', 'No'])
+    result = answer(field, dict(willing_any_location=True), city='Boston', state='MA')
+    assert result.value == 'opt2' and result.needs_review
+    assert answer(field, city='Seattle', state='WA').value == 'opt1'
+    assert not answer(field)

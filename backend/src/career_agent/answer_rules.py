@@ -7,6 +7,7 @@ from .application_judgment import eligibility_question, normalize
 from .ats_consent import restrictive_agreement_answer
 from .ats_drafting import (Answer, DECLINE_OPTIONS, US, _choice, _country_answer, compatible_answer,
                            outside_applicant_section, residence_conflict)
+from .ats_locations import label_country
 from .career_interview import parsed_edit
 from .posting_guard import clean_posting
 from .deck_age import age_answer, age_requirement
@@ -533,6 +534,7 @@ def workplace_requirement(field, question, key, prefs):
         return False
     wording = re.sub(r'\b(?:please )?confirm you (?:are able to|can) |meet (?:this|these|the) '
                      r'(?:(?:in-office|travel|scheduling) )?requirements?\b', '', question)
+    wording = re.sub(r"\bif you need an accommodation, we(?:['’]ll| will) (?:work|partner) with you[^?.!]*\. ", '', wording)
     return wording != question and not eligibility_question(field.model_copy(update={'label': wording}))
 
 
@@ -775,8 +777,21 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None, co
         if key in ('workplace', 'schedule', 'travel') and re.search(
                 r'\b(?:citizen\w*|clearance|years?|sign|non[ -]?compete|contract|license|using|proof|over 18)\b', question):
             return None
-        if key == 'workplace' and profile.get('city') and question.endswith('are you currently based in ' + normalize(profile['city'])):
-            return Answer(value=_choice(field, 'Yes'), source='review draft', reason='Check this office against your home city.')
+        if (key == 'workplace' and profile.get('city') and not residence_conflict(('city',), profile)
+                and (sites := re.search(r'\bare you currently based in ([a-z ]+)$', question))):
+            city = normalize(profile['city'])
+            places = sites[1].split(' or ')
+            home = next((pattern for pattern in (NYC, SF) if re.fullmatch(pattern, city)), re.escape(city))
+            if any(re.fullmatch(home, place) for place in places):
+                value = _choice(field, 'Yes') or location_choice(field, question, profile, job)
+            else:
+                cities = {normalize(o.label).partition(',')[0] for o in field.options if ',' in o.label}
+                if set(places) <= cities or (len(places) == 1 and label_country(places[0]) == 'United States'
+                                             and places[0].title() not in STATE_ABBREVIATIONS
+                                             and country_name(places[0]) != 'United States'):
+                    value = _choice(field, 'No')
+            if value:
+                return Answer(value=value, source='review draft', reason='Check the listed offices against your home city.')
         if key == 'workplace' and (value := location_choice(field, question, profile, job)):
             return Answer(value=value, source='review draft', needs_review=True,
                           reason='Confirm this site or relocation option against your work preferences.')
