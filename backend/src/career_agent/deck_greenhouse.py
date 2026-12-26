@@ -84,7 +84,8 @@ def supplement(form, markup):
         tag, attrs = node.tag, node.attrib
         required = attrs.get('aria-required') == 'true' or 'required' in attrs
         education = re.fullmatch(r'(?:school|degree|discipline|(?:start|end)-(?:month|year))--\d+', key)
-        if key in known or not (required or education or key == 'country'):
+        city_picker = key == 'candidate-location' and attrs.get('role') == 'combobox' and 'location' in known
+        if key in known or not (required or education or city_picker or key == 'country'):
             continue
         raw = attrs.get('role') or attrs.get('type') or tag
         kind = {'input':'text','text':'text','number':'number','combobox':'text','textarea':'textarea',

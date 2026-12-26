@@ -136,6 +136,9 @@ def test_greenhouse_board_location_binds_to_the_hosted_city_picker():
     legacy = form.model_copy(update={'fields': [location, alias]})
     stale = normalize_hosted_form(legacy)
     assert hosted.fields == stale.fields == [location.model_copy(update={'control_id': 'candidate-location'})]
+    optional = form.model_copy(update={'fields': [location.model_copy(update={'required': False})]})
+    picker, = supplement(optional, markup.replace('aria-required="true"', '')).fields
+    assert picker.id == 'location' and picker.control_id == 'candidate-location' and not picker.required
     card = {'form': legacy.model_dump(), 'answers': {'location': {'value': 'Springfield', 'source': 'profile.location'},
             alias.id: {'value': 'Chicago', 'source': 'job_answer'}}}
     normalize_prepared_card(card)
