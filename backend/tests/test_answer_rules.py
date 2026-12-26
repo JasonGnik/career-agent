@@ -41,6 +41,18 @@ def test_defaults(label, expected):
     assert result.value == expected and result.source == 'standing rule' and not result.needs_review
 
 
+@pytest.mark.parametrize('kind,placeholder,expected', [
+    ('text', 'MM/DD/YYYY', '05/06/2026'),
+    ('text', 'DD/MM/YYYY', '06/05/2026'),
+    ('text', '', '2026-05-06'),
+    ('date', 'MM/DD/YYYY', '2026-05-06'),
+])
+def test_disclosure_date_uses_the_requested_format(kind, placeholder, expected):
+    field = control('Date', kind=kind, placeholder=placeholder, section='Self-identification', survey=True)
+    draft = answer(field)
+    assert draft.value == expected and draft.needs_review
+
+
 def test_disclosure_requires_matching_explicit_choice():
     field = control('Gender identity', ['Man', 'Woman', "I don't wish to answer"], 'multi_select')
     assert not answer(field)
