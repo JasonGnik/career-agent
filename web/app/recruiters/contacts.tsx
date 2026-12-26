@@ -143,7 +143,7 @@ export function useRecruiterLookups(trackConnections = false) {
       {loadState === 'loading' && <p role="status">Loading saved contacts…</p>}
       {loadState === 'failed' && <p role="alert">Couldn’t refresh saved contacts. <button onClick={refreshLookups}>Reload</button></p>}
       {error && <p role="alert">{error} <Link href="/settings#monid">Monid settings</Link></p>}
-      {!busy && !error && loadState === 'loaded' && !selected?.enabled && <p className="recruiter-disclosure">Turn on to find people for this job using free Monid calls. Nothing is sent.</p>}
+      {!busy && !error && loadState === 'loaded' && !selected?.enabled && <p className="recruiter-disclosure">Turn on to share the company and job title with Monid for a free search. No one is contacted.</p>}
       {selected?.enabled && (selected.status === 'needs_company' || selected.needs_proof) &&
         <details className="recruiter-proof" open={selected.status === 'needs_company'}>
           <summary>Add a company link to confirm where people work</summary>
