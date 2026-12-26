@@ -1133,7 +1133,8 @@ def workplace_answer(field, q, job, profile, cfg):
         home_country = country_name(profile.get('country') or '')
         if nyc != sf and home_country == 'United States' and region and region not in local_states:
             if (value := _choice(field, 'No')) is not None:
-                return standard(value, 'Your current city is outside the requested area.', 'profile.city')
+                return Answer(value=value, source='workplace proposal',
+                              reason='Your state appears outside the requested area. Check your commute.')
         return None
     willing = matching_rule('willing to relocate', private)
     if not (in_nyc and normalize(in_nyc.answer or '') == 'yes'):
