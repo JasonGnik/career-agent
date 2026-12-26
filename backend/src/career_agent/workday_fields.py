@@ -841,10 +841,12 @@ def write_control(control, field, answer, paths, hashes, *, originals):
         if hashlib.sha256(content).hexdigest() != hashes.get(value):
             raise ValueError('Workday attachment changed since preparation.')
         filename = upload_filename(path, hashes[value]) if originals else path.name
-        control.set_input_files({'name': filename, 'mimeType': 'application/pdf', 'buffer': content})
         slot = control.page.locator(_attr('data-career-upload-slot', field.id))
         receipt = slot.locator('[data-automation-id=file-upload-item-name]').filter(
             has_text=re.compile(r'^\s*' + re.escape(filename) + r'\s*$'))
+        if receipt.count():
+            raise ValueError('Workday cannot confirm a new upload over an existing attachment.')
+        control.set_input_files({'name': filename, 'mimeType': 'application/pdf', 'buffer': content})
         try:
             receipt.wait_for(state='visible', timeout=20000)
         except PlaywrightTimeout as exc:

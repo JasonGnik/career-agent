@@ -50,7 +50,8 @@ def test_checkbox_distinguishes_no_from_missing():
         browser.close()
 
 
-def test_local_selection_is_not_upload_confirmation(tmp_path):
+@pytest.mark.parametrize('stale', [False, True])
+def test_local_selection_is_not_upload_confirmation(tmp_path, stale):
     import hashlib
 
     from career_agent.ats_drafting import Answer
@@ -64,10 +65,16 @@ def test_local_selection_is_not_upload_confirmation(tmp_path):
         page = browser.new_page()
         page.set_content("""<section><h3>Resume/CV</h3><input type=file></section>
             <p>Successfully uploaded</p>""")
+        if stale:
+            page.locator('input').evaluate("""e => {
+                e.insertAdjacentHTML('afterend', '<span hidden data-automation-id="file-upload-item-name">resume.pdf</span>');
+                e.onchange = () => e.nextElementSibling.hidden = false;
+            }""")
         upload = page.locator('input')
         field = FormField(**page.evaluate(SCAN)[0])
         with pytest.raises(ValueError, match='confirm'):
             write_control(upload, field, Answer(value='resume'), {'resume': path},
                           {'resume': hashlib.sha256(b'pdf').hexdigest()}, originals=False)
         assert not observed(upload, field)
+        assert upload.evaluate("e => e.files.length") == (0 if stale else 1)
         browser.close()
