@@ -265,7 +265,7 @@ class Wizard:
                 self.store, self.scope, form, self.card['job'], self.profile,
                 {key: path.name for key, path in self.files.items()}, self.cfg,
                 deck.profile_summary(self.store, self.scope)['facts'])
-            values = {**saved, **{key: answer.model_dump() for key, answer in answers.items()}}
+            values = {key: answer.model_dump() for key, answer in answers.items()}
             staged = dict(answers=values, flags=[], job=self.card['job'])
             deck.complete_review(form, staged, self.card['job'], deck.review_profile(self.store, self.scope), False)
             from .ats_drafting import Answer, Draft
@@ -277,6 +277,7 @@ class Wizard:
                     self.profile, **model)
                 staged['answers'].update({key: answer.model_dump() for key, answer in drafted.answers.items()
                                           if answer.source == 'model'})
+            staged['answers'].update({field.id: saved[field.id] for field in gate if field.id in saved})
             reason = 'Review the drafted answers before filling.'
             self.gaps = dict(form=form.model_dump(), answers=staged['answers'],
                              missing=deck.missing(form, staged['answers']), flags=[reason, *staged['flags']],

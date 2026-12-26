@@ -71,6 +71,8 @@ def test_gate_handoff_asks_the_walker_and_returns_drafts(monkeypatch, tmp_path):
         flow.handoff_walk()
     assert flow.gaps['status'] == 'needs_you'
     assert flow.gaps['answers']['0:generic_0']['value'] == EMAIL
+    assert flow.gaps['answers'][account_gate.EMAIL]['value'] == EMAIL
+    assert not flow.gaps['missing']
     assert account_gate.is_gate(form.model_validate(flow.gaps['form']))
     seen = []
 
