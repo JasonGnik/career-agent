@@ -197,7 +197,10 @@ def test_react_select_scopes_identical_options_and_reads_each_label():
     markup += """<script>document.querySelectorAll('.select__control').forEach(group=>{
         const menu=group.querySelector('[role=listbox]');
         group.querySelector('input').onclick=()=>menu.hidden=false;
-        menu.onclick=e=>{group.querySelector('span').textContent=e.target.textContent;menu.hidden=true};
+        menu.onclick=e=>{
+            menu.hidden=true;
+            setTimeout(()=>group.querySelector('span').textContent=e.target.textContent,150);
+        };
     })</script>"""
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
@@ -208,6 +211,12 @@ def test_react_select_scopes_identical_options_and_reads_each_label():
                       answered_required=2,field_coverage=1)
         assert fill_fields(page,form,draft,{})['missing_required'] == []
         assert [r['raw_value'] for r in readback(page,form)] == ['Yes','No']
+        page.locator('#travel').evaluate('''input=>{
+            input.readOnly=false;
+            input.parentElement.querySelector('span').remove();
+        }''')
+        page.locator('#travel').fill('Yes')
+        assert [r['raw_value'] for r in readback(page,form)] == ['', 'No']
         browser.close()
 
 
