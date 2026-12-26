@@ -269,7 +269,9 @@ class Wizard:
                 self.store, self.scope, form, self.card['job'], self.profile,
                 {key: path.name for key, path in self.files.items()}, self.cfg,
                 deck.profile_summary(self.store, self.scope)['facts'])
-            values = {**saved, **{key: answer.model_dump() for key, answer in answers.items()}}
+            values = {key: answer.model_dump() for key, answer in answers.items()}
+            for field in gate:
+                values[field.id].update(saved.get(field.id, {}))
             staged = dict(answers=values, flags=[], job=self.card['job'])
             deck.complete_review(form, staged, self.card['job'], deck.review_profile(self.store, self.scope), False)
             deck.retain_proposals(staged['answers'], result['proposals'])
