@@ -694,6 +694,11 @@ def apply_answer_rules(form, job, answers, candidate, applied):
             answer.update(source='survey decline', needs_review=True)
         if source == 'job_answer' and not survey_default:
             continue
+        if (form.ats == 'lever' and field.survey and field.type == 'text' and not field.required
+                and field.name != field.id and field.name in answers):
+            if source == 'profile.interview':
+                answers[field.id] = Answer(needs_review=False, reason='Only used with the custom option.').model_dump()
+            continue
         if outside_applicant_section(field):
             continue
         kind = category(field)
