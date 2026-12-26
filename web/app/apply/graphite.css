@@ -142,9 +142,10 @@
 .dossier-fit { grid-area: 1 / 2 / 4; align-self: end; display: flex; gap: 12px; align-items: center; }
 .dossier-fit > span { font: 500 40px/1 var(--font-body); letter-spacing: -.03em; }
 .dossier-fit sup { font-size: 16px; vertical-align: top; margin-left: 2px; color: var(--color-muted); }
-.dossier-fit .g-label { color: var(--color-success); }
+.dossier-ranking { grid-column: 1/-1; color: var(--color-copy); font-size: 13px; margin: 10px 0 0; }
+.dossier-fit .g-label { color: var(--color-ink); }
 .dossier-fit i { width: 6px; height: 6px; background: var(--color-subtle); margin-top: 5px; }
-.dossier-fit i.on { background: var(--color-success); }
+.dossier-fit i.on { background: var(--color-ink); }
 .dossier-body { position: relative; }
 .dossier-meta span.company-warning { border: none; padding: 3px 8px; color: var(--color-bg); background: #ffce66; font-weight: 500; }
 .dossier-util small { display: block; color: var(--color-ink); font: 500 12px/1.4 var(--font-body); }
