@@ -121,6 +121,26 @@ def test_conflicting_plaintext_and_vault_entries_preserve_both(tmp_path, native)
     assert json.loads(next(iter(native.values())))['GEMINI_API_KEY'] == first
 
 
+def test_erase_retries_after_a_partial_os_credential_deletion(tmp_path, native, monkeypatch):
+    save_oauth_token(tmp_path / 'google', secrets.token_urlsafe(3000))
+    initial = len(native)
+    vault = credentials.backend()
+    remove = vault.delete_password
+
+    def interrupted(service, user):
+        if len(native) < initial:
+            raise OSError
+        remove(service, user)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(vault, 'delete_password', interrupted)
+        with pytest.raises(credentials.CredentialError):
+            credentials.erase(tmp_path)
+    assert 0 < len(native) < initial
+    credentials.erase(tmp_path)
+    assert not native
+
+
 @pytest.mark.parametrize('after_commit', [False, True])
 def test_interrupted_rotation_restarts_with_only_committed_secret(tmp_path, native, monkeypatch, after_commit):
     first, second = secrets.token_urlsafe(), secrets.token_urlsafe()
