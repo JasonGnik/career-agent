@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { ArrowUpRight } from 'lucide-react';
 import { useState } from 'react';
+import { ReportProblem } from '../account';
 import { api } from '../api';
 import { LetterPolicy } from '../letter-policy';
 import { Transfer } from '../transfer';
@@ -65,6 +66,7 @@ export default function SettingsPage() {
             <Gmail settings={settings} />
             <Monid />
             <Transfer />
+            <ReportProblem />
           </aside>
         </div>}
       </main>

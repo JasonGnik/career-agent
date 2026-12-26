@@ -8,6 +8,7 @@ import { Active, desktop, hosted, ImportAccount, Transfer, type Account } from '
 
 declare global {
   interface Window {
+    reportProblem(): void;
     careerGoogle: {
       signIn(): Promise<{ id_token: string; nonce: string } | { auth_code: string; code_verifier: string } | { error: string }>;
       cancel(): void;
@@ -17,6 +18,10 @@ declare global {
 }
 
 const signInPage = desktop ? '/?sign-in' : '/';
+
+export function ReportProblem() {
+  return desktop && <button type="button" onClick={() => window.reportProblem()}>Report a problem</button>;
+}
 
 export function AccountMenu() {
   const name = useContext(Active)?.account.name;
@@ -189,9 +194,12 @@ export function AccountGate({ children }: { children: ReactNode }) {
           <button type="button" disabled={busy} onClick={() => choose('forgot')}>Change email</button>
         </>}
         <button type="button" disabled={busy} onClick={() => choose('login')}>Back to sign in</button>
-      </div> : <button type="button" disabled={busy} onClick={() => choose(newPassword ? 'login' : 'register')}>
-        {newPassword ? (desktop ? 'Sign in' : 'Back to sign in') : 'Create account'}
-      </button>}
+      </div> : <div className="recovery-links">
+        <button type="button" disabled={busy} onClick={() => choose(newPassword ? 'login' : 'register')}>
+          {newPassword ? (desktop ? 'Sign in' : 'Back to sign in') : 'Create account'}
+        </button>
+        <ReportProblem />
+      </div>}
     </form>
   </main>;
 }
