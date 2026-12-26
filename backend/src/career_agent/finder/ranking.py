@@ -70,6 +70,7 @@ class Signal:
     feature: str
     value: set | str | float | bool
     weight: float
+    liked: str = ''
 
 
 def feature_value(job, feature, *, remembered_level=None):
@@ -163,7 +164,8 @@ def signals(db, scope, today, search_id=DEFAULT_SEARCH):
                 if words:
                     feature = max(words, key=lambda w: len(support[w])) + ' roles'
                     value = True
-            result.append(Signal(row['id'], feature, value, weight * points))
+            liked = f"{job['title']} at {job['company']}" if points > 0 else ''
+            result.append(Signal(row['id'], feature, value, weight * points, liked))
     result.extend(Signal(None, feature, True, -MAX_ADJUSTMENT) for feature in sorted(preferences))
     return result
 
@@ -172,6 +174,7 @@ def review_score(job, job_id, history, today=None):
     base = job.get('overall')
     features = {}
     changes = {}
+    liked = None
     for signal in history:
         if job_id is not None and signal.job_id == job_id:
             continue
@@ -195,15 +198,18 @@ def review_score(job, job_id, history, today=None):
                 changes = {feature: signal.weight}
                 break
             changes[feature] = changes.get(feature, 0) + signal.weight * match
+            liked = liked or signal.liked
     adjustment = round(max(-MAX_ADJUSTMENT, min(MAX_ADJUSTMENT, sum(changes.values()))), 2)
     reasons = []
-    if adjustment:
+    if adjustment > 0 and liked:
+        reasons.append(f'+{adjustment:g} points for similar roles you liked, including {liked}')
+    elif adjustment:
         features = ', '.join(key for key, amount in changes.items() if amount)
         reasons.append(f'{adjustment:+g} points from your feedback on {features}')
     age = age_days(job.get('posted_at'), today) if today else None
     if age is not None and 0 <= age <= 7:
         adjustment += RECENT_BONUS
-        reasons.append(f'+{RECENT_BONUS} points for a posting from the past 7 days')
+        reasons.append(f'+{RECENT_BONUS} points for a posting in the past 7 days')
     if not reasons:
         return {}
     result = dict(rank_adjustment=adjustment, rank_reason=' · '.join(reasons))
@@ -218,7 +224,9 @@ def review_sort_key(job, tie_breaker, today, *, outside=False):
     score = job.get('rank_score')
     if score is None:
         score = job.get('overall')
-    return (-score if score is not None else float('inf'), unknown, outside,
+    overall = job.get('overall')
+    poor = overall is None or overall < 30
+    return (poor, -score if score is not None else float('inf'), unknown, outside,
             -job.get('rank_adjustment', 0), job.get('rule_rank', ()), age if not unknown else 0, tie_breaker)
 
 

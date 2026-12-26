@@ -6,6 +6,11 @@ contextBridge.exposeInMainWorld('careerGoogle', {
   focus: () => ipcRenderer.send('google-focus'),
 })
 
+ipcRenderer.on('shortcut', (_, key) => {
+  const mac = process.platform === 'darwin'
+  window.dispatchEvent(new KeyboardEvent('keydown', { key, metaKey: mac && key === 'k', ctrlKey: !mac && key === 'k' }))
+})
+
 window.addEventListener('DOMContentLoaded', () => {
   const panel = document.createElement('div')
   panel.setAttribute('role', 'status')

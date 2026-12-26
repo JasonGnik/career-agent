@@ -10,6 +10,8 @@ type Contact = Person & {
   confirmed?: boolean;
   draft?: string;
   connected_at?: string;
+  outreach_status?: 'drafted' | 'sent' | 'followed-up' | 'replied';
+  follow_up_date?: string | null;
 };
 export type Lookup = {
   job_id: string;
@@ -77,10 +79,13 @@ export function useRecruiterLookups(trackConnections = false) {
     }
     void load();
     window.addEventListener('focus', load);
+    const reload = () => setAttempt(value => value + 1);
+    window.addEventListener('contact-updated', reload);
     return () => {
       controller.abort();
       clearTimeout(timer);
       window.removeEventListener('focus', load);
+      window.removeEventListener('contact-updated', reload);
     };
   }, [attempt, trackConnections, busy]);
 
@@ -115,9 +120,13 @@ export function useRecruiterLookups(trackConnections = false) {
   function recruiterControls(job: Job) {
     const lookup = lookups.find(row => row.job_id === lookupId(job.id));
     const count = lookup?.contacts.length ?? 0;
+    const alumni = lookup?.shared_background.filter(person =>
+      person.evidence.some(line => line.startsWith('Shared school:'))).length;
     return <div className="recruiter-controls">
       <button type="button" aria-haspopup="dialog" disabled={busy} onClick={() => findRecruiter(job)}>
-        {count ? contactCount(count) : 'Find recruiter'}
+        <span>{count ? contactCount(count) : 'Find recruiter'}
+          {!!alumni && job.id.startsWith('finder-') && <small>{alumni} from your school</small>}
+        </span>
       </button>
       <button type="button" className="recruiter-switch" role="switch" aria-label="Find recruiter"
         aria-checked={!!lookup?.enabled} disabled={busy || loadState !== 'loaded'} onClick={() => {
@@ -193,15 +202,77 @@ function Connected({ at }: { at: string }) {
   return <time dateTime={at}>Connected {connectionDate.format(new Date(at))}</time>;
 }
 
-function Outreach({ person }: { person: Contact }) {
+const intents = ['recruiter', 'manager', 'connection', 'referral', 'follow-up', 'thank-you', 'contact follow-up'] as const;
+type OutreachIntent = typeof intents[number];
+const intentLabels: Record<OutreachIntent, string> = {
+  recruiter: 'Recruiter note', manager: 'Hiring manager note', connection: 'Connection note',
+  referral: 'Referral ask', 'follow-up': 'Application follow-up', 'thank-you': 'Interview thank-you',
+  'contact follow-up': 'Contact follow-up',
+};
+
+function due(person: Contact) {
+  return person.follow_up_date && new Date(person.follow_up_date + 'T00:00:00').getTime() <= Date.now();
+}
+
+function statusLabel(person: Contact) {
+  switch (person.outreach_status) {
+    case 'replied': return 'Replied';
+    case 'followed-up': return 'Followed up';
+    case 'sent': return due(person) ? 'Follow-up due' : 'Sent · follow up ' +
+      (person.follow_up_date ? connectionDate.format(new Date(person.follow_up_date + 'T12:00:00')) : 'in five business days');
+    default: return 'Drafted';
+  }
+}
+
+function Outreach({ person, jobId }: { person: Contact; jobId: string }) {
   const [draft, setDraft] = useState(person.draft ?? '');
+  const [intent, setIntent] = useState<OutreachIntent>(person.kind === 'recruiter' ? 'recruiter' : 'manager');
+  const status = person.outreach_status ?? 'drafted';
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  async function chooseIntent(value: OutreachIntent) {
+    setPending(true); setError('');
+    try {
+      const result = await api<{draft: string}>(`/recruiters/${encodeURIComponent(jobId)}/draft`, {
+        method: 'POST', body: JSON.stringify({linkedin_url: person.linkedin_url, intent: value}),
+      });
+      setIntent(value);
+      setDraft(result.draft);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not make this draft.');
+    } finally { setPending(false); }
+  }
+  async function mark(next: 'sent' | 'followed-up' | 'replied') {
+    setPending(true); setError('');
+    try {
+      await api(`/recruiters/${encodeURIComponent(jobId)}/contact-status`, {
+        method: 'POST', body: JSON.stringify({linkedin_url: person.linkedin_url, status: next}),
+      });
+      window.dispatchEvent(new Event('contact-updated'));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not update contact status.');
+    } finally { setPending(false); }
+  }
   return <div className="recruiter-draft">
     {person.connected_at && <strong>Next, message them</strong>}
-    <label>
-      <textarea aria-label={`Draft for ${person.name}`} rows={5} value={draft} onChange={event => setDraft(event.target.value)} />
+    <label>Draft type
+      <select aria-label={`Draft type for ${person.name}`} value={intent} disabled={pending} onChange={event => void chooseIntent(event.target.value as OutreachIntent)}>
+        {intents.filter(value => value !== 'contact follow-up' || status !== 'drafted').map(value => <option key={value} value={value}>{intentLabels[value]}</option>)}
+      </select>
     </label>
-    <CopyButton key={draft} label="Copy draft" text={draft} />
-    <small>Edits stay on this page. Nothing is sent.</small>
+    <label>
+      <textarea aria-label={`Draft for ${person.name}`} rows={5} readOnly={pending} maxLength={intent === 'connection' ? 299 : undefined} value={draft} onChange={event => setDraft(event.target.value)} />
+    </label>
+    {intent === 'connection' && <small>{draft.length} / 299</small>}
+    {!pending && <CopyButton key={draft} label="Copy draft" text={draft} />}
+    {status === 'drafted' && <button type="button" disabled={pending} onClick={() => void mark('sent')}>I sent this</button>}
+    {status === 'sent' && (intent === 'contact follow-up'
+      ? <button type="button" disabled={pending} onClick={() => void mark('followed-up')}>I followed up</button>
+      : <button type="button" disabled={pending} onClick={() => void chooseIntent('contact follow-up')}>Use second draft</button>)}
+    {(status === 'sent' || status === 'followed-up') &&
+      <button type="button" disabled={pending} onClick={() => void mark('replied')}>Mark replied</button>}
+    <small>Edits stay on this page. Copy and send the draft yourself.</small>
+    {error && <span role="alert">{error}</span>}
   </div>;
 }
 
@@ -223,6 +294,7 @@ export function RecruiterContacts({ lookup, showJob = false }: { lookup: Lookup;
         <LinkedIn person={person} />
       </div>
       {person.connected_at && <Connected at={person.connected_at} />}
+      {person.draft && person.confirmed !== false && <strong role="status">{statusLabel(person)}</strong>}
       <p>{person.title}</p>
       {person.confirmed !== false && person.verified_email && <div className="recruiter-email">
         <span>{person.verified_email} <small>Verified by Monid</small></span>
@@ -235,7 +307,7 @@ export function RecruiterContacts({ lookup, showJob = false }: { lookup: Lookup;
       </details>
       {person.confirmed !== false && person.draft && <details className="recruiter-evidence">
         <summary>Draft outreach</summary>
-        <Outreach person={person} />
+        <Outreach person={person} jobId={lookup.job_id} />
       </details>}
     </div>)}
     {!!lookup.shared_background.length && <div className="recruiter-person">
@@ -271,8 +343,9 @@ export function TrackedRecruiters({ lookups, jobs, findRecruiter, busy }: {
   const [id, setId] = useState('');
   if (!lookups.length && !jobs.length) return null;
   const job = jobs.find(item => item.id === id);
+  const dueCount = lookups.flatMap(item => item.contacts).filter(due).length;
   return <section className="tracked-recruiters" aria-labelledby="tracked-recruiters-title">
-    <h2 id="tracked-recruiters-title">Recruiter contacts</h2>
+    <h2 id="tracked-recruiters-title">Recruiter contacts{dueCount > 0 && ` · ${dueCount} due`}</h2>
     {!!jobs.length && <div className="recruiter-picker">
       <select aria-label="Job for recruiter lookup" value={id} onChange={event => setId(event.target.value)}>
         <option value="">Choose a saved job</option>
@@ -284,6 +357,8 @@ export function TrackedRecruiters({ lookups, jobs, findRecruiter, busy }: {
       <summary>
         <span>{lookup.company} · {lookup.job_title}</span>
         <small><LookupSummary lookup={lookup} /></small>
+        {lookup.contacts.filter(person => person.draft && person.confirmed !== false).map(person =>
+          <strong key={person.linkedin_url}>{person.name} · {statusLabel(person)}</strong>)}
       </summary>
       <RecruiterContacts lookup={lookup} />
       <button className="recruiter-retry" type="button" disabled={busy} onClick={() => findRecruiter({

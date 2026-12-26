@@ -1,5 +1,5 @@
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 import json
 from pathlib import Path
 
@@ -7,8 +7,10 @@ import httpx
 import pytest
 
 from career_agent.monid_people import EMAIL, MONID_ORIGIN, PROFILE, SEARCH, MonidError, MonidPeople
-from career_agent.recruiter_lookup import RecruiterWorker, WaitForBudget, enqueue, list_lookups, lookup_view
-from career_agent.recruiter_ranking import verified_email
+from career_agent.recruiter_lookup import (RecruiterWorker, WaitForBudget, draft_context, enqueue,
+                                           list_lookups, lookup_view, outreach)
+from career_agent.recruiter_ranking import manager_title, rank, verified_email
+from career_agent.tracker_followups import business_days_after
 from career_agent.store import Store, now
 
 SCOPE = 'local-candidate'
@@ -16,6 +18,78 @@ JOB = {'company': 'Example Studio', 'company_url': 'https://www.example.test/', 
 URL = 'https://www.linkedin.com/in/platform-placeholder'
 OTHER_URL = 'https://www.linkedin.com/in/recruiter-placeholder'
 FIXTURE = Path(__file__).parent / 'fixtures' / 'monid_people_contract.json'
+
+
+def test_outreach_intents_use_grounded_evidence_and_connection_note_stays_short():
+    task = {'company': 'Northstar Labs', 'job_title': 'Data Analyst',
+            'draft_context': {'signature': 'Jordan', 'skill': 'SQL',
+                              'evidence': 'weekly SQL reporting at Cedar Analytics'}}
+    recruiter = {'name': 'Avery Chen', 'kind': 'recruiter'}
+    manager = {'name': 'Morgan Lee', 'kind': 'hiring_manager'}
+    assert 'weekly SQL reporting at Cedar Analytics' in outreach(task, recruiter)
+    assert 'a referral' in outreach(task, recruiter, 'referral')
+    assert 'Could we connect?' in outreach(task, recruiter, 'connection')
+    long = dict(task, job_title='Senior Engineer ' * 15, company='Example ' * 18)
+    assert len(outreach(long, recruiter, 'connection')) < 300
+    assert outreach(task, manager) == outreach(task, manager, 'manager')
+    assert 'The work with SQL caught my eye. What would you want someone in this role to tackle first?' in outreach(task, manager, 'manager')
+    assert 'I applied' in outreach(task, recruiter, 'follow-up')
+    assert 'thank you' in outreach(task, recruiter, 'thank-you').lower()
+    assert 'following up on my note' in outreach(task, recruiter, 'contact follow-up')
+
+
+def test_marking_contact_sent_sets_five_business_day_reminder(tmp_path):
+    store = connected(tmp_path)
+    linkedin = 'https://www.linkedin.com/in/avery-example'
+    store.put(SCOPE, 'recruiter_lookup', '42', {
+        'job_id': '42', 'company': 'Example Studio', 'job_title': 'Engineer', 'enabled': True,
+        'status': 'found', 'employer': {'domain': 'example.test'}, 'contacts': [
+            {'name': 'Avery Chen', 'title': 'Recruiter', 'kind': 'recruiter', 'confidence': 'likely',
+             'linkedin_url': linkedin, 'confirmed': True, 'evidence': [], 'draft': 'Hi Avery'}],
+        'shared_background': []})
+    from fastapi.testclient import TestClient
+    from career_agent.api import create_app
+
+    client = TestClient(create_app(tmp_path))
+    stale = store.get(SCOPE, 'recruiter_lookup', '42')
+    payload = {'linkedin_url': linkedin}
+    assert 'Could we connect?' in client.post('/recruiters/42/draft', json={**payload, 'intent': 'connection'}).json()['draft']
+    for url, body in [('draft', {'intent': 'manager'}), ('contact-status', {'status': 'sent'})]:
+        assert client.post('/recruiters/42/' + url, json={**body, 'linkedin_url': OTHER_URL}).status_code == 404
+    path = '/recruiters/42/contact-status'
+    sent = client.post(path, json={**payload, 'status': 'sent'}).json()['contacts'][0]
+    assert sent['outreach_status'] == 'sent' and sent['follow_up_date']
+    assert business_days_after(date(2026, 12, 25)) == '2027-01-01'
+    store.put(SCOPE, 'recruiter_lookup', '42', stale)
+    assert client.get('/recruiters').json()[0]['contacts'][0] == sent
+    replied = client.post(path, json={**payload, 'status': 'replied'}).json()['contacts'][0]
+    assert replied['outreach_status'] == 'replied' and replied['follow_up_date'] is None
+    assert replied['sent_at'] == sent['sent_at']
+
+
+def test_priority_and_specialist_matches(tmp_path):
+    store = connected(tmp_path)
+    for score in [23, 90, 46]:
+        enqueue(store, SCOPE, score, dict(JOB, overall=score))
+    assert RecruiterWorker(store, SCOPE).next_task()['job_id'] == '90'
+    job = dict(JOB, title='Implementation Consultant')
+    assert manager_title(job) == 'Implementation Manager'
+    people = [dict(name='Example', title=title, company=JOB['company'], location='', headline='', linkedin_url=str(i))
+              for i, title in enumerate(['Implementation Manager', 'Sales Recruiter', 'Recruiting Coordinator',
+                                         'Technical Recruiter', 'Director of Implementation Services'])]
+    assert {person['title'] for _, person, _ in rank(job, people)} == {
+        'Implementation Manager', 'Technical Recruiter', 'Director of Implementation Services'}
+
+
+def test_draft_evidence_stays_with_the_job_and_fact():
+    facts = [dict(key=key, value=value, confidence=1, status='active') for key, value in [
+        ('skills.sql', 'SQL'), ('experience.1.company', 'Example'), ('experience.2.company', 'Sample'),
+        ('experience.2.bullet.1', 'Built monthly SQL reporting.')]]
+    job = dict(JOB, description='SQL required.')
+    assert draft_context(job, facts)['evidence'] == 'monthly SQL reporting at Sample'
+    facts[-1]['value'] = 'Used SQL without building weekly SQL reporting.'
+    assert draft_context(job, facts)['evidence'] == ''
+    assert draft_context(JOB, facts)['skill'] == ''
 
 
 @pytest.fixture(autouse=True)

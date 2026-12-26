@@ -51,6 +51,7 @@ test('Gmail switches to Composio only after verifying the new account during onb
   await context.route('https://connect.composio.dev/link/ln_fixture', r =>
     r.fulfill({ contentType: 'text/html', body: '<button>Allow read-only access</button>' }));
   await page.goto('/interview#provider');
+  await page.getByRole('link', {name:'Connections'}).click();
   const gmail = page.getByRole('region', { name: 'Gmail' });
   await gmail.getByRole('button', { name: 'Replace Gmail account' }).click();
   await gmail.getByText('Connection options').click();
@@ -74,7 +75,7 @@ test('Gmail keeps setup hidden until replacement, even without a setup file', as
   await page.route('**/api/settings', r => r.fulfill({ json: {
     ...settingsDefaults, gmail_connected: true, gmail_configured: false,
   } }));
-  await page.goto('/settings');
+  await page.goto('/settings#connections');
   const gmail = page.getByRole('region', { name: 'Gmail' });
   await expect(gmail.getByText('Connected', { exact: true })).toBeVisible();
   const setup = gmail.getByLabel('Choose your Google setup file');

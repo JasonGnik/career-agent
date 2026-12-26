@@ -27,6 +27,7 @@
     "files": [
       "icons/*.png",
       "main.cjs",
+      "preferences.cjs",
       "google.cjs",
       "preload.cjs",
       "runtime.cjs"
