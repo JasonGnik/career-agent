@@ -351,8 +351,13 @@ def _salary(question: str, field: FormField, profile: dict) -> tuple[str, str] |
         return None
     prompt = (r'(?:desired (?:annual )?(?:base )?salary|(?:annual )?(?:base )?(?:salary|compensation) expectations?'
               r'|expected (?:annual )?(?:base )?salary)(?: (?:in ([a-z]{3})|\(([a-z]{3})\)))?')
-    match = re.fullmatch(r'(?:what (?:are|is) your )?' + prompt, question)
-    if not match and field.type in ('text', 'textarea', 'number'):
+    combined = question.endswith(' and notice period')
+    if combined and (not profile.get('notice_period') or field.type not in ('text', 'textarea')
+                     or re.search(r'number only|numeric|digits only', context)):
+        return None
+    subject = question.removesuffix(' and notice period').removesuffix(' for this position')
+    match = re.fullmatch(r'(?:(?:what (?:are|is)|please advise on) your )?' + prompt, subject)
+    if not match and not combined and field.type in ('text', 'textarea', 'number'):
         for hint in (placeholder, description):
             match = re.fullmatch(
                 r'(?:(?:please|kindly) )?(?:(?:enter|provide|specify|indicate) )?(?:your )?' + prompt
@@ -369,7 +374,10 @@ def _salary(question: str, field: FormField, profile: dict) -> tuple[str, str] |
     if units - {currency} or (field.type == 'number' and not units):
         return None
     amount = str(target['amount'])
-    return 'profile.salary_expectation', amount if units else f'{amount} {currency}'
+    value = amount if units else f'{amount} {currency}'
+    if combined:
+        value += f". My notice period is {profile['notice_period']}."
+    return 'profile.salary_expectation', value
 
 
 _OTHER_PERSON = re.compile(
