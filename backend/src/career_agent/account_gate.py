@@ -6,7 +6,6 @@ from importlib.util import find_spec
 import os
 from pathlib import Path
 import re
-import socket
 from urllib.parse import unquote, urljoin, urlsplit
 
 from playwright.sync_api import Error, sync_playwright
@@ -14,7 +13,8 @@ from playwright.sync_api import Error, sync_playwright
 from . import challenge
 from .ats_drafting import Draft
 from .ats_schema import ApplicationForm, FormField, coverage
-from .generic_application import parse_deck_posting, public_address
+from .generic_application import parse_deck_posting
+from .employer_network import employer_proxy
 from .generic_fields import extract_fields, submit_button
 from .signin_pacing import SignInPace
 from .verification_inbox import VerificationInbox
@@ -78,14 +78,6 @@ def local_account(root, posting, email):
 
 
 def protect(context, gate, posting, email):
-    trusted = set() if posting.ats == 'custom' else {posting.host}
-    if posting.ats == 'oracle':
-        trusted.add('static.oracle.com')
-    if posting.ats == 'successfactors':
-        trusted.add(gate.TENANTS[posting.host][0])
-        trusted.update({'performancemanager.successfactors.eu', 'performancemanager4.successfactors.com',
-                        'rmkcdn.successfactors.com'})
-
     def route_request(route):
         request = route.request
         try:
@@ -94,11 +86,6 @@ def protect(context, gate, posting, email):
                     re.search(r'/(submit|finalize|completesubmission)|[?&](action=)?(submit|finalize)',
                               unquote(request.url), re.I)):
                 return route.abort()
-            if url.hostname not in trusted:
-                records = socket.getaddrinfo(url.hostname, 443, type=socket.SOCK_STREAM)
-                if not records or not all(public_address(record[4][0]) for record in records):
-                    return route.abort()
-                trusted.add(url.hostname)
             widget = (request.method == 'POST' and url.hostname in (posting.host, 'challenges.cloudflare.com')
                       and url.path.startswith('/cdn-cgi/challenge-platform/') and not request.is_navigation_request())
             if request.method in ('GET', 'HEAD', 'OPTIONS'):
@@ -341,8 +328,8 @@ def run(store, scope, card, form, shot, event, *, account_for=local_account, mai
     flow.inbox = VerificationInbox(mail or root, event=event)
     result = dict(status='needs_manual', submit_clicked=False, readback=flow.rows, authorized_submit=False,
                   reason='The employer did not open the expected application step.')
-    with sync_playwright() as pw, pw.chromium.launch(headless=not challenge.desktop_browser()) as browser:
-        ctx = browser.new_context(service_workers='block', accept_downloads=False)
+    with employer_proxy() as proxy, sync_playwright() as pw, pw.chromium.launch(headless=not challenge.desktop_browser()) as browser:
+        ctx = browser.new_context(service_workers='block', accept_downloads=False, proxy=proxy)
         protect(ctx, gate, posting, email)
         page = flow.page = ctx.new_page()
         page.set_default_timeout(8000)

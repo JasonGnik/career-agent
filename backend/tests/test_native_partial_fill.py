@@ -20,7 +20,7 @@ def test_partial_apply_verifies_supplied_fields_and_returns_unanswered_choice(st
     assert card['missing'] == [[AUTH.id]]
     form = ApplicationForm.model_validate(card['form'])
 
-    def open_browser(pw, *, live):
+    def open_browser(pw, *, live, proxy=None):
         assert not live
         browser = pw.chromium.launch(headless=True)
         context = browser.new_context(service_workers='block')

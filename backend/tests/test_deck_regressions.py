@@ -35,7 +35,7 @@ def test_redirected_greenhouse_board_uses_its_embedded_form(tmp_path, monkeypatc
     assert [(field.id, field.required) for field in form.fields] == [('email', True), ('start', True)]
     persisted = ApplicationForm.model_validate_json(form.model_dump_json())
 
-    def open_browser(pw, *, live):
+    def open_browser(pw, *, live, proxy=None):
         assert not live
         browser = pw.chromium.launch(headless=True)
         context = browser.new_context(service_workers='block')
@@ -322,7 +322,7 @@ def test_embedded_greenhouse_reaches_its_own_submit_control(tmp_path, monkeypatc
         <form id="application-form"><input id="first" required>
         <button type="submit">Submit application</button></form>"""
 
-    def open_browser(pw, *, live):
+    def open_browser(pw, *, live, proxy=None):
         assert live
         browser = pw.chromium.launch(headless=True)
         context = browser.new_context(service_workers='block')

@@ -43,8 +43,6 @@ def employer(monkeypatch, tmp_path):
         return browser, context
 
     monkeypatch.setattr(deck_browser, 'open_browser', open_browser)
-    monkeypatch.setattr(generic_application.socket, 'getaddrinfo',
-                        lambda *a, **kw: [(None, None, None, None, ('8.8.8.8', 443))])
     resume = tmp_path / 'resume.pdf'
     resume.write_bytes(b'%PDF-1.4 synthetic resume')
     state['resume'] = resume

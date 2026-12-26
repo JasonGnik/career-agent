@@ -2,6 +2,7 @@
 import hashlib
 import os
 import re
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -18,6 +19,7 @@ from .application_submission import confirmation, verification_required
 from .verification_inbox import VerificationInbox
 from .ats_filler import SUBMIT_GUARD, equivalent, fill_fields, has_invalid_controls, prepare_route, readback
 from .ats_schema import ASHBY, GREENHOUSE, LEVER, required_groups, uses_dom
+from .employer_network import employer_proxy
 from .deck_writing import letter_pdf
 from .submission_mode import submit_enabled
 
@@ -66,7 +68,7 @@ def profile_dir():
     return Path(root) / 'browser-profile' if root and os.getenv('CAREER_BROWSER_PROFILE', '1') != '0' else None
 
 
-def open_browser(pw, *, live):
+def open_browser(pw, *, live, proxy=None):
     """Dry runs: a fresh throwaway browser. Approved live runs: a full Chromium (not the stripped
     headless shell), headed when a display is configured, with a persistent profile so the
     employer's own reCAPTCHA sees an ordinary returning browser. No fingerprint masking."""
@@ -76,11 +78,11 @@ def open_browser(pw, *, live):
     folder = profile_dir()
     if folder:
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-        context = pw.chromium.launch_persistent_context(str(folder), channel='chromium', headless=not mode['headed'],
+        context = pw.chromium.launch_persistent_context(str(folder), proxy=proxy, channel='chromium', headless=not mode['headed'],
                                                          service_workers='block', viewport={'width': 1280, 'height': 900})
         return None, context
     browser = pw.chromium.launch(channel='chromium', headless=not mode['headed'])
-    return browser, browser.new_context(service_workers='block')
+    return browser, browser.new_context(service_workers='block', proxy=proxy)
 
 
 def dry_run_placeholder_files():
@@ -283,7 +285,8 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
     browser_url = form.browser_url
     uploads = {f.id for f in form.fields if f.file_upload and draft.answers[f.id].value}
     placeholders = dry_run_placeholder_files()
-    with TemporaryDirectory(dir=screenshot.parent) as folder, sync_playwright() as pw:
+    network = nullcontext() if urlsplit(browser_url).hostname == '127.0.0.1' else employer_proxy()
+    with TemporaryDirectory(dir=screenshot.parent) as folder, sync_playwright() as pw, network as proxy:
         if not can_submit:
             fixture_letter = (offline and placeholders and urlsplit(browser_url).hostname == '127.0.0.1'
                               and 'cover_letter' in files and any(draft.answers[key].source == 'letter preference'
@@ -294,9 +297,9 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                 files['cover_letter'] = originals['cover_letter']
                 hashes['cover_letter'] = approved['cover_letter']
         result['attachment_mode'] = 'original' if can_submit else ('placeholder' if placeholders else 'skipped')
-        browser, context = open_browser(pw, live=can_submit)
+        browser, context = open_browser(pw, live=can_submit, proxy=proxy)
         if context is None:
-            context = browser.new_context(service_workers='block')
+            context = browser.new_context(service_workers='block', proxy=proxy)
         result['browser'] = browser_mode(live=can_submit)
         try:
             page = context.pages[0] if context.pages else context.new_page()

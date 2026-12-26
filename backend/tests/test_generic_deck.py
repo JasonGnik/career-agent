@@ -42,8 +42,6 @@ def employer(monkeypatch):
         return browser, context
 
     monkeypatch.setattr(deck_browser, 'open_browser', open_browser)
-    monkeypatch.setattr('career_agent.generic_application.socket.getaddrinfo',
-                        lambda *a, **kw: [(None, None, None, None, ('8.8.8.8', 443))])
     return state
 
 

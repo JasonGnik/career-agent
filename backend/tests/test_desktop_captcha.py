@@ -28,8 +28,8 @@ def test_submit_challenge(tmp_path, monkeypatch, simulate_submit, action):
     events = []
     pages = []
 
-    def open_browser(pw, *, live):
-        browser, context = launch(pw, live=live)
+    def open_browser(pw, *, live, proxy=None):
+        browser, context = launch(pw, live=live, proxy=proxy)
         pages.extend(context.pages)
         context.add_init_script("""document.addEventListener('submit', e => {
             e.preventDefault();
