@@ -29,6 +29,7 @@ class Tenant:
     def __init__(self, directory, sockets):
         self.data = directory / 'data'
         self.workspace = Workspace(directory, sockets)
+        self.desktop = sockets is None
         self.lock = asyncio.Lock()
         self.saved = None
         self.warning = False
@@ -59,12 +60,14 @@ class Tenant:
                 pass
         return tuple(version)
 
-    async def checkpoint(self, cloud, session):
+    async def checkpoint(self, cloud, session, passphrase=None):
         async with self.lock:
+            if self.desktop and not (passphrase or session.backup):
+                return
             version = self.revision()
-            if version and self.saved != version:
+            if version and (passphrase or self.saved != version):
                 self.warning = True
-                await cloud.save(session.owner, session.bearer, self.data)
+                await cloud.save(session, self.data, passphrase)
                 self.saved = version
             self.warning = False
 
@@ -162,6 +165,8 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
         needs_profile = not (tenant.data / 'application.db').is_file()
         result = {'name': session.email, 'binding': session.binding, 'needs_profile': needs_profile,
                   'checkpoint_pending': tenant.warning}
+        if desktop:
+            result.update(backup_locked=session.backup_locked, backup_enabled=bool(session.backup))
         if desktop and needs_profile:
             result['local_accounts'] = legacy_accounts(legacy)
         return result
@@ -199,8 +204,34 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
             except (HTTPException, httpx.HTTPError):
                 logger.warning('Remote sign-out unavailable. Local session revoked.')
             return {'checkpoint_pending': tenant.warning} if desktop else {}
-        if desktop and action in ('start', 'backup'):
-            return await workspace('start' if action == 'start' else 'save', request)
+        if desktop and action == 'start':
+            return await workspace('start', request)
+        if desktop and action in ('backup', 'restore'):
+            login = current(request)
+            tenant = tenants[login.owner]
+            try:
+                body = await request.json()
+            except ValueError:
+                body = {}
+            phrase = body.get('passphrase') if isinstance(body, dict) else None
+            if not isinstance(phrase, str) or not 16 <= len(phrase.strip()) <= 256:
+                raise HTTPException(400, 'Use a separate backup passphrase of 16–256 characters.')
+            try:
+                if action == 'backup':
+                    if login.backup_locked or not (tenant.data / 'application.db').exists():
+                        raise HTTPException(409, 'Restore your backup first.')
+                    await tenant.checkpoint(cloud, login, phrase)
+                else:
+                    async with tenant.lock:
+                        if not login.backup_locked or (tenant.data / 'application.db').exists():
+                            raise HTTPException(409, 'Restore requires an empty workspace.')
+                        if not await cloud.recover(login.owner, login.bearer, tenant.data, phrase):
+                            raise HTTPException(409, 'Backup changed. Sign in again.')
+                        login.backup_locked = False
+                        await tenant.workspace.start(worker)
+            except (ValueError, KeyError, TypeError, BadZipFile, sqlite3.Error, OSError):
+                raise HTTPException(409, 'Check your backup passphrase and try again. If a search is running, wait until it finishes.') from None
+            return status(login)
         actions = ('login', 'register', 'google', 'migrate', 'forgot', 'reset') if desktop else ('login', 'register')
         if action not in actions or request.headers.get('content-type') != 'application/json':
             raise HTTPException(400, 'Invalid account request.')
@@ -213,6 +244,8 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
         if action == 'migrate':
             login = current(request)
             tenant = tenants[login.owner]
+            if login.backup_locked:
+                raise HTTPException(409, 'Restore your backup first.')
             async with tenant.lock:
                 try:
                     await asyncio.to_thread(migrate, legacy, body.get('name'), body.get('password'), tenant.data)
@@ -244,7 +277,11 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
                 ready = await cloud.recover(owner, session.bearer, tenant.data)
             except (ValueError, KeyError, TypeError, AttributeError, BadZipFile, sqlite3.Error, OSError):
                 raise HTTPException(409, 'Could not verify your profile backup. Check for an update and retry.') from None
-            if desktop and not ready and not legacy_accounts(legacy):
+            if ready is None:
+                if not desktop:
+                    raise HTTPException(409, 'Use the desktop app to restore your encrypted backup.')
+                session.backup_locked = True
+            if desktop and ready is False and not legacy_accounts(legacy):
                 await asyncio.to_thread(Store, tenant.data)
                 ready = True
             if desktop and ready:
@@ -260,6 +297,8 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
     async def workspace(action: str, request: Request):
         login = current(request)
         tenant = tenants[login.owner]
+        if login.backup_locked:
+            raise HTTPException(409, 'Restore your backup first.')
         if action == 'start':
             async with tenant.lock:
                 if not (tenant.data / 'application.db').exists():
@@ -268,6 +307,8 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
                     await tenant.workspace.start(worker)
             return status(login)
         if action == 'save':
+            if desktop and not login.backup:
+                raise HTTPException(409, 'Choose a backup passphrase first.')
             try:
                 await tenant.checkpoint(cloud, login)
             except ValueError as error:
