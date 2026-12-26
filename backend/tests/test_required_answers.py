@@ -8,6 +8,17 @@ def field(label, kind='text', **kwargs):
     return FormField(id=label, name=label, label=label, type=kind, raw_type=kind, required=True, **kwargs)
 
 
+def test_location_picker_uses_full_residence_only_for_applicant_location():
+    from career_agent.review_drafts import required_draft
+
+    profile = {'location': 'Boston, MA, United States'}
+    evidence = {'interview': {'degree.held': 'bachelor'}}
+    home = field('Location', 'location', description='Provide your country/state of tax residency.')
+    answer = required_draft(home, profile, evidence)
+    assert answer.value == profile['location'] and answer.needs_review
+    assert required_draft(field('Preferred work location', 'location'), profile, evidence) is None
+
+
 def test_drafts_one_form_for_review_with_resume_and_posting_context():
     fields = [field('School'), field('Tools', 'multi_select', options=[
         dict(value='1', label='SQL'), dict(value='2', label='Python')]),
@@ -67,3 +78,16 @@ def test_greenhouse_text_fits_without_cutting_off_a_sentence():
     answers = draft_required(propose, [short, essay], {}, {}, {}, date.today())
     assert answers[short.id].value == first
     assert answers[essay.id].value == long
+
+
+def test_profile_presence_questions_use_saved_links_without_exposing_urls():
+    question = field('Do you have a LinkedIn profile?', 'boolean')
+
+    def propose(step, context):
+        assert context['saved_links'] == ['linkedin_url']
+        assert 'example.invalid' not in str(context)
+        return dict(answers=[dict(field_id=question.id, answer='Yes', ask='')])
+
+    profile = dict(linkedin_url='https://example.invalid/profile', github_url='')
+    answer = draft_required(propose, [question], {}, profile, {}, date.today())[question.id]
+    assert answer.value == 'Yes' and answer.needs_review

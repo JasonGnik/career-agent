@@ -41,11 +41,10 @@ Select the closest truthful broad option based on the applicant's work if no exa
 Rate market data experience low. Use N/A for inapplicable follow-ups.
 Write short first-person essays in everyday language tied to the specific work in the posting.
 Follow the exact format and sentence or word limits. Answer every part of the question.
-Never mention the resume, profile, supplied information or lack of documentation in an answer.
-Give a concrete example from the applicant's work. If the requested experience is missing, describe
-the closest real example and explain what you would do, clearly distinguishing plans from past work.
-Never invent experience, initiative, ownership, credentials, dates or results. A task you did is not
-evidence you chose it yourself. Claim self-direction only if explicitly documented.
+Never discuss source materials or missing documentation. Give the closest real example.
+Only claim documented experience, initiative, ownership, credentials, dates, steps and results.
+Do not invent process details, even plausible troubleshooting steps. For missing experience,
+describe specific steps as hypothetical ("I would..."). Never assume a project was self-directed.
 Use exactly one offered label for a single choice and newline-separated labels for multiple choices.
 For booleans use Yes or No, for dates YYYY-MM-DD, for numbers digits with optional decimal.
 Stay within max_characters. Return the best draft even when unsure, with ask empty.
@@ -61,10 +60,11 @@ def draft_required(call, fields, job, profile, evidence, today) -> dict[str, Ans
     interview = evidence.get('interview', {})
     keys = ('first_name', 'last_name', 'full_name', 'location', 'city', 'state', 'country', 'current_company', 'current_title',
             'work_countries', 'work_authorization', 'visa_sponsorship', 'willing_to_relocate', 'answer_preferences',
-            'salary_expectation', 'start_date', 'notice_period')
+            'salary_expectation', 'start_date', 'notice_period', 'has_restrictive_agreement')
     topics = {category(f) for f in fields}
     context = dict(today=today.isoformat(), questions=questions, interview=interview,
                    current_student=profile.get('answers', {}).get('Are you currently a student?'),
+                   saved_links=[k for k in ('linkedin_url', 'github_url', 'portfolio_url', 'website') if profile.get(k)],
                    profile={k: profile[k] for k in keys if k in profile},
                    disclosures={k: v for k, v in evidence.get('disclosures', {}).items() if k in topics},
                    resume={r['key']: r['value'] for k in ('rule_rows', 'certifications') for r in evidence.get(k, [])},

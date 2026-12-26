@@ -3,7 +3,7 @@ import re
 
 from .answer_rules import unique_option
 from .application_judgment import eligibility_question, normalize
-from .ats_drafting import Answer, _choice, outside_applicant_section
+from .ats_drafting import Answer, _choice, outside_applicant_section, profile_label
 from .ats_consent import biometric, human_only
 from .deck_age import age_requirement
 from .deck_profile_answers import education_month, education_records, evidence_rows, graduation_date
@@ -188,6 +188,8 @@ def required_draft(field, profile, evidence) -> Answer | None:
             or human_only(field) and len(field.options) != 1):
         return None
     question = normalize(field.label).rstrip('?.: *')
+    if field.type == 'location' and not field.options and profile_label(question) == 'location' and profile.get('location'):
+        return draft(profile['location'], 'Check that your current residence is the location requested.')
     rows = evidence.get('rule_rows', [])
     graduate = interview.get('degree.held') in ('bachelor', 'master', 'doctorate')
 
