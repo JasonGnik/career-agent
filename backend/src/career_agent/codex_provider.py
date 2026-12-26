@@ -81,6 +81,7 @@ def claude_signed_in(executable, **options):
 class SubscriptionProvider:
     name: str
     billing: str
+    reasoning_effort = None
 
     def __init__(self, store, scope, run_id, *, model_key='CAREER_OPPORTUNITY_MODEL', model=None):
         self.store, self.scope, self.run_id = store, scope, run_id
@@ -133,8 +134,8 @@ class SubscriptionProvider:
         call_id = ident()
         meta = dict(call_id=call_id, parent_tool_call_id=getattr(self, 'parent_tool_call_id', None),
                     stage=stage or 'reasoning', model=self.model, provider=self.name, billing=self.billing)
-        if job_id := getattr(self, 'application_job_id', None):
-            meta.update(application_job_id=job_id, application_stage=self.application_stage)
+        if self.reasoning_effort:
+            meta['reasoning_effort'] = self.reasoning_effort
         started = time.monotonic()
         with TemporaryDirectory(prefix=f'career-{self.name}-') as workdir:
             options = dict(cwd=workdir, env=self.env, text=True)
@@ -145,11 +146,21 @@ class SubscriptionProvider:
             if not authenticated:
                 raise ValueError(CLI_SETUP[self.name][1])
             self.check_configuration()
-            if (self.store.get_run(self.scope, self.run_id) or {}).get('cleared_at'):
+            run = self.store.get_run(self.scope, self.run_id) or {}
+            if run.get('cleared_at'):
                 raise BudgetStop('Run cleared')
+            if job_id := getattr(self, 'application_job_id', None):
+                meta.update(application_job_id=job_id, application_stage=self.application_stage)
+            elif run.get('finder_id'):
+                meta['application_job_id'] = f"finder-{run['finder_id']}"
+            elif job_id := run.get('application_id') or (run.get('job') or {}).get('id'):
+                meta['application_job_id'] = job_id
+            if not stage and run.get('stage'):
+                meta['stage'] = run['stage']
+            usage = dict(model=self.model) if self.name == 'codex' else {}
             self.store.event(self.scope, self.run_id, 'model_request', {**meta, 'tools': names})
             try:
-                reply, usage, meta['model'] = self.invoke(prompt, schema, options, stage)
+                reply = self.invoke(prompt, schema, options, usage)
                 tool, content = reply['tool'], reply['content']
                 if tool not in choices or not isinstance(content, str):
                     raise ValueError()
@@ -167,6 +178,16 @@ class SubscriptionProvider:
             except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
                 self.store.event(self.scope, self.run_id, 'request_error', {**meta, 'error_type': type(exc).__name__})
                 raise RuntimeError(f'{self.model} could not return a valid response. Check CLI setup and plan limits.') from None
+            finally:
+                tokens = {k: usage[k] for k in REPLY_TOKENS if k in usage}
+                if usage:
+                    meta['model'] = usage['model']
+                    if 'reasoning_effort' in usage:
+                        meta['reasoning_effort'] = usage['reasoning_effort']
+                    self.store.event(self.scope, self.run_id, 'usage', {
+                        **meta, **usage, 'latency_ms': round((time.monotonic() - started) * 1000),
+                        'pricing_basis': f'{self.name} subscription' + ('' if tokens else ' (token usage unavailable)'),
+                    })
         stop_reason = 'tool_use' if tool else 'end_turn'
         if (stage or '').startswith('finder_judge/'):
             from .finder.model import judge_response_trace
@@ -176,57 +197,77 @@ class SubscriptionProvider:
         else:
             response_trace = {'blocks': blocks}
         self.store.event(self.scope, self.run_id, 'model_response', {**meta, **response_trace, 'stop_reason': stop_reason})
-        if not isinstance(usage, dict):
-            usage = {}
-        tokens = {k: usage[k] for k in ('input_tokens', 'output_tokens', 'cache_creation_input_tokens',
-                                         'cache_read_input_tokens') if type(usage.get(k)) is int and usage[k] >= 0}
-        cached = usage.get('cached_input_tokens')
-        if type(cached) is int and 0 <= cached <= tokens.get('input_tokens', 0):
-            meta['cached_input_tokens'] = cached
-        self.store.event(self.scope, self.run_id, 'usage', {**meta, **tokens,
-                         'pricing_basis': f'{self.name} subscription' + ('' if tokens else ' (token usage unavailable)'),
-                         'latency_ms': round((time.monotonic() - started) * 1000)})
         return ModelReply(blocks, stop_reason=stop_reason, call_id=call_id, **tokens)
+
+
+REPLY_TOKENS = ('input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens')
+
+
+def codex_usage(stdout):
+    usage = {}
+    failed = False
+    for line in (stdout or '').splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict) or event.get('type') not in (
+                'thread.started', 'turn.started', 'turn.completed', 'turn.failed'):
+            continue
+        failed = failed or event['type'] == 'turn.failed'
+        counts = event.get('usage')
+        if not isinstance(counts, dict):
+            counts = {}
+        model = event.get('model') or counts.get('model')
+        if isinstance(model, str) and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}', model):
+            usage['model'] = model
+        effort = event.get('reasoning_effort') or counts.get('reasoning_effort')
+        if effort in ('none', 'minimal', 'low', 'medium', 'high', 'xhigh'):
+            usage['reasoning_effort'] = effort
+        if event['type'] not in ('turn.completed', 'turn.failed'):
+            continue
+        for key in ('input_tokens', 'cached_input_tokens', 'output_tokens', 'reasoning_output_tokens'):
+            value = counts.get(key)
+            if type(value) is not int or value < 0:
+                continue
+            if key == 'cached_input_tokens' and value > usage.get('input_tokens', 0):
+                continue
+            usage[key] = usage.get(key, 0) + value
+    return usage, failed
 
 
 class CodexProvider(SubscriptionProvider):
     name = 'codex'
     billing = 'chatgpt_subscription'
+    reasoning_effort = 'medium'
 
     login = staticmethod(signed_in)
 
-    def invoke(self, prompt, schema, options, stage):
+    def invoke(self, prompt, schema, options, usage):
         workdir = options['cwd']
         schema_path = Path(workdir) / 'schema.json'
         output = Path(workdir) / 'reply.json'
         schema_path.write_text(json.dumps(schema), encoding='utf-8')
-        form_fill = stage in ('application_navigation', 'application_answer_judgment', 'form_fill')
-        effort = ['-c', 'model_reasoning_effort="low"'] if form_fill else []
-        result = subprocess.run([
-                self.executable, 'exec', '--json', '--ignore-user-config', '--ignore-rules',
-                '-m', self.model, *effort,
-                '--sandbox', 'read-only', '--ephemeral', '--skip-git-repo-check',
-                '-c', 'approval_policy="never"', '-c', 'forced_login_method="chatgpt"',
-                '-c', 'cli_auth_credentials_store="auto"',
-                '-c', 'web_search="disabled"', '--disable', 'shell_tool', '--disable', 'shell_snapshot',
-                '--disable', 'hooks', '--disable', 'plugins', '--disable', 'multi_agent_v2',
-                '--output-schema', str(schema_path), '-o', str(output), '-',
-            ], input=prompt, capture_output=True, timeout=120, **options)
-        usage = {}
-        for line in (result.stdout or '').splitlines():
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(event, dict):
-                continue
-            if event.get('type') == 'turn.completed':
-                usage = event.get('usage') or {}
-            elif event.get('type') == 'turn.failed':
-                cli_failure(line + '\n' + (result.stderr or ''))
-        if result.returncode or not output.exists():
+        command = [
+            self.executable, 'exec', '--json', '--ignore-user-config', '--ignore-rules',
+            '-m', self.model, '-c', f'model_reasoning_effort="{self.reasoning_effort}"',
+            '--sandbox', 'read-only', '--ephemeral', '--skip-git-repo-check',
+            '-c', 'approval_policy="never"', '-c', 'forced_login_method="chatgpt"',
+            '-c', 'cli_auth_credentials_store="auto"',
+            '-c', 'web_search="disabled"', '--disable', 'shell_tool', '--disable', 'shell_snapshot',
+            '--disable', 'hooks', '--disable', 'plugins', '--disable', 'multi_agent_v2',
+            '--output-schema', str(schema_path), '-o', str(output), '-',
+        ]
+        try:
+            result = subprocess.run(command, input=prompt, capture_output=True, timeout=120, **options)
+        except subprocess.TimeoutExpired as exc:
+            usage.update(codex_usage(exc.stdout)[0])
+            raise
+        counts, failed = codex_usage(result.stdout)
+        usage.update(counts)
+        if failed or result.returncode or not output.exists():
             cli_failure((result.stderr or '') + '\n' + (result.stdout or ''))
-        return json.loads(output.read_text(encoding='utf-8')), usage, self.model
+        return json.loads(output.read_text(encoding='utf-8'))
 
 
 class ClaudeProvider(SubscriptionProvider):
@@ -235,7 +276,7 @@ class ClaudeProvider(SubscriptionProvider):
 
     login = staticmethod(claude_signed_in)
 
-    def invoke(self, prompt, schema, options, stage):
+    def invoke(self, prompt, schema, options, usage):
         result = subprocess.run([
             self.executable, '-p', '--tools', '', '--strict-mcp-config', '--disallowedTools', 'mcp__*',
             '--setting-sources', '',
@@ -248,4 +289,8 @@ class ClaudeProvider(SubscriptionProvider):
             cli_failure(result.stdout)
         models = response.get('modelUsage')
         model = ', '.join(models) if isinstance(models, dict) and models else response.get('model')
-        return response['structured_output'], response.get('usage') or {}, model or 'Unknown'
+        usage['model'] = model or 'Unknown'
+        counts = response.get('usage')
+        if isinstance(counts, dict):
+            usage.update({k: counts[k] for k in REPLY_TOKENS if type(counts.get(k)) is int and counts[k] >= 0})
+        return response['structured_output']

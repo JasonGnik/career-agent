@@ -154,7 +154,7 @@ application's existing harness executes and validates the proposed tool call.
 Tool availability depends on the installed CLI. Each call has coding-agent
 startup overhead and consumes the ChatGPT plan's Codex limits. The trace marks
 subscription usage without a dollar amount. In Settings, open **Models and spending limits**
-to change the Codex model. The default is `gpt-6.3-astra`. Form filling uses low
+to change the Codex model. The default is `gpt-6-luna` with medium
 reasoning effort. Set `CAREER_CODEX_MODEL` to lock the choice. OpenAI recommends API-key
 authentication for programmatic automation.
 [Codex non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode)

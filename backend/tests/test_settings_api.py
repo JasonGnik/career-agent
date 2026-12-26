@@ -223,7 +223,7 @@ def test_codex_detection_authentication_and_switching(client, monkeypatch):
         pass
     state = client.get('/state').json()
     assert state['provider']['model_ready'] and state['runs'][0]['mode'] == 'codex'
-    assert state['model'] == 'gpt-6.3-astra'
+    assert state['model'] == 'gpt-6-luna'
     assert client.patch('/settings', json={'model_provider': 'anthropic', 'anthropic_api_key': 'test'}).status_code == 200
     assert client.get('/state').json()['model'] == 'claude-haiku-5-5'
 
@@ -231,7 +231,7 @@ def test_codex_detection_authentication_and_switching(client, monkeypatch):
 def test_codex_model_persists_and_environment_takes_precedence(client, tmp_path, monkeypatch):
     from career_agent.providers import BudgetStop, create_provider
     monkeypatch.setattr(config.shutil, 'which', lambda _: '/fake/codex')
-    assert client.get('/settings').json()['codex_model'] == 'gpt-6.3-astra'
+    assert client.get('/settings').json()['codex_model'] == 'gpt-6-luna'
     choice = {'model_provider': 'codex', 'codex_model': 'gpt-test-2'}
     assert client.patch('/settings', json=choice).status_code == 200
     assert TestClient(create_app(tmp_path)).get('/settings').json()['codex_model'] == 'gpt-test-2'
