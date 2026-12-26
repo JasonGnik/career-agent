@@ -393,3 +393,24 @@ def test_interview_starts_a_new_followup_cycle(tracker):
     reminder, = client.get('/applications/history').json()['followups']
     assert reminder['sent_at'] is None
     assert reminder['next_action'] == 'Send follow-up'
+
+
+def test_offer_history_only_exposes_posting_pay_and_canonical_source(tracker):
+    store, client = tracker
+    url = 'https://job-boards.greenhouse.io/example/jobs/123'
+    for key, status, route, description in [
+        ('direct', 'offer', 'ats_board_seed', ''),
+        ('indexed', 'offer', 'freehire_search', 'Annual salary range: $90,000–$120,000 per year.'),
+        ('unknown', 'offer', 'freehire_search', ''),
+        ('accepted', 'accepted', 'ats_board_seed', ''),
+    ]:
+        store.put(SCOPE, 'application', key, dict(job_id=key, status=status, job=dict(
+            company='Example', title='Data Analyst', route=route, employer_url=url + '?source=private',
+            salary='USD 85,000–105,000 per year', description=description + ' Private background.')))
+    rows = {r['id']: r['job'] for r in client.get('/applications/history').json()['applications']}
+    assert rows['direct']['salary'] == 'USD 85,000–105,000 per year'
+    assert rows['direct']['url'] == url
+    assert rows['indexed']['salary'] == '$90,000–$120,000 per year'
+    assert rows['unknown']['salary'] is None
+    assert 'salary' not in rows['accepted']
+    assert 'private' not in repr(rows).lower()

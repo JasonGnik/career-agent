@@ -7,6 +7,7 @@ import { CommandBar } from '../shell';
 import type { AppState } from '../types';
 import { trackerRows, type TrackerRow, type TrackerStatus } from './activity';
 import { ReceiptList, ReceiptPanel, type Summary } from './receipts';
+import { OfferReview } from './offers';
 import { TrackerChart } from './chart';
 import { ApplicationFollowups, type Followup } from './followups';
 import { TrackedRecruiters, useRecruiterLookups, type RecruiterControls } from '../recruiters/contacts';
@@ -161,6 +162,7 @@ export default function TrackerPage() {
         </div>
         {notice && <p className="tracker-notice" role="status">{notice}</p>}
         {updateError && <p className="tracker-notice" role="alert">{updateError}</p>}
+        {!error && history && filter === 'Offer' && <OfferReview applications={history.applications} />}
         {!error && !!history?.followups?.length &&
           <ApplicationFollowups items={history.followups} refresh={() => setAttempt(value => value + 1)} />}
         {error ? <div className="tracker-message" role="alert">
