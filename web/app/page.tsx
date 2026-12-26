@@ -1,5 +1,7 @@
 'use client';
 
+import { Today } from './today';
+import './today.css';
 import { LoadState } from './load-state';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -29,7 +31,7 @@ export default function LandingPage() {
   </>;
   const resume = progress?.resume_step;
   const ready = progress?.started && !resume;
-  const quickStart = process.env.NEXT_PUBLIC_CAREER_DESKTOP === '1' && !ready && !resume;
+  const quickStart = !ready && !resume;
   const offerSetup = progress && !progress.started && !resume && settings && settings.live_enabled
     && !settings.read_only && !hasProvider(settings);
   if (setup && settings) {
@@ -54,14 +56,18 @@ export default function LandingPage() {
     <>
       <CommandBar current="Today" />
       <main className="landing">
-        <div className="hero-copy">
-          <h1>{ready ? 'Find your next role.' : review ? 'Your profile is ready to review.' : resume ? 'Continue your interview.' : 'Create your job search profile.'}</h1>
-          <p>{ready ? 'Search using your saved preferences or review jobs you already found.'
-            : review ? 'Check your answers and confirm your profile to use it in your next search.'
+        <div className={ready ? 'today-home' : 'hero-copy'}>
+          {ready ? <Today/> : <>
+          <h1>{review ? 'Your profile is ready to review.' : resume ? 'Continue your interview.' : 'Create your job search profile.'}</h1>
+          <p>{review ? 'Check your answers and confirm your profile to use it in your next search.'
             : resume ? 'Your answers are saved. Continue with the next question.'
             : offerSetup ? 'Connect AI to turn your résumé into a profile and draft applications. You can also start without AI.'
-            : quickStart ? 'Add your résumé, choose a role and set your location to find jobs. You can finish the interview later.'
-              : 'Start with your résumé. I’ll find matching jobs and prepare applications for you to review.'}</p>
+            : 'Add your résumé, choose a role and set your location to find jobs. You can finish the interview later.'}</p>
+          <ol className="setup-steps">
+            <li>{settings && hasProvider(settings) ? 'AI connected' : 'Connect AI for drafts (optional)'}</li>
+            <li>{progress.started ? 'Profile started' : 'Add your résumé and search preferences'}</li>
+            <li>Review your first application</li>
+          </ol></>}
           <div className="hero-actions">
               {offerSetup && <button className="primary-button" onClick={() => setSetup(true)}>Connect an AI provider <ArrowRight size={17}/></button>}
               {quickStart && <Link className={offerSetup ? 'queue-link' : 'primary-button'} href="/finder?setup=1">Set up your search <ArrowRight size={17}/></Link>}
