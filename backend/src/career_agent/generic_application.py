@@ -187,7 +187,7 @@ def survey_application(posting, profile, files, job, rows=(), *, model=None, int
         raise ValueError(result['reason'])
     if not result['fields']:
         raise ValueError(result['reason'] or 'No application questions appeared.')
-    return result['fields']
+    return result['fields'], result['proposals']
 
 
 def _answer(draft, key, raw_id):

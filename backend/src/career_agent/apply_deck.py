@@ -1032,6 +1032,12 @@ def prepare_workday_questions(store, scope, card, form, job, profile, cfg):
     return answers
 
 
+def retain_proposals(answers, proposals):
+    for key, proposal in proposals.items():
+        if not answers[key].get('value'):
+            answers[key] = proposal.model_dump()
+
+
 def prep(store, scope, card, *, reader=read_deck_form, transport=None):
     job = card['job']
     resolved = Backlog(store, scope).resolve(card['finder_id'], transport=transport)
@@ -1102,14 +1108,16 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
     job['ats'] = form.ats
     reconcile_employer(card, form.board)
     profile, files, cfg = load_profile(store, scope, ats=form.ats)
+    walked = {}
     if uses_dom(form.ats) and not account_gate.is_gate(form):
         from .generic_application import survey_application
         from .generic_model import live_model
         candidate = review_profile(store, scope)
-        interview = candidate[2].get('interview') if candidate else {}
-        form = form.model_copy(update={'fields': survey_application(
+        fields, walked = survey_application(
             posting, profile, files, job, profile_facts(store, scope),
-            model=live_model(store, scope, card.get('prep_run_id')), interview=interview)})
+            model=live_model(store, scope, card.get('prep_run_id')),
+            interview=candidate[2].get('interview') if candidate else {})
+        form = form.model_copy(update={'fields': fields})
     facts = profile_summary(store, scope)['facts']
     answers, _ = draft_answers(store, scope, form, job, profile,
                                {k: Path(v).name for k, v in files.items()}, cfg, facts)
@@ -1127,13 +1135,7 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
                      if (answer := values.get(c.get('target'))) and answer['source'] == 'model draft'
                      and answer is card['answers'].get(c['target'])
                      and answer['value'] == c.get('text') and not c.get('review_issue'))
-    from .generic_model import fill_missing, live_model
-    if uses_dom(form.ats) and (model := live_model(store, scope, card.get('prep_run_id'))):
-        from .ats_drafting import Draft
-        drafted = fill_missing(form, Draft(answers={key: Answer.model_validate(value) for key, value in values.items()},
-                                           **coverage(form.fields, {key for key, value in values.items() if value.get('value')})),
-                               profile, **model)
-        values.update({key: answer.model_dump() for key, answer in drafted.answers.items() if answer.source == 'model'})
+    retain_proposals(values, walked)
     blanks = missing(form, values)
     return ('needs_you' if blanks else 'ready'), dict(job=job, form=form.model_dump(), files=files,
         hashes=hashes, citations=citations, missing=blanks, **prepared)

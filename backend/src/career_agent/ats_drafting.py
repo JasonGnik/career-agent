@@ -34,6 +34,13 @@ class Draft(BaseModel):
     field_coverage: float
 
 
+APPLICANT_ALIASES = {
+    'your electronic mail address': ('email', ('text', 'email')),
+    'city where you live': ('city', ('text',)),
+    'available to start': ('start date', ('text', 'date')),
+    'if selected, when would you be available to start working': ('start date', ('text', 'date')),
+}
+
 LABELS = {
     'do you have a linkedin profile? please share below': 'linkedin_url',
     'what is your legal first and last name': 'full_name',
@@ -577,6 +584,11 @@ def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
         return None
     if link := professional_link(field, q, profile):
         return link
+    if alias := APPLICANT_ALIASES.get(q):
+        label, types = alias
+        if field.type not in types or field.description or field.options or outside_applicant_section(field):
+            return None
+        q = label
     key = profile_label(q)
     context = normalize(re.sub('<[^>]*>', ' ', field.description)).rstrip(' .…')
     if context.rstrip('?: ') == q:

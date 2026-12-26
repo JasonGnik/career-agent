@@ -65,7 +65,7 @@ def test_gate_handoff_asks_the_walker_and_returns_drafts(monkeypatch, tmp_path):
     monkeypatch.setattr(flow, 'challenge', lambda: None)
     field = FormField(id='0:generic_0', name='email', label='Email', type='email', raw_type='email', required=True)
     monkeypatch.setattr(generic_walk, 'walk', lambda *args, **kwargs: dict(
-        status='review', reason='Reached the review page. Nothing was sent.', fields=[field], pages=[],
+        status='review', reason='Reached the review page. Nothing was sent.', fields=[field], pages=[], proposals={},
         submit_clicked=False))
     with pytest.raises(account_gate.Handoff, match='Review the drafted answers'):
         flow.handoff_walk()
