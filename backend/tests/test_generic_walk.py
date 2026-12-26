@@ -61,6 +61,31 @@ def walk(employer):
         return generic_walk.walk(page, posting, PROFILE, {'resume': employer['resume']}, JOB)
 
 
+def test_visa_followup_uses_posting_country_and_consistent_interview_evidence(employer):
+    employer['html'] = """<form id=application>
+        <label>Email<input type=email required></label>
+        <label>What is your current visa status? Choose Not Applicable if you do not require sponsorship.
+          <select required><option value="">Choose</option><option value="f">F-1 Student</option>
+          <option value="na">Not applicable</option></select></label>
+        <button type=submit>Submit application</button></form>"""
+    profile = dict(PROFILE, work_authorization={'United States': True}, visa_sponsorship={'United States': False})
+    with generic_application.guarded_page() as page:
+        page.goto(URL, wait_until='domcontentloaded')
+        form = generic_walk._form(parse_deck_posting(URL), page, generic_walk.extract_fields(page))
+        interview = {'work_authorization.status': 'us_citizen'}
+
+        def draft(location, facts=interview):
+            result = generic_walk.draft_page(form, profile, {}, dict(JOB, location=location), [], interview=facts)
+            return result.answers[form.fields[-1].id]
+
+        answer = draft('Chicago, IL')
+        assert answer.value == 'na' and answer.needs_review
+        assert not draft('United States; Canada').value
+        assert not draft('Chicago, IL', {}).value
+        profile['visa_sponsorship']['United States'] = True
+        assert not draft('Chicago, IL').value
+
+
 def test_walker_reaches_review_and_never_submits(employer):
     result = walk(employer)
     assert result['status'] == 'review', result

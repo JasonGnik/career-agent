@@ -6,6 +6,7 @@ from .answer_rules import category, rule_answer
 from .ats_drafting import Answer, Draft, draft_form
 from .ats_schema import ApplicationForm, coverage
 from .ats_skill import load as load_skill, propose as propose_skill
+from .deck_answers import eligibility_country
 from .generic_fields import extract_fields, submit_button
 from .review_drafts import required_draft, review_draft
 
@@ -27,12 +28,13 @@ def draft_page(form, profile, files, job, rows, today=None, model=None, intervie
     today = today or date.today()
     draft = draft_form(form, profile, {role: Path(path).name for role, path in files.items()}, job=job)
     answers = dict(draft.answers)
+    country = eligibility_country(form, job)
     evidence = {'interview': interview or {}, 'rule_rows': rows, 'disclosures': profile.get('eeo', {})}
     for field in form.fields:
         answer = answers[field.id]
         if answer.value or field.file_upload or field.type in ('hidden', 'unsupported', 'file'):
             continue
-        proposal = rule_answer(field, profile, job, rows, today, interview=interview)
+        proposal = rule_answer(field, profile, job, rows, today, country=country, interview=interview)
         if not proposal and not field.survey:
             proposal = review_draft(field, profile, rows, today, category(field),
                                     company=job.get('company', ''))

@@ -493,7 +493,7 @@ def related_experience(title, rows):
 
 def profile_values(flow, fields, values):
     from .apply_deck import review_profile
-    from .deck_answers import salary_answer, us_work_without_sponsorship
+    from .deck_answers import salary_answer, us_visa_followup, us_work_without_sponsorship
 
     candidate = review_profile(flow.store, flow.scope)
     citizen = candidate and candidate[2]['interview'].get('work_authorization.status') == 'us_citizen'
@@ -518,16 +518,13 @@ def profile_values(flow, fields, values):
         text = ' '.join(field.label.casefold().split())
         options = {o.label.casefold(): o.value for o in field.options}
         if citizen and us_work_without_sponsorship(flow.profile):
+            if followup := us_visa_followup(field, text):
+                answer.update(followup.model_dump())
+                continue
             target = ''
-            if re.fullmatch(r'if yes above, is your right to work based solely on your possession of a student visa '
-                            r'or a visa sponsored by a third[- ]party employer\?', text):
-                target = 'no' if 'no' in options else 'no or does not apply'
-            elif (text == 'are you an f1 student who has or will be applying for cpt, opt or stem opt?'
-                  or text.startswith('do you now, or will you in the future, require immigration sponsorship')
-                  or text.startswith('will you now or in the future need sponsorship or assistance')):
+            if (text.startswith('do you now, or will you in the future, require immigration sponsorship')
+                    or text.startswith('will you now or in the future need sponsorship or assistance')):
                 target = 'no'
-            elif text == 'what is your current visa status? choose not applicable if you do not require sponsorship.':
-                target = 'not applicable'
             elif (text == 'do you currently have legal work authorization to work in the united states?'
                   or text.startswith('this role is not eligible for employer-sponsored work authorization now or in the future.')
                   and 'you confirm that you are authorized to work for any employer in the united states indefinitely' in text

@@ -455,6 +455,23 @@ def us_work_without_sponsorship(profile):
 NEEDS_AUTHORIZATION = r'\b(?:need|require) (?:any )?(?:(?:form|type|kind) of )?(?:work )?authori[sz]ation\b'
 
 
+def us_visa_followup(field, question):
+    question = question.rstrip('?.')
+    if re.fullmatch(r'if yes above, is your right to work based solely on your possession of a student visa '
+                    r'or a visa sponsored by a third[- ]party employer', question):
+        labels = {'no', 'no or does not apply'}
+    elif question == 'what is your current visa status? choose not applicable if you do not require sponsorship':
+        labels = {'not applicable'}
+    elif question == 'are you an f1 student who has or will be applying for cpt, opt or stem opt':
+        labels = {'no'}
+    else:
+        return None
+    matches = [o.value for o in field.options if o.value and normalize(o.label) in labels]
+    if len(matches) == 1:
+        return Answer(value=matches[0], source='review draft', needs_review=True,
+                      reason='Based on your US citizenship and work authorization. Check the preceding visa question.')
+
+
 def us_status_labels(question, citizen):
     region = rf'(?:the )?{US}'
     if re.fullmatch(rf'are you (?:legally )?authorized to work in {region}(?:, indefinitely and for any employer,)? '
@@ -550,6 +567,9 @@ def us_work_status(field, q, profile, cfg, country, interview):
             if value := _choice(field, 'I am a U.S. person'):
                 return Answer(value=value, source='eligibility proposal', reason='Check this definition against your US work status.')
     options = us_status_labels(q, citizen) if country == 'United States' else []
+    if (country == 'United States' and citizen and field.type == 'single_select' and us_work_without_sponsorship(profile)
+            and (followup := us_visa_followup(field, q))):
+        return followup
     if q == 'citizenship status' or (country == 'United States' and re.fullmatch(
             rf'(?:what is your current (?:right to work status|{US} work authorization status)|'
             rf'{US} work authorization status)', q)):
