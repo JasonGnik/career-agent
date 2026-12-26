@@ -290,6 +290,18 @@ def required_draft(field, profile, evidence) -> Answer | None:
                 and re.search(r'\b(?:acknowledge|agree|consent|certify|confirm)\b', normalize(field.options[0].label))):
             return pick(field.options[0].label, 'This is the only choice. Read the terms before you agree.')
         return None
+    if (field.options and any('.bullet.' in r['key'] for r in rows)
+            and re.search(r'\b(?:how often do you use .*tools|years of .*start[ -]?up|tools have you used|'
+                          r'professional organizations .*member|(?:licenses|certifications) .*hold)\b', question)
+            and not clean_posting(field.label + ' ' + field.description)[1]):
+        if STARTUP.search(question) and any(STARTUP.search(str(r['value'])) for r in rows):
+            return None
+        topics = terms(question)
+        for option in field.options:
+            topics.update(terms(option.label))
+        if not any(topics & terms(str(r['value'])) for r in rows):
+            return only(r'none(?: of the above)?|not yet',
+                        'I found no match in your résumé. Check for experience or qualifications you haven’t listed.')
     if re.search(r'\b(?:act|sat|gre|gmat|lsat)\b.{0,20}\bscores?\b', question):
         return only(r'(?:i )?(?:did not take|have not taken|not taken|not applicable|n/a).*',
                     'No score is saved. Pick yours if you took this test.')
