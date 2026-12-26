@@ -1,17 +1,15 @@
 """Follow iCIMS job links within the selected tenant and requisition."""
 import re
+from datetime import datetime, timezone
 from time import monotonic
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-from .generic_fields import submit_button
+from .generic_fields import extract_fields, submit_button
+from .candidate_login import allowed_write, authenticate
 
 
 STEP = re.compile(r'/jobs/(\d+)/(?:[^/?#]+/)?(job|login|candidate|profile|application|questions|review)/?')
 ENTRY = re.compile(r'^(?:apply(?: now| for this (?:job|position)(?: online)?)?|continue application)$', re.I)
-
-
-def allowed_write(request, posting):
-    return False
 
 
 def step(url, posting):
@@ -49,20 +47,29 @@ def run(flow):
     page, posting = flow.page, flow.posting
     deadline = monotonic() + 10
     opened = False
+    started = datetime.now(timezone.utc)
+    attempted = set()
     while monotonic() < deadline:
         flow.challenge()
         frame = job_frame(page, posting)
+        current = step(frame.url, posting)
+        if current == 'login' and frame.locator('form[method=post i]:visible').count():
+            authenticate(flow, frame, lambda url: step(url, posting) == 'login', started, attempted)
+            deadline = monotonic() + 10
+            continue
         if frame.locator('input[autocomplete=one-time-code]:visible').count():
             return flow.stop('iCIMS requires an email verification code. Continue in the employer portal.')
         if frame.locator('input[type=password]:visible').count():
             return flow.stop('iCIMS requires a candidate account. Sign in on the employer portal.')
-        current = step(frame.url, posting)
         if current == 'login' and frame.locator('input[type=email]:visible').count():
             return flow.stop('iCIMS requires an email address to start the application.')
+        if ((current in ('application', 'profile', 'questions') and extract_fields(frame))
+                or (current in ('application', 'review', 'job') and submit_button(frame))):
+            if attempted and flow.account.status():
+                flow.account.mark('signed_in')
+            return flow.handoff_walk()
         if current in ('candidate', 'profile', 'questions') and frame.locator('form:visible').count():
             return flow.stop('iCIMS needs another step in the employer portal before final review.')
-        if current in ('application', 'review', 'job') and submit_button(frame):
-            return flow.handoff_walk()
         if current == 'job' and not opened:
             links = frame.get_by_role('link', name=ENTRY).evaluate_all('links => links.map(link => link.href)')
             targets = {url for url in links if url and step(url, posting) in ('login', 'application', 'candidate')}

@@ -27,6 +27,9 @@ MASK = ('input[type=password],input[autocomplete=one-time-code],input[id^="pin-c
 
 
 def adapter(posting):
+    if posting.ats == 'custom':
+        from . import candidate_login
+        return candidate_login if candidate_login.supported(posting) else None
     if posting.ats not in ('icims', 'oracle', 'taleo', 'successfactors'):
         return None
     name = f'{__package__}.gate_{posting.ats}'
@@ -45,11 +48,13 @@ def adapter(posting):
 
 def draft_only():
     from .deck_browser import submit_enabled
-    return os.getenv('CAREER_CANDIDATE_DRAFT_ONLY') == '1' and not submit_enabled()
+    return os.getenv('CAREER_CANDIDATE_DRAFT_ONLY', os.getenv('CAREER_DESKTOP')) == '1' and not submit_enabled()
 
 
-def prepare(posting):
+def prepare(posting, *, login_detected=False):
     from .deck_browser import submit_enabled
+    if posting.ats == 'custom' and not login_detected:
+        return None
     if not (draft_only() or submit_enabled()) or not adapter(posting):
         return None
     notice = ('Apply opens the employer’s candidate portal and may create an account or save a draft. '
@@ -62,7 +67,7 @@ def prepare(posting):
 
 def is_gate(form):
     return bool(form.fields and form.fields[0].id == EMAIL and form.fields[0].control_id == 'account-gate'
-                and form.ats in ('oracle', 'taleo', 'successfactors', 'icims'))
+                and form.ats in ('oracle', 'taleo', 'successfactors', 'icims', 'custom'))
 
 
 @contextmanager
@@ -73,7 +78,7 @@ def local_account(root, posting, email):
 
 
 def protect(context, gate, posting, email):
-    trusted = {posting.host}
+    trusted = set() if posting.ats == 'custom' else {posting.host}
     if posting.ats == 'oracle':
         trusted.add('static.oracle.com')
     if posting.ats == 'successfactors':
@@ -142,6 +147,7 @@ class Wizard:
         self.rows = []
         self.gaps = {}
         self.finished = False
+        self.discovered = {}
 
     def stop(self, reason):
         raise Handoff(reason)
@@ -243,7 +249,7 @@ class Wizard:
         self.finished = True
 
     def handoff_walk(self):
-        """After sign-in, draft every form page onto the card, then fill only approved answers."""
+        """Keep the approved application in the same tab as sign-in."""
         from . import apply_deck as deck
         from .generic_walk import walk
 
@@ -265,6 +271,29 @@ class Wizard:
                 self.stop(result['reason'] or 'No application questions appeared.')
             gate = [field for field in self.form.fields if field.control_id == 'account-gate']
             form = self.form.model_copy(update={'fields': [*gate, *result['fields']]})
+            if self.card.get('accepted_at') and result['status'] == 'review' and result['pages']:
+                from .generic_application import _readback
+                from .generic_walk import card_id
+
+                values = dict(saved)
+                drafted = {}
+                for index, page in enumerate(result['pages']):
+                    for key, answer in page['answers'].items():
+                        drafted[card_id(index, key)] = answer
+                        value = answer.model_dump()
+                        fact = answer.source.removeprefix('profile.interview.')
+                        if answer.source != 'job_answer' and fact not in (interview or {}):
+                            value['needs_review'] = True
+                        values[card_id(index, key)] = value
+                self.discovered = dict(form=form.model_dump(), answers=values)
+                draft = Draft(answers=drafted, **coverage(result['fields'], {k for k, a in drafted.items() if a.value}))
+                self.rows.extend(_readback(form, draft, result, self.hashes))
+                verified = {row['id'] for row in self.rows if row['status'] == 'filled'}
+                if any(f.id not in verified and (f.required or values[f.id]['value'])
+                       for f in result['fields'] if f.type != 'hidden'):
+                    self.stop('Check the highlighted application answers before continuing.')
+                self.finished = True
+                return
             answers, _ = deck.draft_answers(
                 self.store, self.scope, form, self.card['job'], self.profile,
                 {key: path.name for key, path in self.files.items()}, self.cfg,
@@ -289,7 +318,7 @@ class Wizard:
                 self.page.goto(start, wait_until='domcontentloaded')
                 return self.handoff_walk()
             self.stop(result['reason'])
-        self.rows = [row for page in result['pages'] for row in page['readback']]
+        self.rows.extend(row for page in result['pages'] for row in page['readback'])
         self.finished = True
 
 
@@ -331,6 +360,7 @@ def run(store, scope, card, form, shot, event, *, account_for=local_account, mai
         except Error:
             result.update(reason='The employer page failed to load or respond. Check the posting in your browser.')
         finally:
+            result.update(flow.discovered)
             if pace.limited and not flow.finished and '429' not in result['reason']:
                 result['reason'] = 'Employer rate limit (HTTP 429). Wait before retrying sign-in.'
             try:

@@ -120,6 +120,8 @@ def authenticate(page, guard, account, event, *, draft_only=False, inbox=None):
     login_url = None
     state = auth_state(page)
     create_hosts = {host.strip().casefold() for host in os.getenv('CAREER_WORKDAY_CREATE_HOSTS', '').split(',')}
+    if os.getenv('CAREER_DESKTOP') == '1' and 'CAREER_WORKDAY_CREATE_HOSTS' not in os.environ:
+        create_hosts.add(account.host)
     while state not in ('wizard', 'resume'):
         if draft_only:
             page.wait_for_timeout(DRAFT_AUTH_PACING_MS)
@@ -374,7 +376,7 @@ def submit_review(page, guard, rows, text, result, event):
 
 
 def workday_draft_only_enabled():
-    return os.getenv('CAREER_WORKDAY_DRAFT_ONLY') == '1' and not submit_enabled()
+    return os.getenv('CAREER_WORKDAY_DRAFT_ONLY', os.getenv('CAREER_DESKTOP')) == '1' and not submit_enabled()
 
 
 def fill_workday(store, scope, card, form, screenshot, event, await_answer):
