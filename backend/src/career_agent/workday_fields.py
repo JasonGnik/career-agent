@@ -9,7 +9,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from .application_judgment import SOURCE_LABELS, eligibility_question, eligibility_text, normalize, workday_source
 from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement,
-                         hispanic_or_latino_question, human_only,
+                         explicit_choice, hispanic_or_latino_question, human_only, personal_choice,
                          privacy_read_acknowledgement, restrictive_agreement_answer)
 from .ats_drafting import Answer, DECLINE_OPTIONS, Draft, US, _choice, _country_answer
 from .ats_filler import _attr
@@ -1030,6 +1030,8 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
                     continue
             seen[f.id] = f.model_copy(deep=True)
             answer = resolved[f.id]
+            if personal_choice(f) and not explicit_choice(answer.model_dump()):
+                answer = Answer(reason='Choose whether to consent on this application.')
             if f.file_upload and control.count() == 1 and control.get_attribute('data-automation-id') == 'file-upload-item-name':
                 previous = written.get(f.id)
                 filename = observed(control, f)
@@ -1051,6 +1053,8 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
             if f.raw_type == 'prompt' and control.count() and not control.first.is_disabled():
                 def resolve(field):
                     prior = draft.answers[field.id]
+                    if personal_choice(field) and not explicit_choice(prior.model_dump()):
+                        return Answer(reason='Choose whether to consent on this application.')
                     if prior.source == 'job_answer' and prior.reason != 'Required survey decline option.':
                         return prior
                     if field.survey and field.name in DISCLOSURE_KEYS and field.options:
@@ -1086,7 +1090,8 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
         prefilled = not expected and bool(value) and value != 'Select One'
         if f.raw_type == 'checkbox' and value == 'No':
             prefilled = False
-        unverified = prefilled and (normalize(step).startswith('application question') or eligibility_question(f))
+        unverified = prefilled and (normalize(step).startswith('application question') or eligibility_question(f)
+                                    or personal_choice(f))
         if (prefilled and not unverified and not human_only(f) and not f.file_upload
                 and answer.source != 'profile.previous_employers' and isinstance(value, str) and value.strip()):
             expected, matches = value, True
