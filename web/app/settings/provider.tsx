@@ -386,7 +386,7 @@ export function ProviderForm({ settings, onSettings, setup = false }: {
             <input name="codex_model" defaultValue={settings.codex_model} disabled={locked('codex_model')}
               required maxLength={128} pattern="[a-zA-Z0-9][a-zA-Z0-9._\-]*" autoComplete="off" spellCheck={false} />
           </label>
-          <p>Enter a model ID available on your ChatGPT plan. Form filling uses low reasoning effort.</p>
+          <p>Enter a model ID available on your ChatGPT plan. Codex uses medium reasoning effort.</p>
         </>}
         <p>{apiProvider === 'anthropic' ? settings.model : apiProvider ? settings[`${apiProvider}_model`] : 'Your CLI uses your account limits.'}</p>
         <div className="settings-fields">

@@ -567,7 +567,7 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None, co
     if (key == 'residence' and prefs.get(LOCATION) and field.type in ('text', 'textarea')
             and re.search(r'\bare you (?:currently )?local to\b', question) and 'willing to work' in question
             and re.search(r'\b(?:on[ -]?site|office|in[ -]person)\b', question)
-            and profile.get('city')):
+            and profile.get('city') and profile.get('willing_to_relocate') is not False):
         return Answer(value=f"I’m based in {profile['city']} and willing to relocate to work on site.",
                       source='review draft', reason='Check your location and willingness to relocate.')
     if key == 'residence':

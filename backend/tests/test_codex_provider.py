@@ -34,7 +34,7 @@ def test_codex_reply_uses_existing_tool_blocks_and_subscription_trace(config, mo
     monkeypatch.setenv('CAREER_MODEL_PROVIDER', 'codex')
     if override:
         monkeypatch.setenv('CAREER_CODEX_MODEL', override)
-    model = override or 'gpt-6.3-astra'
+    model = override or 'gpt-6-luna'
     monkeypatch.delenv('CAREER_ALLOW_SUBMIT', raising=False)
     monkeypatch.setattr(codex_provider.shutil, 'which', lambda _: '/fake/codex')
 
@@ -43,7 +43,7 @@ def test_codex_reply_uses_existing_tool_blocks_and_subscription_trace(config, mo
             return subprocess.CompletedProcess(command, 0, '', 'Logged in using ChatGPT')
         assert command[1] == 'exec' and '--json' in command
         assert command[command.index('-m') + 1] == model
-        assert ('model_reasoning_effort="low"' in command) == (stage != 'rubric')
+        assert 'model_reasoning_effort="medium"' in command
         assert command[command.index('--sandbox') + 1] == 'read-only'
         assert '--ephemeral' in command and '--ignore-user-config' in command and 'shell_tool' in command
         assert not {'ANTHROPIC_API_KEY', 'OPENAI_API_KEY'} & options['env'].keys()
@@ -51,7 +51,7 @@ def test_codex_reply_uses_existing_tool_blocks_and_subscription_trace(config, mo
         assert schema['properties']['tool']['enum'] == ['judge']
         Path(command[command.index('-o') + 1]).write_text(
             json.dumps({'tool': 'judge', 'content': json.dumps({'score': 4})}))
-        usage = dict(input_tokens=21000, output_tokens=600, cached_input_tokens=9856)
+        usage = dict(input_tokens=21000, output_tokens=600, cached_input_tokens=9856, reasoning_output_tokens=72)
         return subprocess.CompletedProcess(command, 0, json.dumps(dict(type='turn.completed', usage=usage)))
 
     monkeypatch.setattr(codex_provider.subprocess, 'run', run)
@@ -67,6 +67,8 @@ def test_codex_reply_uses_existing_tool_blocks_and_subscription_trace(config, mo
     assert usage['input_tokens'] == reply.input_tokens == 21000
     assert usage['output_tokens'] == reply.output_tokens == 600
     assert usage['cached_input_tokens'] == 9856
+    assert usage['reasoning_output_tokens'] == 72
+    assert usage['reasoning_effort'] == 'medium' and usage['stage'] == stage
     assert usage['model'] == model
     assert 'estimated_usd' not in usage and not submit_enabled()
 
@@ -134,7 +136,10 @@ def test_cli_limit_signals_worker_without_exposing_diagnostics(config, monkeypat
     assert error.value.retry_after == delay
     events = store.events('one', 'run')
     assert 'private-value' not in str(error.value) + json.dumps(events)
-    assert [event['kind'] for event in events] == ['model_request', 'request_error']
+    assert len([e for e in events if e['kind'] == 'request_error']) == 1
+    if provider == 'codex':
+        usage, = [e['payload'] for e in events if e['kind'] == 'usage']
+        assert 'input_tokens' not in usage and 'estimated_usd' not in usage
 
     monkeypatch.setattr(subprocess, 'run', lambda command, **kw: (
         run(command, **kw) if command[-1] == 'status' else subprocess.CompletedProcess(command, 1, '', 'Bad options')))
@@ -162,7 +167,7 @@ def test_codex_rejects_anthropic_search_without_switching(config, monkeypatch, t
     monkeypatch.setattr(codex_provider.shutil, 'which', lambda _: '/fake/codex')
     monkeypatch.setattr(providers, 'AnthropicProvider', lambda *a, **kw: pytest.fail('Switched to Anthropic'))
     store = Store(tmp_path)
-    assert readiness()['model'] == 'gpt-6.3-astra'
+    assert readiness()['model'] == 'gpt-6-luna'
     provider = providers.create_provider(store, 'one', 'run')
     assert isinstance(provider, codex_provider.CodexProvider)
     with pytest.raises(ValueError, match='Server-side search tools require'):
@@ -180,3 +185,43 @@ def test_existing_provider_stops_after_selection_changes(config, monkeypatch, tm
     monkeypatch.setenv('CAREER_MODEL_PROVIDER', replacement)
     with pytest.raises(providers.BudgetStop, match='Model provider changed'):
         provider.generate([], [], 'Offline fixture.')
+
+
+@pytest.mark.parametrize('failure', ['timeout', 'invalid_reply', 'failed_turn'])
+def test_codex_records_only_app_usage_even_on_failure(config, monkeypatch, tmp_path, failure):
+    monkeypatch.setenv('CAREER_MODEL_PROVIDER', 'codex')
+    monkeypatch.setattr(codex_provider.shutil, 'which', lambda _: '/fake/codex')
+
+    def run(command, **options):
+        if command[1:] == ['login', 'status']:
+            return subprocess.CompletedProcess(command, 0, '', 'Logged in using ChatGPT')
+        usage = dict(input_tokens=40, cached_input_tokens=10, output_tokens=20, reasoning_output_tokens=5,
+                     diagnostics='private-value')
+        events = [dict(type='turn.started', model='reported-model', reasoning_effort='high'),
+                  dict(type='turn.completed', usage=usage)]
+        if failure == 'failed_turn':
+            events.append(dict(type='turn.failed', error={'message': 'private-value'}))
+        stdout = '\n'.join(map(json.dumps, events))
+        if failure == 'timeout':
+            raise subprocess.TimeoutExpired(command, 120, output=stdout.encode())
+        Path(command[command.index('-o') + 1]).write_text('invalid')
+        return subprocess.CompletedProcess(command, 0, stdout)
+
+    monkeypatch.setattr(subprocess, 'run', run)
+    store = Store(tmp_path)
+    with store.db() as db:
+        db.execute('INSERT INTO runs VALUES (?,?,?,?,?)',
+                   ('run', 'one', 'running', json.dumps({'finder_id': 42}), datetime.now().isoformat()))
+    provider = providers.create_provider(store, 'one', 'run')
+    with pytest.raises(RuntimeError):
+        provider.generate([], [], 'Draft.', stage='application_navigation')
+    events = store.events('one', 'run')
+    request, = [e['payload'] for e in events if e['kind'] == 'model_request']
+    usage, = [e['payload'] for e in events if e['kind'] == 'usage']
+    assert usage['call_id'] == request['call_id']
+    assert usage['model'] == 'reported-model' and usage['reasoning_effort'] == 'high'
+    assert usage['stage'] == 'application_navigation' and usage['application_job_id'] == 'finder-42'
+    assert usage['input_tokens'] == 40 and usage['cached_input_tokens'] == 10
+    assert usage['output_tokens'] == 20 and usage['reasoning_output_tokens'] == 5
+    assert 'private-value' not in json.dumps(events)
+    assert store.usage('one') == {'actual': 0, 'held': 0}
