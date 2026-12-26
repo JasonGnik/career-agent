@@ -98,7 +98,7 @@ function step(n) {
     if(file) file.addEventListener('change',async()=>{
       const data = new FormData();data.append('file',file.files[0]);
       const response=await write('/wday/cxs/example/attachments',data);
-      if(response.ok && mode==='upload_question') {
+      if(response.ok) {
         values['file-upload-input-ref']=file.files[0].name;
         const name=document.createElement('span'); name.dataset.automationId='file-upload-item-name';
         name.textContent=file.files[0].name;file.replaceWith(name);
@@ -107,7 +107,6 @@ function step(n) {
   }
   if(n>0) button('Back',()=>step(n-1));
   if(n===1) {
-    root.insertAdjacentHTML('beforeend','<p>Successfully uploaded</p>');
     if(mode==='extra_file') root.insertAdjacentHTML('beforeend','<section><h3>Additional documents</h3>'
       +'<div data-automation-id="file-upload-item"><span data-automation-id="file-upload-item-name">other-document.pdf</span></div></section>');
   }
