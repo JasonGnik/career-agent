@@ -112,18 +112,18 @@ export function useRecruiterLookups(trackConnections = false) {
     dialog.current?.showModal();
   }
 
-  function recruiterControls(job: Job) {
+  function recruiterControls(job: Job, quickToggle = true) {
     const lookup = lookups.find(row => row.job_id === lookupId(job.id));
     const count = lookup?.contacts.length ?? 0;
     return <div className="recruiter-controls">
       <button type="button" aria-haspopup="dialog" disabled={busy} onClick={() => findRecruiter(job)}>
         {count ? contactCount(count) : 'Find recruiter'}
       </button>
-      <button type="button" className="recruiter-switch" role="switch" aria-label="Find recruiter"
+      {quickToggle && <button type="button" className="recruiter-switch" role="switch" aria-label="Find recruiter"
         aria-checked={!!lookup?.enabled} disabled={busy || loadState !== 'loaded'} onClick={() => {
           findRecruiter(job);
           void setEnabled(job.id, !lookup?.enabled);
-        }}/>
+        }}/>}
     </div>;
   }
 
@@ -265,21 +265,12 @@ function LookupSummary({ lookup }: { lookup: Lookup }) {
   return count ? contactCount(count) : lookup.message || states[lookup.status];
 }
 
-export function TrackedRecruiters({ lookups, jobs, findRecruiter, busy }: {
-  lookups: Lookup[]; jobs: Job[]; findRecruiter: FindRecruiter; busy: boolean;
+export function TrackedRecruiters({ lookups, findRecruiter, busy }: {
+  lookups: Lookup[]; findRecruiter: FindRecruiter; busy: boolean;
 }) {
-  const [id, setId] = useState('');
-  if (!lookups.length && !jobs.length) return null;
-  const job = jobs.find(item => item.id === id);
+  if (!lookups.length) return null;
   return <section className="tracked-recruiters" aria-labelledby="tracked-recruiters-title">
     <h2 id="tracked-recruiters-title">Recruiter contacts</h2>
-    {!!jobs.length && <div className="recruiter-picker">
-      <select aria-label="Job for recruiter lookup" value={id} onChange={event => setId(event.target.value)}>
-        <option value="">Choose a saved job</option>
-        {jobs.map(item => <option key={item.id} value={item.id}>{item.job.company} · {item.job.title}</option>)}
-      </select>
-      <button type="button" disabled={!job || busy} onClick={() => job && findRecruiter(job)}>Find recruiter</button>
-    </div>}
     {lookups.map(lookup => <details key={lookup.job_id}>
       <summary>
         <span>{lookup.company} · {lookup.job_title}</span>

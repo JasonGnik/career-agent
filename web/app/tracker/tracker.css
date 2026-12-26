@@ -1,149 +1,88 @@
-.tracker-eyebrow {
-  color: var(--color-muted);
-  font: 500 12px/18px var(--font-mono);
-  letter-spacing: .075em;
-  text-transform: uppercase;
-}
-.tracker-sync {
-  margin-left: auto;
-  background: none;
-  border: none;
-  color: var(--color-muted);
-  font: 400 12px/18px var(--font-mono);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.tracker-main {
-  position: relative;
-  min-height: calc(100svh - var(--header-height));
-  max-width: 1440px;
-  margin-inline: auto;
-  padding: 36px var(--gutter) 48px;
-}
-.tracker-main::before {
-  content: '';
-  pointer-events: none;
-  position: absolute;
-  inset: 12px;
-  --tick: linear-gradient(#828282, #828282);
-  background:
-    var(--tick) top left / 14px 1px, var(--tick) top left / 1px 14px,
-    var(--tick) top right / 14px 1px, var(--tick) top right / 1px 14px,
-    var(--tick) bottom left / 14px 1px, var(--tick) bottom left / 1px 14px,
-    var(--tick) bottom right / 14px 1px, var(--tick) bottom right / 1px 14px;
-  background-repeat: no-repeat;
-}
-.tracker-heading, .tracker-chart-heading, .tracker-filters, .tracker-legend {
+.tracker-main { max-width: var(--container-app); margin-inline: auto; padding: 36px var(--gutter) 48px; }
+.tracker-heading, .tracker-toolbar, .tracker-filters, .tracker-import footer {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
 }
-.tracker-heading, .tracker-chart-heading { justify-content: space-between; gap: 16px; }
-.tracker-heading { align-items: flex-end; padding-bottom: 28px; }
-.tracker-chart-heading { align-items: flex-start; }
-.tracker-eyebrow { margin: 0 0 8px; }
-.tracker-heading h1 { font: 500 40px/1.1 var(--font-display); letter-spacing: -.02em; }
-.tracker-legend { list-style: none; padding: 0; margin: 0; }
-.tracker-chip, .tracker-legend li {
-  display: inline-flex;
-  align-items: center;
+.tracker-heading { margin-bottom: 24px; }
+.tracker-heading h1 { margin-right: auto; font: 500 36px/1.15 var(--font-display); letter-spacing: -.03em; }
+.tracker-heading .primary-button, .tracker-import .primary-button { min-height: 36px; padding: 8px 16px; font-size: 14px; }
+.tracker-toolbar { margin: 20px 0; }
+.tracker-toolbar :is(input, select), .tracker-chip {
   border: 1px solid var(--color-border);
-  padding-inline: 12px;
-  min-height: 32px;
-  gap: 8px;
-  font: 500 13px/1 var(--font-body);
-  background: transparent;
-  color: var(--color-muted);
+  min-height: 36px;
+  padding-inline: 10px;
+  font: 400 14px/1.4 var(--font-body);
+  color: var(--color-copy);
 }
-.tracker-applied { --chip: #b8b8b8; }
-.tracker-no-response { --chip: #8e8e8e; }
-.tracker-interview { --chip: #cfcfcf; }
-.tracker-offer { --chip: #f5f5f5; }
-.tracker-rejected { --chip: repeating-linear-gradient(45deg, #bdbdbd 0 2px, #3f3f3f 2px 6px); }
-.tracker-legend .tracker-rejected::before { border: 1px solid #bdbdbd; box-sizing: border-box; }
-.tracker-withdrawn { --chip: #dedede; }
-.tracker-chip:disabled { opacity: .7; }
-.tracker-filters button[aria-pressed="true"] {
-  color: var(--color-bg);
-  background: var(--color-ink);
-  border-color: var(--color-ink);
-}
+.tracker-toolbar input { flex: 1; min-width: 180px; }
+.tracker-toolbar .list-pages { margin-left: auto; }
+.tracker-filters { gap: 4px; margin-right: auto; }
+.tracker-chip { display: inline-flex; align-items: center; gap: 6px; background: transparent; text-decoration: none; }
+.tracker-filters .tracker-chip { border-color: transparent; }
+.tracker-filters button[aria-pressed="true"] { background: var(--color-subtle); color: var(--color-ink); }
+.tracker-chip span { color: var(--color-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .tracker-notice { margin-bottom: 16px; }
-.tracker-chart, .tracker-message {
+.tracker-message, .tracker-import {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  padding: 24px 28px 8px;
-}
-.tracker-message { padding-bottom: 24px; }
-.tracker-chart h2, .tracker-message h2 { margin: 0; font: 500 18px/28px var(--font-display); }
-.tracker-chart p, .tracker-message p {
-  margin: 4px 0 0;
-  color: var(--color-muted);
-  font: 400 14px/20px var(--font-body);
-}
-.tracker-message :is(button, .primary-button) { margin-top: 12px; }
-.tracker-legend li, .tracker-source { font: 500 12px/1 var(--font-mono); letter-spacing: .04em; }
-.tracker-legend li { color: var(--color-ink); }
-.tracker-legend li::before { content: ''; width: 8px; height: 8px; background: var(--chip); }
-.tracker-plot { margin-top: 8px; overflow-x: auto; }
-.tracker-plot svg { display: block; width: 100%; height: min(330px, 30vw); font-weight: 500; }
-
-.tracker-table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 8px; }
-.tracker-table .company-col { width: 18.9%; }
-.tracker-table .date-col { width: 10.175%; }
-.tracker-table .status-col { width: 160px; }
-.tracker-table .source-col { width: 80px; }
-.tracker-table .recruiter-col { width: 160px; }
-.tracker-table .tracker-recruiter { text-align: right; }
-.tracker-recruiter button { min-height: 44px; padding-inline: 10px; font: 500 13px var(--font-body); }
-.tracker-table th, .tracker-table td { text-align: left; padding: 0; overflow-wrap: anywhere; }
-.tracker-table tbody tr { height: 72px; border-bottom: 1px solid var(--color-border); }
-.tracker-table tbody th { font: 500 18px/28px var(--font-display); letter-spacing: -.01em; }
-.tracker-table tbody th, .tracker-table tbody td:not(:last-child) { padding-right: 12px; }
-.tracker-role { color: var(--color-copy); }
-.tracker-date, .tracker-source { color: var(--color-muted); }
-.tracker-date { font: 400 14px/20px var(--font-body); }
-.tracker-table .tracker-source { text-align: right; letter-spacing: .06em; }
-.tracker-source a { color: inherit; text-decoration: none; text-underline-offset: 3px; }
-.tracker-source a:is(:hover, :focus-visible) { text-decoration: underline; }
-.tracker-status .tracker-chip {
-  min-height: 44px;
-  padding: 0;
-  border: none;
-  appearance: none;
-  font: 400 15px/1.4 var(--font-body);
   color: var(--color-ink);
+  padding: 24px;
 }
-.tracker-status select { cursor: pointer; field-sizing: content; }
+.tracker-message h2, .tracker-import h2 { font: 500 22px/28px var(--font-display); }
+.tracker-message p, .tracker-import p { color: var(--color-muted); font-size: 14px; }
+.tracker-message :is(button, .primary-button) { margin-top: 16px; }
+.tracker-import { width: min(440px, 100%); }
+.tracker-import::backdrop { background: rgb(0 0 0 / 72%); }
+.tracker-import form, .tracker-import label { display: grid; gap: 16px; font-size: 14px; }
+.tracker-import label { gap: 6px; min-width: 0; }
+.tracker-import input { min-height: 40px; padding: 8px 10px; background: var(--color-bg); min-width: 0; }
+.tracker-import footer { margin-top: 8px; }
+.tracker-import footer button[type=button] { border: none; padding: 8px 0; color: var(--color-copy); }
+.tracker-import footer button:first-child { margin-right: auto; }
+.tracker-chart { margin: 0; border-block: 1px solid var(--color-border); }
+.tracker-plot svg { display: block; width: 100%; height: min(300px, 30vw); font-weight: 500; }
+.tracker-table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.tracker-table .company-col { width: 21%; }
+.tracker-table .date-col { width: 100px; }
+.tracker-table .status-col { width: 136px; }
+.tracker-table .source-col { width: 84px; }
+.tracker-table .recruiter-col { width: 112px; }
+.tracker-table th, .tracker-table td { text-align: left; padding: 0; overflow-wrap: anywhere; }
+.tracker-table tr > :not(:last-child) { padding-right: 12px; }
+.tracker-table tr > :last-child { text-align: right; }
+.tracker-table tr { height: 60px; border-bottom: 1px solid var(--color-border); }
+.tracker-table thead tr { height: 36px; }
+.tracker-table thead th { font: 500 13px/1.4 var(--font-body); color: var(--color-muted); }
+.tracker-table tbody th { font-weight: 500; }
+.tracker-table .tracker-month th { height: 48px; font-size: 14px; text-align: left; }
+.tracker-role { color: var(--color-copy); font-size: 14px; }
+.tracker-date, .tracker-source { color: var(--color-muted); font-size: 14px; }
+.tracker-source a { color: inherit; }
+.tracker-status .tracker-chip { padding: 0; border: none; color: var(--color-ink); }
+.tracker-status .tracker-applied { color: var(--tracker-applied); }
+.tracker-status select { cursor: pointer; field-sizing: content; max-width: 100%; }
 .tracker-status option { color: var(--color-ink); background: var(--color-surface); }
+.tracker-recruiter button { min-height: 40px; background: none; padding: 0; border: none; font: 500 14px var(--font-body); }
 .tracker-no-results { padding: 24px 0; color: var(--color-muted); }
-
 @media (max-width: 900px) {
-  .tracker-plot svg { height: auto; max-height: 330px; }
+  .tracker-plot svg { height: auto; max-height: 260px; }
+  .tracker-filters { width: 100%; }
 }
-@media (min-width: 701px) and (max-width: 1100px) {
-  .tracker-table .source-col { width: 76px; }
-  .tracker-table .status-col { width: 124px; }
-}
-@media (max-width: 700px) {
-  .tracker-main { padding-top: 32px; }
-  .tracker-sync { order: -1; }
-  .tracker-filters { gap: 4px; width: 100%; }
-  .tracker-filters button { min-height: 44px; padding-inline: 4px; font-size: 12px; flex: auto; justify-content: center; }
-  .tracker-heading h1 { font-size: 36px; line-height: 42px; }
-  .tracker-chart, .tracker-message { padding: 20px; }
-
-  .tracker-table { display: block; }
+@media (max-width: 760px) {
+  .tracker-heading h1 { font-size: 28px; }
+  .tracker-filters button { min-height: 40px; padding-inline: 7px; }
+  .tracker-table, .tracker-table tbody { display: block; }
   .tracker-table colgroup { display: none; }
-  .tracker-table tbody { display: block; }
+  .tracker-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .tracker-table tbody tr {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas: "company status" "role role" "date source" "recruiter recruiter";
     gap: 4px 12px;
     height: auto;
-    padding-block: 14px;
+    padding-block: 12px;
     align-items: center;
   }
   .tracker-table tbody th { grid-area: company; }

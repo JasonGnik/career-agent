@@ -26,7 +26,7 @@ test('home leads new users to the interview and existing users to Finder', async
   await expect(page.locator('.hero-actions .primary-button')).toHaveAttribute('href', '/finder?view=applications');
 });
 
-test('tracker uses confirmed application history only and keeps the chart visible while filtering', async ({ page }) => {
+test('tracker uses confirmed application history only and hides the chart below ten applications', async ({ page }) => {
   let deckRequested = false;
   await page.route('**/api/apply-deck**', route => {
     deckRequested = true;
@@ -46,7 +46,7 @@ test('tracker uses confirmed application history only and keeps the chart visibl
   await expect(rows).toContainText(['Gmail', 'Manual']);
   await expect(page.getByText(/pipeline|preparation spend|dry run|skipped/i)).toHaveCount(0);
   await page.getByRole('button', { name: 'Offer', exact: true }).click();
-  await expect(page.getByRole('img', { name: /Application outcomes/ })).toBeVisible();
+  await expect(page.getByRole('img', { name: /Application outcomes/ })).toHaveCount(0);
   await page.getByRole('button', { name: 'Clear filters' }).click();
   await expect(rows).toHaveCount(2);
   expect(deckRequested).toBe(false);
@@ -118,7 +118,8 @@ test('Tracker switches one job at a time and keeps all contacts visible at the f
   });
   await page.goto('/tracker');
   const row = page.getByRole('row', {name: /Northwind Labs/});
-  const toggle = row.getByRole('switch', {name: 'Find recruiter'});
+  await row.getByRole('button', {name: 'Find recruiter'}).press('Enter');
+  const toggle = page.getByRole('dialog').getByRole('switch', {name: 'Find recruiter'});
   await expect(toggle).toBeEnabled();
   await toggle.press('Space');
   const dialog = page.getByRole('dialog');
@@ -128,16 +129,18 @@ test('Tracker switches one job at a time and keeps all contacts visible at the f
   await expect(dialog.getByText('Unconfirmed', {exact: true})).toHaveCount(7);
   await expect(dialog.getByRole('link')).toHaveCount(10);
   await page.reload();
-  await expect(toggle).toBeChecked();
-  await expect(page.getByRole('row', {name: /Maple Systems/}).getByRole('switch')).not.toBeChecked();
+  await page.getByRole('row', {name: /Maple Systems/}).getByRole('button', {name: 'Find recruiter'}).click();
+  await expect(toggle).not.toBeChecked();
+  await page.keyboard.press('Escape');
   await row.getByRole('button', {name: '10 contacts'}).click();
+  await expect(toggle).toBeChecked();
   await expect(dialog.getByText('Contact 10')).toBeVisible();
   expect(changes).toEqual([true]);
   await dialog.getByRole('switch').click();
   await expect(dialog.getByRole('switch')).not.toBeChecked();
   await expect(dialog.getByRole('link')).toHaveCount(10);
   await page.reload();
-  await expect(row.getByRole('button', {name: '10 contacts'})).toBeVisible();
+  await row.getByRole('button', {name: '10 contacts'}).click();
   await expect(toggle).not.toBeChecked();
   expect(changes).toEqual([true, false]);
   expect(writes).toEqual([]);

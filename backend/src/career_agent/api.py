@@ -26,6 +26,7 @@ from .research_models import known_employer
 from .registry import catalog, inspect_agent
 from .costs import costs_router
 from .store import Store
+from .tracker_import import HistoryImport, import_history
 from .tracing import redact
 from .profile_facts import (MEDIA_TYPES, candidate_profile, edit_fact, import_document,
                             profile_facts, record_answer, record_onboarding_answer, refresh_imports)
@@ -132,6 +133,13 @@ def create_app(data_dir=None):
     @app.get("/health")
     def health():
         return {"status": "ok", "mode": "local-only"}
+
+    @app.post("/applications/import")
+    def import_applications(body: HistoryImport):
+        try:
+            return import_history(store, LOCAL_SCOPE, body)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @app.get("/applications/history")
     def history():

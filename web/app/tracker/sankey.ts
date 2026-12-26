@@ -3,13 +3,13 @@ import type { TrackerRow, TrackerStatus } from './activity';
 const stage = {
   applied: { label: 'Applied', color: '#f5f5f5', band: '#ececec' },
   recent: { label: 'Recently applied', color: '#b8b8b8', band: '#939393' },
-  pending: { label: 'No response', color: '#8e8e8e', band: '#6a6a6a' },
+  pending: { label: 'No reply', color: '#8e8e8e', band: '#6a6a6a' },
   rejected: { label: 'Rejected', color: 'url(#rejected)', band: 'url(#rejected)' },
   directOffer: { label: 'Offer', color: '#f5f5f5', band: '#ececec' },
   withdrawn: { label: 'Withdrawn', color: '#dedede', band: '#bcbcbc' },
   interviewed: { label: 'Interview', color: '#cfcfcf', band: '#b5b5b5' },
   offer: { label: 'Offer', color: '#f5f5f5', band: '#ececec' },
-  interviewing: { label: 'In interview', color: '#a8a8a8', band: '#9a9a9a' },
+  interviewing: { label: 'Ongoing', color: '#a8a8a8', band: '#9a9a9a' },
   rejectedAfter: { label: 'Rejected after', color: 'url(#rejected)', band: 'url(#rejected)' },
   withdrawnAfter: { label: 'Withdrawn after', color: '#dedede', band: '#bcbcbc' },
 };
@@ -84,6 +84,6 @@ export function layoutSankey(rows: readonly Outcome[], noResponse = 0, compact =
   }
   branch(root, firstOutcomes, compact ? 124 : 430, compact ? 150 : 210, 22);
   const interviewed = nodes.find(node => node.id === 'interviewed');
-  if (interviewed) branch(interviewed, interviewOutcomes, compact ? 306 : 860, compact ? 150 : 250, 20);
+  if (interviewed && counts.interviewing !== interviewed.count) branch(interviewed, interviewOutcomes, compact ? 306 : 860, compact ? 150 : 250, 20);
   return { nodes, bands, current };
 }

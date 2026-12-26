@@ -55,7 +55,7 @@ test('only the backend no-response count leaves the recent Applied branch and le
   const { nodes, current } = layoutSankey(rows, 1);
   assert.deepEqual(current, { Applied: 2, 'No response': 1, Interview: 0, Offer: 1, Rejected: 0, Withdrawn: 0 });
   assert.deepEqual(nodes.map(node => [node.label, node.count]), [
-    ['Applied', 4], ['Recently applied', 2], ['No response', 1], ['Offer', 1],
+    ['Applied', 4], ['Recently applied', 2], ['No reply', 1], ['Offer', 1],
   ]);
   assert.equal(layoutSankey(rows).current['No response'], 0);
 });
@@ -108,7 +108,7 @@ test('events supply date, source and latest outcome; repeated interviews count o
   ]);
   assert.deepEqual(rows.map(row => [row.id, row.label, row.interviewed, row.source]), [
     ['later', 'Rejected', true, 'Manual'], ['accepted', 'Offer accepted', false, 'Manual'],
-    ['browser', 'Applied', false, 'Manual'], ['legacy', 'Applied', false, 'Manual'],
+    ['browser', 'Applied', false, 'Browser'], ['legacy', 'Applied', false, 'Unknown'],
   ]);
   assert.equal(rows[0].date, '2026-11-13T12:00:00Z');
   assert.equal(rows[2].sourceUrl, 'https://example.test/receipt');
@@ -119,14 +119,14 @@ test('only post-submission withdrawals appear and a saved status can supply a mi
   const after = application('after', 'withdrawn', ['submitted', 'interview', 'withdrawn']);
   const withoutEvent = application('state-only', 'rejected', ['submitted']);
   const result = trackerRows([after, withoutEvent]);
-  assert.deepEqual(result.map(row => [row.status, row.source]), [['Withdrawn', 'Manual'], ['Rejected', 'Manual']]);
+  assert.deepEqual(result.map(row => [row.status, row.source]), [['Withdrawn', 'Manual'], ['Rejected', 'Unknown']]);
   assert.equal(result[0].interviewed, true);
 });
 
 test('source labels identify the recorded mail provider when available', () => {
   const mail = application('mail', 'interview', ['interview']);
   mail.events[0].origin = 'email';
-  assert.equal(trackerRows([mail])[0].source, 'Manual');
+  assert.equal(trackerRows([mail])[0].source, 'Unknown');
   mail.events[0].evidence = { kind: 'gmail', text: 'Invitation to interview' };
   assert.equal(trackerRows([mail])[0].source, 'Gmail');
 });
