@@ -1,3 +1,4 @@
+import { LocalAccess } from './local-access';
 import { AccountGate } from './account';
 import { UsageProvider } from './usage';
 import { BudgetProvider } from './costs/budget';
@@ -28,5 +29,6 @@ export const metadata: Metadata = {
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   if (process.env.NEXT_PUBLIC_CAREER_DESKTOP !== '1') await connection();
   const workspace = <UsageProvider><BudgetProvider>{children}</BudgetProvider></UsageProvider>;
-  return <html lang="en"><body>{process.env.NEXT_PUBLIC_CAREER_ACCOUNTS ? <AccountGate>{workspace}</AccountGate> : workspace}</body></html>;
+  return <html lang="en"><body>{process.env.NEXT_PUBLIC_CAREER_ACCOUNTS ? <AccountGate>{workspace}</AccountGate> :
+    process.env.NEXT_PUBLIC_CAREER_LOCAL ? <LocalAccess>{workspace}</LocalAccess> : workspace}</body></html>;
 }

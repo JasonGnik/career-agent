@@ -83,7 +83,7 @@ async def main():
         key = secrets.token_hex(32)
         if len(sys.argv) == 1:
             from .api import create_app
-            app = desktop(create_app(), None, key)
+            app = desktop(create_app(None), None, key)
         else:
             from .hosted import serve
             app = desktop(serve(), sys.argv[1], key)

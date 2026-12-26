@@ -2309,7 +2309,7 @@ def test_intake_round_trip_and_manual_materials(store, monkeypatch):
     original_card = store.get(SCOPE, 'apply_card', 'finder-1')
 
     async def check():
-        app = create_app()
+        app = create_app(root)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver') as client:
             response = await client.get('/apply-deck/intake')
             assert response.status_code == 200 and response.headers['cache-control'] == 'no-store'

@@ -16,7 +16,7 @@ Use Python 3.12, uv, Node 22, and Chromium. Install the locked dependencies and 
 (cd web && npm ci && npx playwright install chromium)
 ```
 
-Use Bash for the launch commands. Run the stack in its own terminal and keep that terminal open. Choose two free loopback ports. Reserve ports 3000 and 8000 for the regular workspace. Keep `CAREER_ALLOW_SUBMIT` unset and omit `--live-submit`. Keep `/workspace/career-agent/live-jason-freehire` out of verification.
+Use Bash for the launch commands. Use one Bash shell for the stack and its checks. Keep shell tracing off. Choose two free loopback ports. Reserve ports 3000 and 8000 for the regular workspace. Keep `CAREER_ALLOW_SUBMIT` unset and omit `--live-submit`. Keep `/workspace/career-agent/live-jason-freehire` out of verification.
 
 For a keyless Finder run, export `CAREER_VERIFY_LIVE=1` and choose Freehire or direct employer boards. Use synthetic candidate data and leave model credentials unset.
 
@@ -45,21 +45,27 @@ for port in ports:
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', port))
 PY
-python3 scripts/dev.py --web-port "$web_port" --api-port "$api_port" > "$evidence/stack.log" 2>&1
+set +x
+export CAREER_LOCAL_KEY="$(openssl rand -hex 32)"
+python3 scripts/dev.py --web-port "$web_port" --api-port "$api_port" > "$evidence/stack.log" 2>&1 &
+stack_pid=$!
 ```
 
 Stop if seeding or the port check fails. The seed script builds a synthetic workspace in `$work/seed` and copies it to `$work/data`. It includes an archived Intercom posting with sample form questions, offline Greenhouse and Workday forms, an iCIMS row, two evaluation jobs, a sample résumé, and historical outcomes. The stack uses the copy. Retain the seed for comparison.
 
 ## Doctor
 
-From a second terminal, set `base=http://127.0.0.1:3301` and `api=http://127.0.0.1:8301` to match the launch. Check these before opening the browser and whenever a result looks wrong.
+In the same shell, wait for the server to start and set `base=http://127.0.0.1:3301` and `api=http://127.0.0.1:8301` to match the launch. Check these before opening the browser and whenever a result looks wrong.
 
 ```sh
-curl -fsS "$base/api/health"
-curl -fsS "$api/health"
-curl -fsS "$base/api/apply-deck" |
+function career_verify_get() {
+  curl -fsS --header @- "$1" <<<"x-career-desktop: $CAREER_LOCAL_KEY"
+}
+career_verify_get "$base/api/health"
+career_verify_get "$api/health"
+career_verify_get "$base/api/apply-deck" |
 	python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["submit_enabled"] is False; print([(c["finder_id"], c["job"]["company"]) for c in d["cards"]])'
-curl -fsS "$base/api/finder/status"
+career_verify_get "$base/api/finder/status"
 ```
 
 Both health requests return `{"status":"ok","mode":"local-only"}`. On a fresh run the deck shows IDs 1 through 4 for Example Studio, Example Instruments, Intercom, and Manual Studio. Match the loopback listeners to the processes in your launch terminal using `ss -lptn` or `lsof -nP -iTCP -sTCP:LISTEN`. Check **Shared agent worker ready** and Next.js readiness in `stack.log`. Match `revision.txt` to `git rev-parse HEAD`. The workspace uses local access without a login. Finder search also requires `ready: true` from Finder status.
@@ -74,10 +80,13 @@ uv run python -i
 ```
 
 ```python
+import os
 from playwright.sync_api import sync_playwright
 pw = sync_playwright().start()
 browser = pw.chromium.launch(headless=False)
 context = browser.new_context(base_url="http://127.0.0.1:3301", service_workers="block")
+context.route('http://127.0.0.1:3301/api/**', lambda route: route.fulfill(response=route.fetch(
+    headers={**route.request.headers, 'x-career-desktop': os.environ['CAREER_LOCAL_KEY']}, max_redirects=0)))
 page = context.new_page()
 page.goto("/")
 page.get_by_role("link", name="Application review", exact=True).click()
@@ -105,7 +114,7 @@ Drive mutations through the UI. The seed script provides preconditions. The offl
 
 ## Cleanup
 
-Close Chromium and stop the launch in its terminal with Ctrl-C. `scripts/dev.py` stops the API, worker, and web process groups it started. Check that both loopback listeners are gone. In a shell with the launch's `work` and `evidence` values, remove the scratch copy and seed, then confirm the evidence still exists.
+Close Chromium, run `kill -INT "$stack_pid"`, wait for it to stop, then run `unset CAREER_LOCAL_KEY`. `scripts/dev.py` stops the API, worker, and web process groups it started. Check that both loopback listeners are gone. In a shell with the launch's `work` and `evidence` values, remove the scratch copy and seed, then confirm the evidence still exists.
 
 ```sh
 python3 - "$work" <<'PY'

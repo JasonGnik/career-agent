@@ -81,7 +81,7 @@ class Workspace:
                        PYTHONDONTWRITEBYTECODE='1')
             for key in ('SUPABASE_URL', 'SUPABASE_PUBLISHABLE_KEY', 'CAREER_ALLOW_SUBMIT', 'CAREER_CONFIG_ENV_ONLY',
                         'COMPOSIO_API_KEY', 'COMPOSIO_USER_ID', 'COMPOSIO_GMAIL_AUTH_CONFIG_ID',
-                        'CAREER_WORKDAY_LINK_FILE', 'CAREER_SECURITY_CODE_FILE'):
+                        'CAREER_WORKDAY_LINK_FILE', 'CAREER_SECURITY_CODE_FILE', 'CAREER_LOCAL_BOOTSTRAP', 'CAREER_LOCAL_KEY'):
                 env.pop(key, None)
             if not self.socket:
                 env['CAREER_DESKTOP'] = '1'
@@ -95,9 +95,11 @@ class Workspace:
                 endpoint = name == 'api' and not self.socket
                 if name == 'api' and self.socket:
                     self.socket.unlink(missing_ok=True)
+                    self.key = secrets.token_hex(32)
                 flags = [] if self.socket else ['-I', '-B', '-X', 'utf8']
                 process = await asyncio.create_subprocess_exec(
-                    sys.executable, *flags, '-m', *command, env=env,
+                    sys.executable, *flags, '-m', *command,
+                    env=dict(env, CAREER_LOCAL_KEY=self.key) if name == 'api' and self.socket else env,
                     stdin=asyncio.subprocess.PIPE if endpoint else asyncio.subprocess.DEVNULL,
                     stdout=asyncio.subprocess.PIPE if endpoint else None,
                     creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
