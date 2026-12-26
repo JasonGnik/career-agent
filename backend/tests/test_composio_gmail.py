@@ -55,7 +55,9 @@ def test_connect_link_and_mailbox_reads(client, monkeypatch, tmp_path):
             subject = 'Example Analyst'
             body = b'We invite you to interview'
         return dict(internalDate=str(int(received.timestamp() * 1000)), payload={
-            'headers': [dict(name='From', value='no-reply@greenhouse-mail.io'), dict(name='Subject', value=subject)],
+            'headers': [dict(name='Received', value='from example.org by mx.google.com with ESMTPS'),
+                        dict(name='Authentication-Results', value='mx.google.com; dmarc=pass header.from=greenhouse-mail.io'),
+                        dict(name='From', value='no-reply@greenhouse-mail.io'), dict(name='Subject', value=subject)],
             'mimeType': 'text/plain', 'body': {'data': base64.urlsafe_b64encode(body).decode()}})
 
     def post(url, *, json, headers, timeout):
