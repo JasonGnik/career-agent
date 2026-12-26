@@ -66,15 +66,6 @@ def without_contacts(text):
     return '\n'.join(line for line in text.splitlines() if not EMAIL.search(line) and not PHONE.search(line))
 
 
-def relevant_facts(facts, document, description):
-    # Filter by the subjects of the document and posting. Preserve entire observations and role keys.
-    def words(value):
-        return set(re.findall(r'[\w+#]+', value.casefold())) - {
-            'a', 'an', 'to', 'from', 'in', 'of', 'by', 'at', 'with', 'the', 'for', 'on', 'and', 'as', 'i', 'is'}
-    subjects = words(document + ' ' + description)
-    return [f for f in facts if words(str(f['value']) + ' ' + f['quote']) & subjects]
-
-
 def term_in_quote(term, quote, document):
     # Match boundaries in the document: quoting just "SQL" from "NoSQL" cannot earn credit.
     spans = [m.span() for m in re.finditer(re.escape(quote), document)]

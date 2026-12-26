@@ -157,7 +157,7 @@ def test_codex_missing_or_signed_out_explains_setup(config, monkeypatch, tmp_pat
         return subprocess.CompletedProcess(command, 1, '', '')
 
     monkeypatch.setattr(codex_provider.subprocess, 'run', signed_out)
-    with pytest.raises(ValueError, match='Install Codex CLI and run codex login --device-auth'):
+    with pytest.raises(ValueError, match='Open Settings and connect Codex'):
         provider = providers.create_provider(Store(tmp_path), 'one', 'run')
         provider.generate([], [], 'Write a reply.')
 

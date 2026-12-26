@@ -16,7 +16,7 @@ test('costs separate subscription usage and pending charges from settled API spe
     const query = new URL(route.request().url()).searchParams;
     const start = query.get('date') || '2026-12-21';
     const week = query.get('period') === 'week';
-    return route.fulfill({json: {start, end: week ? '2026-12-27' : start, submitted: week ? 2 : 1,
+    return route.fulfill({json: {start, end: week ? '2026-12-27' : start, interviews: 0, submitted: week ? 2 : 1,
       rows: start !== '2026-12-21' ? [] : week ? [...rows, {...cli, application: 'Labs · Designer',
         calls: 1, cached_input_tokens: null, reasoning_output_tokens: null}] : rows}});
   });
@@ -83,4 +83,46 @@ test('dismissing the global alarm leaves the cap in force until removed', async 
   await page.getByRole('button', {name: 'Remove'}).click();
   await expect(page.getByText('Cap removed.')).toBeVisible();
   expect(cap).toBeNull();
+});
+
+test('all time includes zero settled spend and only today polls for usage', async ({page}) => {
+  const queries: string[] = [];
+  await page.clock.install();
+  await page.route('**/api/**', route => route.abort());
+  await page.route('**/api/costs?*', route => {
+    const query = new URL(route.request().url()).searchParams;
+    queries.push(query.get('period')!);
+    const today = '2026-12-21';
+    const start = query.get('date') || today;
+    return route.fulfill({json:{today, start, end:start, submitted:3, interviews:1, rows:[]}});
+  });
+  await page.goto('/costs');
+  await expect(page.getByRole('button', {name:'All time'})).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('$0.00', {exact:true})).toHaveCount(3);
+  await expect(page.getByText('1 interview')).toBeVisible();
+  const initial = queries.length;
+  await page.clock.fastForward(16000);
+  expect(queries.length).toBe(initial);
+  expect(new Set(queries)).toEqual(new Set(['all']));
+  await page.getByRole('button', {name:'Day', exact:true}).click();
+  await expect(page.getByLabel('Report date')).toHaveValue('2026-12-21');
+  const count = queries.length;
+  await page.clock.fastForward(16000);
+  await expect.poll(() => queries.length).toBe(count + 1);
+  await page.getByRole('button', {name:'Previous day'}).click();
+  await expect(page.getByText('3 submitted')).toBeVisible();
+  await expect(page.getByLabel('Report date')).toHaveValue('2026-12-20');
+  const historical = queries.length;
+  await page.clock.fastForward(16000);
+  expect(queries.length).toBe(historical);
+});
+
+test('a failed report and daily cap show a single recovery action', async ({page}) => {
+  await page.route('**/api/**', route => route.fulfill({status:500, json:{detail:'Internal Server Error'}}));
+  await page.goto('/costs');
+  await expect(page.getByRole('main').getByRole('alert')).toHaveText(/Couldn’t load costs/);
+  await expect(page.getByText(/Internal Server Error/)).toHaveCount(0);
+  await page.route('**/api/costs?*', route => route.fulfill({json:{submitted:0, interviews:0, rows:[]}}));
+  await page.getByRole('button', {name:'Try again'}).click();
+  await expect(page.getByText('No model activity in this period.')).toBeVisible();
 });

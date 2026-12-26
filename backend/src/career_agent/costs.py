@@ -75,14 +75,18 @@ def calls(db, scope, start, stop):
         if kind == 'cost_context':
             context[rid] = meta
         elif kind == 'answer_usage':
-            if rid in answers:
-                answers.pop(rid).update(meta['usage'], provider=meta['provider'], model=meta.get('model'))
+            pending = answers.get(rid, set())
+            if not cid and len(pending) == 1:
+                cid = next(iter(pending))
+            if cid in paid and paid[cid][0] == rid:
+                pending.discard(cid)
+                paid[cid][2].update(meta['usage'], provider=meta['provider'], model=meta.get('model'))
         elif cid:
             if cid in paid and paid[cid][0] == rid:
                 target = paid[cid][2]
                 target.update(meta)
                 if meta.get('tool') == 'fill_answers':
-                    answers[rid] = target
+                    answers.setdefault(rid, set()).add(cid)
         elif meta.get('provider') in ('codex', 'claude') and kind in ('model_request', 'usage'):
             key = rid, meta.get('call_id') or eid
             subscriptions.setdefault(key, (stamp, {}))[1].update(meta)
@@ -97,29 +101,47 @@ def calls(db, scope, start, stop):
 
 def report(db, scope, first, last):
     start, stop = midnight(first), midnight(last + timedelta(days=1))
-    submitted = db.execute("""SELECT count(*) FROM records WHERE scope=? AND kind='application'
-        AND json_extract(payload,'$.submitted_at')>=? AND json_extract(payload,'$.submitted_at')<?""",
-        (scope, start, stop)).fetchone()[0]
+    submitted, interviews = db.execute("""WITH milestones AS (
+        SELECT coalesce(json_extract(payload, '$.submitted_at'),
+            min(json_extract(event.value, '$.occurred_at')) FILTER (WHERE json_extract(event.value, '$.status')='submitted'
+                AND json_extract(event.value, '$.origin') IS NOT 'gmail'),
+            CASE WHEN json_extract(payload, '$.status') IN ('submitted','applied','interview','offer','accepted','rejected')
+                 THEN created_at END) AS sent,
+            coalesce(min(json_extract(event.value, '$.occurred_at')) FILTER (WHERE json_extract(event.value, '$.status')='interview'
+                AND (json_extract(event.value, '$.origin') IS NOT 'gmail'
+                    OR json_extract(event.value, '$.evidence.classification')='interview_invite')),
+                CASE WHEN json_extract(payload, '$.status')='interview'
+                     THEN coalesce(json_extract(payload, '$.updated_at'), created_at) END) AS interviewed
+        FROM records LEFT JOIN json_each(records.payload, '$.events') AS event ON true
+        WHERE scope=? AND records.kind='application' GROUP BY records.id)
+        SELECT count(*) FILTER (WHERE sent>=? AND sent<?),
+               count(*) FILTER (WHERE interviewed>=? AND interviewed<?) FROM milestones""",
+        (scope, start, stop, start, stop)).fetchone()
+    usage = list(calls(db, scope, start, stop))
+    ids = json.dumps(list({rid for rid, *_ in usage}))
+    runs = {rid: json.loads(payload) for rid, payload in db.execute(
+        "SELECT id,payload FROM runs WHERE scope=? AND id IN (SELECT value FROM json_each(?))", (scope, ids))}
+
+    def application_id(rid, meta):
+        run = runs.get(rid, {})
+        return (f"finder-{run['finder_id']}" if run.get('finder_id') else
+                meta.get('application_job_id') or run.get('application_id') or (run.get('job') or {}).get('id'))
+
+    keys = {application_id(rid, meta) for rid, _, _, meta in usage}
+    applications = {key: (company, title, ats) for key, company, title, ats in db.execute("""
+        SELECT id,json_extract(payload,'$.job.company'),json_extract(payload,'$.job.title'),
+            coalesce(json_extract(payload,'$.ats'),json_extract(payload,'$.job.ats'))
+        FROM records WHERE scope=? AND kind IN ('application','apply_card')
+            AND id IN (SELECT value FROM json_each(?)) ORDER BY kind DESC""", (scope, json.dumps(list(keys))))}
     rows = []
-    runs = {}
-    applications = {}
-    for rid, billing, actual, meta in calls(db, scope, start, stop):
-        if rid not in runs:
-            row = db.execute('SELECT payload FROM runs WHERE scope=? AND id=?', (scope, rid)).fetchone()
-            runs[rid] = json.loads(row[0]) if row else {}
-        run = runs[rid]
+    for rid, billing, actual, meta in usage:
+        run = runs.get(rid, {})
         job = run.get('job') or {}
-        key = (f"finder-{run['finder_id']}" if run.get('finder_id') else
-               meta.get('application_job_id') or run.get('application_id') or job.get('id'))
+        key = application_id(rid, meta)
         application = None
         ats = meta.get('ats') or job.get('ats')
-        if key and key not in applications:
-            applications[key] = db.execute("""SELECT json_extract(payload,'$.job.company'),json_extract(payload,'$.job.title'),
-                coalesce(json_extract(payload,'$.ats'),json_extract(payload,'$.job.ats'))
-                FROM records WHERE scope=? AND kind IN ('application','apply_card') AND id=? ORDER BY kind LIMIT 1""",
-                (scope, key)).fetchone()
         if key:
-            company, title, platform = applications[key] or (job.get('company'), job.get('title'), None)
+            company, title, platform = applications.get(key, (job.get('company'), job.get('title'), None))
             ats = platform or ats
             application = ' · '.join(filter(None, [company, title, str(key)]))
         tokens = meta.get('input_tokens')
@@ -132,7 +154,7 @@ def report(db, scope, first, last):
                          reasoning_output_tokens=meta.get('reasoning_output_tokens'),
                          reasoning_effort=meta.get('reasoning_effort'),
                          settled_usd=actual, billing=billing, pending=int(billing == 'api' and actual is None)))
-    return dict(start=first, end=last, submitted=submitted, rows=rows)
+    return dict(start=first, end=last, today=date.today(), submitted=submitted, interviews=interviews, rows=rows)
 
 
 class DailyCap(BaseModel):
@@ -144,11 +166,13 @@ def costs_router(store, scope):
     router = APIRouter(prefix='/costs')
 
     @router.get('')
-    def costs(period: Literal['day', 'week'] = 'day', date: date | None = Query(None, ge=date(2, 1, 1), le=date(9998, 12, 31))):
+    def costs(period: Literal['day', 'week', 'all'] = 'day', date: date | None = Query(None, ge=date(2, 1, 1), le=date(9998, 12, 31))):
         first = date or datetime.now().date()
         if period == 'week':
             first -= timedelta(days=first.weekday())
         last = first + timedelta(days=6 if period == 'week' else 0)
+        if period == 'all':
+            first, last = datetime(1970, 1, 1).date(), datetime.now().date()
         with store.db() as db:
             db.execute('BEGIN')
             return report(db, scope, first, last)

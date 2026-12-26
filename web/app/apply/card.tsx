@@ -163,6 +163,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   }
   const showLetter = !card.letter_mode && letterFields.length > 0;
   const saved = Object.fromEntries(Object.entries(card.answers ?? {}).map(([k,a]) => [k,a.value]));
+  const personal = new Set(card.personal_choice_ids);
+  for (const id of personal) saved[id] = null;
   const values = {...saved, ...edits};
   if (letter !== (card.letter ?? '')) {
     for (const f of fields) {
@@ -173,17 +175,18 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   }
   const summary = fieldSummary(fields, values);
   const eligibility = new Set(card.eligibility_handoffs);
-  const missingAnswer = summary.missing.find(f => !eligibility.has(f.id));
+  const personalMissing = summary.missing.find(f => personal.has(f.id));
+  const missingAnswer = personalMissing ?? summary.missing.find(f => !eligibility.has(f.id));
   const reviewIds = new Set(card.review_question_ids);
   for (const field of fields) {
-    if (eligibility.has(field.id)) reviewIds.add(field.id);
+    if (personal.has(field.id) || eligibility.has(field.id)) reviewIds.add(field.id);
     const answer = card.answers?.[field.id];
     if (!field.required && !field.survey && !field.alternative_group && !letterFields.includes(field.id) &&
         field.type !== 'unsupported' && answer?.needs_review && !hasValue(answer.value)) {
       reviewIds.add(field.id);
     }
   }
-  const partial = card.partial_fill_supported && !waiting && summary.filled > 0 && summary.missing.length > 0;
+  const partial = !personalMissing && card.partial_fill_supported && !waiting && summary.filled > 0 && summary.missing.length > 0;
   const outstanding = card.partial_fill_supported ? fieldSummary(fields, saved).missing : [];
   for (const field of outstanding) reviewIds.add(field.id);
   const questions = fields.filter(f => reviewIds.has(f.id));
@@ -193,7 +196,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     if (f.type === 'textarea' || answer?.source === 'review draft') return 1;
     return 2;
   }
-  const flagged = returned ? outstanding : questions.filter(f => card.answers?.[f.id]?.needs_review ||
+  const flagged = returned ? questions.filter(f => outstanding.includes(f) || personal.has(f.id)) :
+    questions.filter(f => personal.has(f.id) || card.answers?.[f.id]?.needs_review ||
     !hasValue(card.answers?.[f.id]?.value) || summary.missing.includes(f)).sort((a,b) => priority(a) - priority(b));
   const needsReview = (f: Field) => summary.missing.includes(f) ||
     flagged.includes(f) && !Object.hasOwn(edits, f.id);
@@ -310,7 +314,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     {employerDraft && <p className="review-note">Yes opens the employer site and may create a candidate account or save a draft. You review the application before submission.</p>}
     {publicWorkday && !employerDraft && <p className="review-note">{requiresLive ? 'This Workday form requires a live application.' : 'Workday questions open after Yes'}</p>}
     <div className="dossier-body">
-      <div aria-hidden={!!panel} inert={!!panel}>
+      <div className="job-overview">
         <Dossier job={card.job}/>
       </div>
       {panel && <div className="dossier-panel" key={panel}>
@@ -318,7 +322,6 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
           <Button autoFocus disabled={factBusy} onClick={() => {toggle(panel); article.current?.focus();}}>
             ← Back to job <kbd>Esc</kbd>
           </Button>
-          {panel !== 'posting' && card.cost_usd != null && <span>Job cost ${card.cost_usd.toFixed(4)}</span>}
           <span className={panel === 'review' ? 'missing-facts' : undefined}>{panel === 'answers' ? 'Application answers' :
             panel === 'review' ? `Needs review · ${reviewCount}` : 'Job posting'}</span>
         </header>
@@ -342,6 +345,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
           {orderedQuestions.map(field => <div className="graphite-question-item" key={field.id} data-review={needsReview(field)}>
             {flagged.includes(field) && <div className="answer-status">
               {!needsReview(field) ? 'Edited' :
+                personal.has(field.id) ? 'Your choice · This application only' :
                 hasValue(values[field.id]) ? 'Review draft' : eligibility.has(field.id) ? 'Eligibility · Needs review' :
                   field.required ? 'Needs an answer' : 'Optional · Blank'}
             </div>}
@@ -351,12 +355,12 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
             {field.description && <QuestionInstructions description={field.description}/>}
             {card.answers?.[field.id]?.source !== 'recording required' && <fieldset className="graphite-answer" disabled={busy}>
               {answerInput(field)}
-              {card.note_draft_ids?.includes(field.id) && <DraftButton finderId={card.finder_id} version={card.version}
+              {!personal.has(field.id) && card.note_draft_ids?.includes(field.id) && <DraftButton finderId={card.finder_id} version={card.version}
                 fieldId={field.id} notes={String(edits[field.id] ?? '')} onBusy={setFactBusy}
                 onChange={text => change(field.id, text)}/>}
             </fieldset>}
-            <AnswerNotes file={field.type === 'file'}
-              answer={card.answers?.[field.id]} changed={Object.hasOwn(edits, field.id)}/>
+            {!personal.has(field.id) && <AnswerNotes file={field.type === 'file'}
+              answer={card.answers?.[field.id]} changed={Object.hasOwn(edits, field.id)}/>}
           </div>)}
         </div> : <div className="graphite-question"><h2>No questions need your answer</h2></div>}
         <aside className="graphite-tools" aria-label="Application actions">
@@ -384,23 +388,23 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
             {showLetter && <button disabled={busy} onClick={editLetter}>Edit cover letter <kbd>E</kbd></button>}
             {isLetter && <Button disabled={busy} onClick={() => setIsLetter(false)}>Back to questions</Button>}
             {dirty && !waiting && <button disabled={busy} onClick={() => decide('save')}>Save edits</button>}
-            {!waiting && !live && missingAnswer && <button disabled={busy} onClick={() => decide('accept', true)}>Preview with blanks</button>}
+            {!waiting && !live && !personalMissing && missingAnswer && <button disabled={busy} onClick={() => decide('accept', true)}>Preview with blanks</button>}
           </div>
       </section>}
       </div>}
     </div>
     <div className="dossier-util">
-      <Button aria-pressed={panel === 'answers'} onClick={() => toggle('answers')}>
+      <Button data-command="Application answers" aria-pressed={panel === 'answers'} onClick={() => toggle('answers')}>
         Application answers <kbd aria-hidden="true">A</kbd>
       </Button>
-      <Button className={reviewCount ? 'missing-facts' : undefined} aria-pressed={panel === 'review'}
+      <Button className={reviewCount ? 'missing-facts' : undefined} data-command="Needs review" aria-pressed={panel === 'review'}
         disabled={!reviewCount && panel !== 'review'} onClick={() => toggle('review')}>
         Needs review · {reviewCount} <kbd aria-hidden="true">M</kbd>
       </Button>
-      <Button aria-pressed={panel === 'posting'} onClick={() => toggle('posting')}>Job posting <kbd aria-hidden="true">J</kbd></Button>
-      {recruiterControls({id: 'finder-' + card.finder_id, job: card.job})}
+      <Button data-command="Job posting" aria-pressed={panel === 'posting'} onClick={() => toggle('posting')}>Job posting <kbd aria-hidden="true">J</kbd></Button>
     </div>
     <footer className="graphite-decision">
+      {recruiterControls({id: 'finder-' + card.finder_id, job: card.job})}
       {error && <p role="alert">{error}</p>}
       <div className="graphite-buttons">
         <Button disabled={busy} aria-expanded={skipping}

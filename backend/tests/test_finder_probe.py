@@ -101,3 +101,8 @@ def test_employer_page_connection_is_pinned(monkeypatch):
     assert is_live(job, transport=httpx.MockTransport(page))
     assert not probe(url, httpx.Response(502))
     assert not probe(url, httpx.Response(301, headers={'location': '/careers'}))
+
+
+@pytest.mark.parametrize('status, expected', [(429, None), (404, False), (410, False)])
+def test_refresh_distinguishes_throttling_from_closure(status, expected):
+    assert probe(GREENHOUSE, httpx.Response(status)) is expected

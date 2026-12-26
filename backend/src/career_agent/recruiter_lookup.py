@@ -19,9 +19,11 @@ from .recruiter_identity import current_identity, identity, posting_company, pos
 from .recruiter_ranking import (clean, employer_match, linkedin_url, manager_title, profile_person, rank,
                                 search_people, shared_evidence, verified_email)
 from .store import now
+from .tracker_followups import business_days_after, local_zone
 from .tailoring_keywords import extract_keywords
 
 KIND = 'recruiter_lookup'
+OUTREACH = 'recruiter_outreach'
 EMAIL_PROOF = 'Monid reports this work email as verified.'
 SEND_LIMITS = {SEARCH: 30, PROFILE: 30, EMAIL: 30}
 LOOKUP_FIELDS = ('status', 'job_id', 'company', 'job_title', 'contacts', 'shared_background', 'message',
@@ -33,26 +35,77 @@ def lookup_preferences(store, scope):
 
 
 def draft_context(job, facts):
-    evidence = application_evidence(facts)
-    names = evidence.get('first_name', [])
+    names = application_evidence(facts).get('first_name', [])
     skills = [f['value'] for f in facts if f['key'].startswith('skills.') and usable(f)
               and re.fullmatch(r"[\w+#./& -]{2,35}", f['value'])
               and not re.search(r'\b(no|not|never|without|learning|studying)\b', f['value'], re.I)]
     weights = extract_keywords(job, named_terms=skills) if skills else {}
-    return {'signature': clean(names[0]['value'], 60) if names else '',
-            'skill': max(weights, key=weights.get, default='')}
+    skill = max(weights, key=weights.get, default='')
+    evidence = ''
+    if skill:
+        for fact in facts:
+            if not fact['key'].startswith('experience.') or '.bullet.' not in fact['key'] or not usable(fact):
+                continue
+            text = fact['value']
+            if not isinstance(text, str) or re.search(r'\b(no|not|never|without|learning|studying)\b', text, re.I):
+                continue
+            match = re.search(rf'(?<!\w)(?:(?:daily|weekly|monthly) )?{re.escape(skill)} (?:reporting|analysis|development|testing|automation|integration)\b', text, re.I)
+            if not match:
+                continue
+            role_key = fact['key'].split('.bullet.', 1)[0]
+            company = next((row['value'] for row in facts if row['key'] == role_key + '.company' and usable(row)), '')
+            evidence = clean(match[0] + (f' at {company}' if company else ''), 120)
+            break
+    return {'signature': clean(names[0]['value'], 60) if names else '', 'skill': skill, 'evidence': evidence}
 
 
-def outreach(task, person):
+def outreach(task, person, intent=None):
+    if intent is None:
+        intent = 'manager' if person['kind'] == 'hiring_manager' else 'recruiter'
     context = task.get('draft_context', {})
     name = person['name'].split()[0]
-    greeting = f"Hi {name}, I’m interested in the {task['job_title']} role at {task['company']}."
+    role, company = task['job_title'], task['company']
+    greeting = f"Hi {name}, I’m interested in the {role} role at {company}."
     skill = context.get('skill')
-    connection = f" The work with {skill} caught my eye." if skill else ''
-    question = ('What would you want someone in this role to tackle first?' if person['kind'] == 'hiring_manager'
-                else 'Are you the right person to talk to about the opening?')
+    evidence = context.get('evidence', '')
+    interest = f" The work with {skill} caught my eye." if skill else ''
+    fact = f" I’ve done {evidence}." if evidence else interest
+    templates = {
+        'recruiter': f"{greeting}{fact} Are you the right person to ask about the team’s hiring process?",
+        'manager': f"{greeting}{interest} What would you want someone in this role to tackle first?",
+        'connection': f"Hi {name}, I’m interested in the {role} role at {company}. My {evidence} connects to it. Could we connect?" if evidence
+                      else f"{greeting}{fact} Could we connect?",
+        'referral': f"{greeting}{fact} If a referral seems appropriate, would you be open to discussing it?",
+        'follow-up': f"Hi {name}, I applied for the {role} role at {company}. Is there an update on the hiring timeline?",
+        'thank-you': f"Hi {name}, thank you for taking the time to interview me for the {role} role at {company}. I appreciate it. What are the next steps?",
+        'contact follow-up': f"Hi {name}, I’m following up on my note about the {role} role at {company}. Is there anything else I can share?",
+    }
+    if intent not in templates:
+        raise ValueError('Choose a supported outreach intent.')
     signature = f"\n\nThanks,\n{context['signature']}" if context.get('signature') else ''
-    return f"{greeting}{connection} {question}{signature}"
+    draft = templates[intent] + signature
+    if intent == 'connection' and len(draft) >= 300:
+        draft = f"Hi {clean(name, 30)}, I’m interested in {clean(role, 100)} at {clean(company, 90)}. Could we connect?"
+    return draft
+
+
+def confirmed_contact(store, scope, job_id, linkedin):
+    task = store.get(scope, KIND, job_id)
+    if task and task.get('employer'):
+        for person in task.get('contacts', []):
+            if person.get('linkedin_url') == linkedin and person.get('confirmed') and person.get('draft'):
+                return task, person
+    return None
+
+
+def update_outreach(store, scope, job_id, linkedin, status):
+    key = json.dumps([job_id, linkedin])
+    previous = store.get(scope, OUTREACH, key) or {}
+    sent = previous.get('sent_at') or now()
+    due = business_days_after(datetime.fromisoformat(sent).astimezone(local_zone(store, scope)).date())
+    store.put(scope, OUTREACH, key, {'outreach_status': status, 'sent_at': sent,
+                                    'follow_up_date': due if status == 'sent' else None})
+    return lookup_view(store, scope, job_id)
 
 
 def enqueue(store, scope, job_id, job, *, enabled=True, company_url=''):
@@ -86,7 +139,11 @@ def enqueue(store, scope, job_id, job, *, enabled=True, company_url=''):
             elif record['enabled']:
                 return
         else:
+            priority = job.get('overall', job.get('score', 0))
+            if not isinstance(priority, (int, float)) or isinstance(priority, bool):
+                priority = 0
             record = dict(job_id=job_id, company=company, job_title=title, status='queued', employer=employer,
+                          priority=priority,
                           job={'company': company, 'title': title, 'location': clean(job.get('location')),
                                'team': clean(job.get('department')) or clean(job.get('category'))},
                           draft_context=draft_context(job, profile_facts(store, scope, db=db)),
@@ -105,7 +162,11 @@ def connection_dates(store, scope):
     return {row['id']: row['connected_at'] for row in store.all(scope, 'linkedin_connection')}
 
 
-def public_lookup(row, settings, connection, dates):
+def outreach_records(store, scope):
+    return {row['id']: row for row in store.all(scope, OUTREACH)}
+
+
+def public_lookup(row, settings, connection, dates, statuses):
     result = {field: row[field] for field in LOOKUP_FIELDS if field in row}
     result['enabled'] = row.get('enabled', False)
     result['needs_proof'] = 'tenant' in (row.get('employer') or {})
@@ -116,6 +177,8 @@ def public_lookup(row, settings, connection, dates):
     if not settings.get('shared_background'):
         result['shared_background'] = []
     for contact in result['contacts']:
+        if contact.get('confirmed') and (record := statuses.get(json.dumps([row['job_id'], contact['linkedin_url']]))):
+            contact.update({key: record[key] for key in ('outreach_status', 'sent_at', 'follow_up_date')})
         if date := dates.get(linkedin_url(contact['linkedin_url'])):
             contact['connected_at'] = date
         if not settings.get('verify_work_email') and contact.pop('verified_email', None):
@@ -131,7 +194,8 @@ def lookup_view(store, scope, job_id):
     row = store.get(scope, KIND, str(job_id))
     if row:
         return public_lookup(row, lookup_preferences(store, scope),
-                             store.get(scope, KIND + '_connection', 'status') or {}, connection_dates(store, scope))
+                             store.get(scope, KIND + '_connection', 'status') or {}, connection_dates(store, scope),
+                             outreach_records(store, scope))
     return None
 
 
@@ -139,7 +203,8 @@ def list_lookups(store, scope):
     settings = lookup_preferences(store, scope)
     connection = store.get(scope, KIND + '_connection', 'status') or {}
     dates = connection_dates(store, scope)
-    return [public_lookup(row, settings, connection, dates) for row in store.all(scope, KIND)]
+    statuses = outreach_records(store, scope)
+    return [public_lookup(row, settings, connection, dates, statuses) for row in store.all(scope, KIND)]
 
 
 class EmployerMismatch(Exception):
@@ -186,6 +251,7 @@ class RecruiterWorker:
                 AND json_extract(payload,'$.stage') IS NOT NULL AND json_extract(payload,'$.ready_at')<=?
                 ORDER BY CASE WHEN json_extract(payload,'$.stage') IN ('shared','shared_profile') THEN 2
                     WHEN json_extract(payload,'$.stage')='fallback' THEN 1 ELSE 0 END,
+                    COALESCE(json_extract(payload,'$.priority'),0) DESC,
                     json_extract(payload,'$.updated_at'), id LIMIT 1''',
                 (self.scope, KIND, self.clock())).fetchone()
         return json.loads(row['payload']) if row else None

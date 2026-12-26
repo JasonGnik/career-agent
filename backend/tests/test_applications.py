@@ -121,7 +121,7 @@ def test_tracker_counts_first_interview_and_no_response_separately(tmp_path):
     record_application_event(store, SCOPE, first['id'], 'accepted', idempotency_key='yes')
     store.put(SCOPE, 'job', 'job2', {'title': 'Coordinator', 'url': 'https://example.com/job/2'})
     second = prepare_application(store, SCOPE, 'job2'); second = submitted(store, second['id'])
-    second['submitted_at'] = (datetime.now(timezone.utc) - timedelta(days=15)).isoformat()
+    second['submitted_at'] = (datetime.now(timezone.utc) - timedelta(days=22)).isoformat()
     second['events'][-1]['occurred_at'] = second['submitted_at']
     store.put(SCOPE, 'application', second['id'], {k: v for k, v in second.items() if k not in ('id','created_at')})
     summary = tracker_summary(store, SCOPE)
@@ -327,7 +327,7 @@ def test_sync_gmail_no_submissions_and_reader_error(tracker, monkeypatch):
 
 def test_legacy_applications_keep_their_submission_date_and_allow_outcomes(tracker, fake_gmail):
     store, client = tracker
-    stamp = (datetime.now(timezone.utc) - timedelta(days=20)).isoformat()
+    stamp = (datetime.now(timezone.utc) - timedelta(days=22)).isoformat()
     for key in ('manual', 'mail'):
         store.put(SCOPE, 'application', key, {
             'job': {'company': key, 'title': 'Analyst'}, 'status': 'applied', 'submitted_at': stamp})
@@ -340,6 +340,32 @@ def test_legacy_applications_keep_their_submission_date_and_allow_outcomes(track
     after = tracker_summary(store, SCOPE)
     assert after['no_response'] == 1
     assert after['daily'] == before['daily']
+
+
+def test_tracker_followups_save_next_action_and_schedule_next_reminder(tracker):
+    store, client = tracker
+    tracked_application(store, 'follow-up')
+    tracked_application(store, 'terminal', status='rejected')
+    initial = client.get('/applications/history').json()['followups']
+    assert len(initial) == 1
+    assert client.post('/tracker/follow-ups/terminal/sent').status_code == 404
+    for date in ('2025-04-04', '2099-02-31'):
+        assert client.put('/tracker/follow-ups/follow-up', json={
+            'next_action': 'Check application status', 'due_date': date}).status_code == 422
+    assert initial[0]['application_id'] == 'follow-up'
+    assert initial[0]['next_action'] == 'Send follow-up'
+    assert initial[0]['due_date']
+    saved = client.put('/tracker/follow-ups/follow-up', json={
+        'next_action': 'Check application status', 'due_date': '2099-01-02'})
+    assert saved.status_code == 200
+    assert saved.json()['next_action'] == 'Check application status'
+    assert client.get('/applications/history').json()['followups'][0]['due_date'] == '2099-01-02'
+    sent = client.post('/tracker/follow-ups/follow-up/sent')
+    assert sent.status_code == 200
+    assert sent.json()['next_action'] == 'Wait for response'
+    assert sent.json()['sent_at']
+    assert client.get('/applications/history').json()['followups'][0]['sent_at'] == sent.json()['sent_at']
+    assert sent.json()['due_date'] > datetime.now(timezone.utc).date().isoformat()
 
 
 def test_history_keeps_outcomes_without_private_materials(tmp_path):
@@ -357,3 +383,34 @@ def test_history_keeps_outcomes_without_private_materials(tmp_path):
     assert 'text' not in row['events'][-1]['evidence']
     assert not {'form_preview', 'profile', 'base_resume'} & row.keys()
     assert history['application_tracker'] == tracker_summary(store, SCOPE)
+
+
+def test_interview_starts_a_new_followup_cycle(tracker):
+    store, client = tracker
+    tracked_application(store, 'reply')
+    assert client.post('/tracker/follow-ups/reply/sent').status_code == 200
+    record_application_event(store, SCOPE, 'reply', 'interview', idempotency_key='first-interview')
+    reminder, = client.get('/applications/history').json()['followups']
+    assert reminder['sent_at'] is None
+    assert reminder['next_action'] == 'Send follow-up'
+
+
+def test_offer_history_only_exposes_posting_pay_and_canonical_source(tracker):
+    store, client = tracker
+    url = 'https://job-boards.greenhouse.io/example/jobs/123'
+    for key, status, route, description in [
+        ('direct', 'offer', 'ats_board_seed', ''),
+        ('indexed', 'offer', 'freehire_search', 'Annual salary range: $90,000–$120,000 per year.'),
+        ('unknown', 'offer', 'freehire_search', ''),
+        ('accepted', 'accepted', 'ats_board_seed', ''),
+    ]:
+        store.put(SCOPE, 'application', key, dict(job_id=key, status=status, job=dict(
+            company='Example', title='Data Analyst', route=route, employer_url=url + '?source=private',
+            salary='USD 85,000–105,000 per year', description=description + ' Private background.')))
+    rows = {r['id']: r['job'] for r in client.get('/applications/history').json()['applications']}
+    assert rows['direct']['salary'] == 'USD 85,000–105,000 per year'
+    assert rows['direct']['url'] == url
+    assert rows['indexed']['salary'] == '$90,000–$120,000 per year'
+    assert rows['unknown']['salary'] is None
+    assert 'salary' not in rows['accepted']
+    assert 'private' not in repr(rows).lower()

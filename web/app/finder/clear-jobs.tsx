@@ -1,50 +1,52 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { api } from '../api';
 import { searchPath } from './search-path';
 
 export function ClearJobs({searchId, count, label, disabled, onCleared}: {
   searchId: string; count?: number; label: string; disabled: boolean; onCleared: (cleared: number) => Promise<void>;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [snapshot, setSnapshot] = useState<number>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
-  if (!count) return null;
-  const total = snapshot ?? count;
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    if (disabled || count !== snapshot) {
+      clearTimeout(timer.current);
+      setSnapshot(undefined);
+    }
+  }, [count, disabled, snapshot]);
 
-  async function clear() {
+  async function clear(total: number) {
+    clearTimeout(timer.current);
     setPending(true);
-    setError('');
     try {
-      const path = searchPath(`/finder/backlog?confirmed_count=${total}`, searchId);
+      const path = searchPath('/finder/backlog?confirmed_count=' + total, searchId);
       const {cleared} = await api<{cleared: number}>(path, {method: 'DELETE'});
-      dialog.current?.close();
       await onCleared(cleared);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not clear jobs.');
+    } catch {
+      setError('Couldn’t clear this search. Refresh and check the job count.');
     } finally {
       setPending(false);
+      setSnapshot(undefined);
     }
   }
 
+  if (!count) return null;
   return <>
-    <button className="clear-jobs" disabled={disabled} onClick={() => {
+    <button className="clear-jobs" disabled={disabled || !!snapshot} onClick={event => {
+      event.currentTarget.closest<HTMLElement>(':popover-open')?.hidePopover();
       setSnapshot(count);
       setError('');
-      dialog.current?.showModal();
+      timer.current = setTimeout(() => void clear(count), 10000);
     }}>{label}</button>
-    <dialog className="clear-jobs-dialog" ref={dialog} aria-labelledby="clear-title" aria-describedby="clear-detail"
-      onClose={() => setSnapshot(undefined)} onCancel={event => {if (pending) event.preventDefault();}}>
-      <h2 id="clear-title">Clear {total.toLocaleString('en-US')} found {total === 1 ? 'job' : 'jobs'}?</h2>
-      <div id="clear-detail">
-        <p>This stops preparation and removes jobs from this search, including review drafts and dry runs. These jobs can appear in future searches.</p>
-        <p>You keep your profile, interview answers, submitted applications and application history. You can’t undo this.</p>
-      </div>
-      {error && <p role="alert">{error}</p>}
-      <div className="plan-actions">
-        <button disabled={pending} onClick={() => dialog.current?.close()}>Cancel</button>
-        <button disabled={pending || disabled} onClick={clear}>{pending ? 'Clearing…' : label}</button>
-      </div>
-    </dialog>
+    {(snapshot || error) && createPortal(<div className="undo-toast" role="status">
+      {error || (pending ? 'Clearing jobs…' : <>Clearing {snapshot} found jobs in 10 seconds. Application history stays.</>)}
+      {error ? <button onClick={() => setError('')}>Dismiss</button> : !pending && <>
+        <button onClick={() => {clearTimeout(timer.current); setSnapshot(undefined);}}>Undo</button>
+        <button onClick={() => void clear(count)}>Clear now</button>
+      </>}
+    </div>, document.body)}
   </>;
 }

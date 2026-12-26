@@ -9,7 +9,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from .application_judgment import SOURCE_LABELS, eligibility_question, eligibility_text, normalize, workday_source
 from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement,
-                         hispanic_or_latino_question, human_only,
+                         explicit_choice, hispanic_or_latino_question, human_only, personal_choice,
                          privacy_read_acknowledgement, restrictive_agreement_answer)
 from .ats_drafting import Answer, DECLINE_OPTIONS, Draft, US, _choice, _country_answer
 from .ats_filler import _attr
@@ -760,10 +760,10 @@ def observed(control, f):
         selected = [str(index) for index, item in enumerate(control.all()) if item.is_checked()]
         return selected[0] if len(selected) == 1 else None
     if f.raw_type == 'checkbox':
-        return 'Yes' if control.is_checked() else None
+        return 'Yes' if control.is_checked() else 'No'
     if f.raw_type == 'file':
-        return control.evaluate("""e=>(e.matches('[data-automation-id=file-upload-item-name]') && e.textContent.trim()) || e.files?.[0]?.name || (e.closest('[data-automation-id^="formField-"]') ||
-            e.parentElement).querySelector('[data-automation-id=file-upload-item-name]')?.textContent.trim() || ''""")
+        return control.evaluate("""e => e.matches('[data-automation-id=file-upload-item-name]')
+            && e.getClientRects().length ? e.textContent.trim() : null""")
     if f.raw_type == 'prompt':
         value = control.evaluate("""e=>{
             const box=e.closest('[data-automation-id^="formField-"]') || e;
@@ -841,11 +841,16 @@ def write_control(control, field, answer, paths, hashes, *, originals):
         if hashlib.sha256(content).hexdigest() != hashes.get(value):
             raise ValueError('Workday attachment changed since preparation.')
         filename = upload_filename(path, hashes[value]) if originals else path.name
+        slot = control.page.locator(_attr('data-career-upload-slot', field.id))
+        receipt = slot.locator('[data-automation-id=file-upload-item-name]').filter(
+            has_text=re.compile(r'^\s*' + re.escape(filename) + r'\s*$'))
+        if receipt.count():
+            raise ValueError('Workday cannot confirm a new upload over an existing attachment.')
         control.set_input_files({'name': filename, 'mimeType': 'application/pdf', 'buffer': content})
-        try:  # Workday uploads asynchronously; advancing before it finishes drops the attachment.
-            control.page.get_by_text(re.compile(r'successfully uploaded', re.I)).first.wait_for(timeout=20000)
-        except PlaywrightTimeout:
-            pass
+        try:
+            receipt.wait_for(state='visible', timeout=20000)
+        except PlaywrightTimeout as exc:
+            raise ValueError('Workday did not confirm the attachment.') from exc
     elif field.raw_type == 'radio':
         control.nth(int(value)).check()
         if _self_identify_step(field.section) and field.name == 'formField-disabilityStatus':
@@ -931,16 +936,19 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
             }""", timeout=15000)
         except PlaywrightTimeout:
             pass
+    def scan():
+        return [FormField(**data, section=step, survey=survey) for data in page.evaluate(SCAN)]
+
     for attempt in range(6):
-        batch = [FormField(**data, section=step, survey=survey) for data in page.evaluate(SCAN)]
+        batch = scan()
         if any(f.type == 'unsupported' and not f.name.startswith('dateSection') for f in batch):
             raise ValueError('Workday contains a control whose saved value cannot be verified.')
         current_ids = {f.id for f in batch}
+        if attempt and seen == {f.id: f for f in batch}:
+            break
         for key in set(written) - current_ids:
             written.pop(key)
             seen.pop(key, None)
-        if attempt and all(seen.get(f.id) == f for f in batch):
-            break
         dynamic = form.model_copy(update={'fields':batch})
         answers, _ = draft_answers(store, scope, dynamic, job, profile, documents, cfg, facts, authorized=True)
         paths = {k: Path(v) for k, v in card.get('files', {}).items()} if originals else {}
@@ -1017,11 +1025,13 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
             if seen.get(f.id) == f and f.id in written:
                 _, _, expected, _ = written[f.id]
                 current = observed(control, f) if control.count() else None
-                matches = current == expected or f.type == 'boolean' and expected == 'No' and current is None
+                matches = current == expected
                 if (expected and matches) or not expected:
                     continue
             seen[f.id] = f.model_copy(deep=True)
             answer = resolved[f.id]
+            if personal_choice(f) and not explicit_choice(answer.model_dump()):
+                answer = Answer(reason='Choose whether to consent on this application.')
             if f.file_upload and control.count() == 1 and control.get_attribute('data-automation-id') == 'file-upload-item-name':
                 previous = written.get(f.id)
                 filename = observed(control, f)
@@ -1043,6 +1053,8 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
             if f.raw_type == 'prompt' and control.count() and not control.first.is_disabled():
                 def resolve(field):
                     prior = draft.answers[field.id]
+                    if personal_choice(field) and not explicit_choice(prior.model_dump()):
+                        return Answer(reason='Choose whether to consent on this application.')
                     if prior.source == 'job_answer' and prior.reason != 'Required survey decline option.':
                         return prior
                     if field.survey and field.name in DISCLOSURE_KEYS and field.options:
@@ -1067,24 +1079,23 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
             written[f.id] = (f, answer, expected, hashes.get(answer.value) if f.file_upload else None)
         page.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
         page.locator('[aria-busy=true]:visible,[data-automation-id=applyFlowLoadingPage]:visible').first.wait_for(state='hidden')
-        if attempt >= 5:
-            break
     else:
-        if not written:
+        if seen != {f.id: f for f in scan()}:
             raise ValueError('Workday fields kept changing on this step.')
     rows, gaps, fields, answers = [], [], [], {}
     for f, answer, expected, digest in written.values():
         control = page.locator(_attr('data-career-field', f.id))
         value = observed(control, f)
-        matches = value == expected or f.type == 'boolean' and expected == 'No' and value is None
+        matches = value == expected
         prefilled = not expected and bool(value) and value != 'Select One'
-        unverified = prefilled and (normalize(step).startswith('application question') or eligibility_question(f))
+        if f.raw_type == 'checkbox' and value == 'No':
+            prefilled = False
+        unverified = prefilled and (normalize(step).startswith('application question') or eligibility_question(f)
+                                    or personal_choice(f))
         if (prefilled and not unverified and not human_only(f) and not f.file_upload
                 and answer.source != 'profile.previous_employers' and isinstance(value, str) and value.strip()):
             expected, matches = value, True
             answer = standard(value, 'Workday prefilled this control.', 'prefilled')
-        if f.type == 'boolean' and expected == 'No' and matches:
-            value = 'No'
         status = 'filled' if expected and matches else 'blank'
         if unverified or expected and (not matches or answer.needs_review) or f.required and (not expected or not answer.value):
             status = 'proposed' if answer.value and answer.needs_review else 'mismatch' if expected or unverified else 'blank-required'

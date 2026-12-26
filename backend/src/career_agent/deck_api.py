@@ -6,7 +6,7 @@ from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Response, U
 from fastapi.responses import FileResponse
 from pydantic import Field
 
-from .apply_deck import (KIND, answer_handoff, app_id, attachment, decide, enqueue_prep, queue_found_jobs, save_weekly_target)
+from .apply_deck import (KIND, answer_handoff, app_id, attachment, decide, undo_skip, enqueue_prep, queue_found_jobs, save_weekly_target)
 from .finder.queue import refill
 from .finder.card_extract import enrich_card
 from .finder.searches import DEFAULT_SEARCH, job_search_id, require_search, searches, setting_key
@@ -286,7 +286,17 @@ def deck_router(store, scope, views):
             card = decide(store, scope, job_id, **body.model_dump(exclude={'remember'}))
             if body.action == 'reject':
                 replace_missing(tasks, card_search(job_id))
+                if card.get('before_skip'):
+                    return {'status': card['status'], 'undo_version': card['version']}
             return {'status': card['status']}
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @router.post('/{job_id}/undo-skip')
+    def restore(job_id: int, version: int, search_id: str = DEFAULT_SEARCH):
+        try:
+            undo_skip(store, scope, job_id, version, search_id)
+            return {'restored': True}
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
 

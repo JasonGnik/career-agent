@@ -37,6 +37,9 @@ export function DossierHeader({job}: {job: Card['job']}) {
   const score = job.overall ?? job.score;
   const mode = job.snapshot?.work_arrangement || (job.remote_status !== 'unknown' && job.remote_status);
   const age = posted(job.posted_at);
+  const estimate = job.pay_estimate;
+  const gaps = job.required_skills?.filter(s => s.status === 'gap').slice(0, 2).map(s => s.label);
+  const poor = score != null && score < 30;
   const locations = job.location?.split(';').map(s => s.trim()) ?? [];
   const multiple = locations.length > 2 || (locations.length === 2 && locations[1] !== 'United States');
   const arrangement = mode && !locations[0]?.toLowerCase().includes(mode.toLowerCase()) && <> · <b>{mode}</b></>;
@@ -44,24 +47,30 @@ export function DossierHeader({job}: {job: Card['job']}) {
   const pay = salary.replace(/^USD (\d+)[–-](\d+)(?: year)?$/, (_, low, high) =>
     '$' + Number(low) / 1000 + 'k–$' + Number(high) / 1000 + 'k');
   return <header className="dossier-heading">
-    <div className="g-label">{[job.company, job.company_type, job.company_size].filter(Boolean).join(' · ')}</div>
+    <div className="g-label">{[job.company, job.company_type, job.company_size, job.weekly_focus && `This week #${job.weekly_focus}`].filter(Boolean).join(' · ')}</div>
     <h1>{job.title}</h1>
     <div className="dossier-meta">
       {multiple ? <Detail detail={<><strong>All locations</strong>{locations.join(' · ')}</>}>
         {locations[0]} +{locations.length - 1}{arrangement}
       </Detail> : <span>{locations[0] || 'Location unlisted'}{arrangement}</span>}
-      <span><b>{pay}</b></span>
+      {estimate ? <Detail detail={<><strong>Annual pay estimate</strong>
+        Median low and high for this title and city from the past 90 days. Sources in your search include {estimate.employers.join(', ')}.
+      </>}><b>Estimate {estimate.range}/yr</b></Detail> : <span><b>{pay}</b></span>}
       {age && <span>{age}</span>}
+      {job.previous_listing && <span>Similar listing {job.previous_listing}</span>}
       {job.posting_level && (job.posting_level.level !== 'Unknown' || job.posting_level.evidence) && <span>{levelLabel(job.posting_level)}</span>}
       {job.company_history_tags?.map(tag => <span className="company-warning" key={tag}>{tag}</span>)}
       {job.saved_in_other_searches?.map(name => <span key={name}>Saved in {name}</span>)}
     </div>
-    {score != null && <div className="dossier-fit" title={job.rank_reason ?? undefined}>
+    {score != null && <div className="dossier-fit">
       <span>{Math.round(score)}<sup>%</sup></span>
       <div className="g-label">{score >= 75 ? 'Strong fit' : score >= 60 ? 'Good fit' : score >= 45 ? 'Moderate fit' : score >= 30 ? 'Weak fit' : 'Poor fit'}
         <div aria-hidden="true">{Array.from({length:10}, (_, i) => <i key={i} className={i < Math.round(score / 10) ? 'on' : ''}/>)}</div>
       </div>
     </div>}
+    {poor && <p className="dossier-ranking">{gaps?.length ? 'No profile evidence for ' + gaps.join(' or ')
+      : 'Limited overlap with your profile. Review the requirements before applying.'}</p>}
+    {job.rank_reason && <p className="dossier-ranking">Rank · {job.rank_reason}</p>}
   </header>;
 }
 
@@ -86,18 +95,20 @@ function Skills({label, skills = []}: {label:string; skills?: Skill[]}) {
 
 export function Dossier({job}: {job: Card['job']}) {
   const snapshot = job.snapshot;
-  const brief = job.role_summary || job.brief || snapshot?.role_overview || snapshot?.duties[0];
+  const company = job.company_summary?.endsWith('is the listed employer. See the full posting for company details.') ? '' : job.company_summary;
+  const brief = [job.role_summary, job.brief, snapshot?.role_overview, snapshot?.duties[0]]
+    .find(text => text?.trim() && !text.startsWith('See the full posting for the duties of this '));
   const fallback = /listed on behalf of/i.test(brief ?? '') && job.description?.split(/\n\s*\n/).find(line =>
     !/listed on behalf of/i.test(line) && line.trim());
   return <>
-    <section className="dossier-row dossier-summary">
-      {job.company_summary && <>
+    {(company || brief) && <section className="dossier-row dossier-summary">
+      {company && <>
         <h2 className="g-label">Company</h2>
-        <p className="dossier-company" title={job.company_summary}>{job.company_summary}</p>
+        <p className="dossier-company" title={company}>{company}</p>
       </>}
-      <h2 className="g-label">Role</h2>
-      <p title={fallback || brief || undefined}>{fallback || brief || 'Open the full posting for role details.'}</p>
-    </section>
+      {brief && <><h2 className="g-label">Role</h2>
+      <p title={fallback || brief}>{fallback || brief}</p></>}
+    </section>}
     <Skills label="Required" skills={job.required_skills}/>
     <Skills label="Preferred" skills={job.preferred_skills}/>
   </>;

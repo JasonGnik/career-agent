@@ -5,7 +5,6 @@ from pathlib import Path
 import httpx
 import pytest
 
-from career_agent.application_browser import application_url
 from career_agent.applications import ApplicationProfile
 from career_agent.ats_drafting import draft_form
 from career_agent.ats_forms import ASHBY_QUERY, normalize_form, read_form
@@ -140,15 +139,13 @@ def test_greenhouse_posting_and_company_identity(host):
 def test_lever_eu_and_ashby_application_urls():
     lever = parse_posting('https://jobs.eu.lever.co/demo/abc')
     assert lever.source_url == 'https://api.eu.lever.co/v0/postings/demo/abc'
-    assert application_url(lever.apply_url) == 'https://jobs.eu.lever.co/demo/abc/apply'
+    assert lever.apply_url == 'https://jobs.eu.lever.co/demo/abc/apply'
     base = 'https://jobs.ashbyhq.com/notion/1fc309c8-da20-4ff2-84c7-8b863ece2b0a'
     assert parse_posting(base) == parse_posting(base+'/application')
     for url in [base,base+'/application']:
-        assert application_url(url+'?utm_source=test') == base+'/application'
+        assert parse_posting(url+'?utm_source=test').apply_url == base+'/application'
     for url in [base.replace('https:', 'http:'), base.replace('.com', '.com.evil'), base+'/foo',
                 base.replace('.com', '.com:456'), base.replace('jobs.', 'user@jobs.'),base+'/../application']:
-        with pytest.raises(ValueError):
-            application_url(url)
         assert parse_posting(url) is None
 
 

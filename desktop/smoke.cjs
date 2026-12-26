@@ -13,6 +13,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 const executablePath = path.resolve(process.argv[2])
 const user = { id: '12345678-1234-1234-1234-123456789abc', email: 'demo@example.invalid' }
 const password = 'local test password'
+const phrase = require('node:crypto').randomBytes(24).toString('hex')
 let manifest, backup, challenge, hashedNonce, provider, updateChecks = 0
 
 const cloud = http.createServer(async (req, res) => {
@@ -70,7 +71,7 @@ const cloud = http.createServer(async (req, res) => {
   assert.equal(req.headers.authorization, 'Bearer offline')
   if (url === '/auth/v1/user') return json({ ...user, app_metadata: { provider }, identities: [{ provider }] })
   if (url === '/rest/v1/profile_snapshots') {
-    if (req.method === 'POST') manifest = JSON.parse(data)
+    if (req.method === 'POST' || req.method === 'PATCH') manifest = JSON.parse(data)
     return json(manifest ? [manifest] : [])
   }
   if (url.startsWith('/storage/v1/object/')) {
@@ -220,15 +221,22 @@ if len(sys.argv) > 3:
         await field('Local password').fill(password)
         await button('Copy account').click()
       }
+      if (mode === 'restore') {
+        await field('Backup passphrase').fill(phrase)
+        await button('Restore profile').click()
+      }
       await page.getByRole('link', { name: 'Settings' }).click()
       const local = path.join(dir, 'accounts', user.id, 'data')
       assert.equal(fs.readFileSync(path.join(local, 'letter-template.md'), 'utf8'), 'Synthetic letter')
       assert.equal(fs.existsSync(path.join(local, 'provider.json')), mode === 'migrate')
       if (mode === 'migrate') {
         assert.equal(fs.readFileSync(path.join(legacy, 'data/letter-template.md'), 'utf8'), 'Synthetic letter')
+        await field('Backup passphrase').fill(phrase)
+        await field('Repeat passphrase').fill(phrase)
+        page.once('dialog', dialog => dialog.accept())
         await button('Back up now').click()
         await page.getByText('Profile backed up.').waitFor()
-        assert(backup.length > 0 && manifest.user_id === user.id)
+        assert(backup.length > 0 && manifest.user_id === user.id && manifest.counts.encrypted)
         if (process.argv.includes('--search')) {
           await page.getByRole('link', { name: 'Find jobs', exact: true }).click()
           const accepted = page.waitForResponse(r => r.request().method() === 'POST' && r.url().includes('/api/finder/runs'))

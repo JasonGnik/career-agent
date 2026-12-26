@@ -1,12 +1,17 @@
 .cli-loading { min-height: 2lh; }
 .settings-submit { min-height: 1lh; color: var(--color-muted); font: 500 13px/1.5 var(--font-mono), monospace; }
 .settings-submit[data-live="true"] { color: var(--color-ink); }
-.settings-page { max-width: 1080px; margin: 42px auto 72px; padding: 0 28px; }
+.settings-page { max-width: 1200px; margin: 40px auto 72px; padding: 0 var(--gutter); }
 .settings-page > header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .settings-page h1 { font-size: clamp(30px, 4vw, 40px); line-height: 1.1; letter-spacing: var(--tracking-snug); }
-.settings-columns { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(290px, 1fr); gap: 24px; align-items: start; }
+.settings-nav { display: flex; gap: clamp(16px, 3vw, 32px); margin-bottom: 24px; border-bottom: 1px solid var(--color-border); }
+.settings-nav a { display: flex; align-items: center; min-height: 44px; font-size: var(--text-sm); font-weight: 500; color: var(--color-muted); text-decoration: none; }
+.settings-nav a[aria-current] { color: var(--color-ink); box-shadow: inset 0 -2px currentColor; }
+.settings-columns:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
+.settings-columns #models, .settings-columns #monid { grid-column: 1 / -1; }
+.settings-columns #models { max-width: 760px; }
 .settings-panel { display: grid; gap: 16px; padding: 28px; border: 1px solid var(--color-border); background: var(--color-surface); }
-.settings-panel h2 { display: flex; gap: 10px; align-items: center; font-size: 23px; }
+.settings-panel h2 { display: flex; gap: 10px; align-items: center; font-size: var(--text-xl); }
 .settings-panel h2:not(:first-child) { margin-top: 6px; }
 .settings-panel label, .settings-panel summary { display: grid; gap: 6px; font-weight: 500; font-size: 15px; }
 .settings-panel summary { display: list-item; }
@@ -27,12 +32,10 @@
 .settings-actions button { background: var(--color-bg); border: 1px solid var(--color-ink); padding: 10px 16px; font-weight: 500; }
 .settings-actions button:is([type="submit"]:not([value=test]), .gmail-connect):enabled { background: var(--color-primary); color: var(--color-on-primary); padding-inline: 24px; }
 .settings-actions strong { color: var(--color-success); }
-.settings-page aside { display: grid; min-width: 0; gap: 20px; }
-.settings-page aside a { display: inline-flex; gap: 4px; align-items: center; justify-self: center; font-weight: 500; text-underline-offset: 4px; }
+.settings-panel a:not(.primary-button) { display: inline-flex; gap: 4px; align-items: center; justify-self: start; font-weight: 500; text-underline-offset: 4px; }
 .settings-page #submission a { justify-self: start; font-size: 14px; color: var(--color-copy); }
-.settings-panel code { font-size: 13px; overflow-wrap: anywhere; }
 @media (max-width: 800px) {
-  .settings-columns { grid-template-columns: 1fr; }
+  .settings-columns:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
   .settings-panel { padding: 20px; }
 }
 @media (max-width: 520px) {
@@ -71,3 +74,5 @@
   .api-key > button, .api-key .managed { grid-area: 1 / 2 / 3; width: 78px; }
   .api-key small { display: block; margin: 0; }
 }
+
+.private-backup { display: grid; gap: 12px; }

@@ -90,6 +90,9 @@ test('Paper result card counts only supported criteria and distinguishes unknown
   const old = render({ ...opening, criteria_checks: [], mismatch_flag: null, salary: null, scores: null, overall: null, eligibility_unverified: null });
   assert.ok(old.includes('no recorded checklist'));
   assert.ok(old.includes('Unscored'));
+  const local = render({...opening, scores:null, overall:25, band:'Poor Fit'});
+  assert.match(local, /Poor Fit/);
+  assert.doesNotMatch(local, /Unscored/);
   assert.ok(!old.includes('rv-flag') && !old.includes('$165'));
 });
 

@@ -1,6 +1,7 @@
 """Candidate-scoped Apply deck. API, CLI and worker share queue transitions."""
 import argparse
 from .receipts import save_receipt
+from .ats_consent import JOB_CHOICE, explicit_choice, personal_choice
 from .file_io import atomic_write, lock_exclusive, private_fd
 import hashlib
 import json
@@ -73,6 +74,7 @@ from .review_examples import review_examples
 from .sources import public_feed
 from .submitted_voice import flush_submissions, voice_examples
 from .finder.backlog import Backlog, company_applications, company_tags, review_decision, rejected_ids, saved_elsewhere, visible_job_ids
+from .finder.listings import ListingHistory
 from .finder.ranking import record_feedback, review_score, review_sort_key, signals
 from .finder.labels import LABEL_KIND, labels_for
 from .finder.model import verdict_band
@@ -1519,6 +1521,25 @@ def auto_accept_next(store):
     return False
 
 
+def undo_skip(store, scope, job_id, version, search_id):
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        card = _card(db, scope, job_id)
+        previous = card.pop('before_skip', None)
+        if not previous or card['version'] != version or card['status'] != 'rejected_by_user':
+            raise ValueError('This card has changed. Refresh Review.')
+        job = previous['job']
+        result = db.execute("""UPDATE finder_jobs SET status=?,feedback=?,feedback_at=?,note=?
+            WHERE scope=? AND id=? AND search_id=? AND status='skipped' AND feedback='no'""",
+            (job['status'], job['feedback'], job['feedback_at'], job['note'], scope, job_id, search_id))
+        if not result.rowcount:
+            raise ValueError('This search has changed. Refresh Review.')
+        db.execute("""UPDATE profile_facts SET status='superseded',updated_at=?
+            WHERE scope=? AND key=? AND source_kind='card_rejection' AND status='active'""",
+            (now(), scope, f'preferences.rejection.{job_id}'))
+        transition(db, scope, card, previous['status'], reason=previous['reason'])
+
+
 def decide(store, scope, job_id, *, action, version, edits=None, letter=None, anyway=False, note='', live=False,
            remember=False, reviewed_answers=None, reviewed_snapshot=None, automatic=False):
     with store.db() as db:
@@ -1534,6 +1555,10 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         if waiting and action not in ('save', 'reject'):
             raise ValueError('This application is already open.')
         if action == 'reject':
+            previous = db.execute('SELECT status,feedback,feedback_at,note FROM finder_jobs WHERE scope=? AND id=?',
+                                  (scope, job_id)).fetchone()
+            if previous and not waiting and previous['status'] in ('saved', 'new'):
+                card['before_skip'] = dict(job=dict(previous), status=card['status'], reason=card.get('reason', ''))
             db.execute("UPDATE finder_jobs SET status='skipped',feedback='no',feedback_at=?,note=? WHERE scope=? AND id=?",
                        (now(), note, scope, job_id))
             record_feedback(db, scope, job_id, 'card_rejection')
@@ -1613,6 +1638,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                 value = ('cover_letter' if f.file_upload else card['letter']) if card['letter'] else None
                 answers[f.id] = standard(value, 'Reviewed letter.', 'job_answer').model_dump()
         school_before = next((answers[f.id]['value'] for f in form.fields if ashby_education_part(f) == 'school'), None)
+        personal = {f.id for f in form.fields if personal_choice(f)}
         requested_edits = edits or {}
         edits = {}
         for key, value in requested_edits.items():
@@ -1645,7 +1671,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                 if not set(value if isinstance(value, list) else [value]) <= {o.value for o in f.options}:
                     raise ValueError('Choose an offered option.')
             prior = answers[key]
-            if (value and prior['needs_review'] and prior['value'] == value
+            if (key not in personal and value and prior['needs_review'] and prior['value'] == value
                     and (reviewed_answers is not None or prior['source'] == 'model draft')):
                 continue
             if prior['source'] == 'model draft' and prior['value']:
@@ -1655,12 +1681,19 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                 answers[key] = Answer(value=value, source='job_answer',
                                       reason='Saved your text. Enter a complete date before approving.').model_dump()
             else:
-                answers[key] = standard(value or None, 'Explicit answer for this job.', 'job_answer').model_dump()
+                answers[key] = standard(value or None, JOB_CHOICE, 'job_answer').model_dump()
         if edits and form.ats != 'workday':
             profile, cfg, evidence = candidate or ({}, None, {})
             resolve_selected_sponsorship(form, card['job'], answers, profile, memories, edits=edits)
             reconcile_ashby_education(form, answers, evidence.get('education', []), edits=edits, previous_school=school_before)
             resolve_follow_ups(form, answers, job=card['job'], cfg=cfg)
+        if action == 'accept' or waiting:
+            for key in personal:
+                if explicit_choice(answers[key]):
+                    continue
+                if fields[key].required:
+                    raise ValueError('Choose an answer for this declaration or consent on this application.')
+                answers[key] = Answer(reason='Optional consent left blank.').model_dump()
         if action == 'accept':
             if (form.ats in PARTIAL_FILL_ATS and not automatic and reviewed_snapshot and reviewed_answers is not None
                     and (remaining := missing(form, answers))
@@ -1670,6 +1703,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             if live or automatic:
                 require_capacity(store, db, scope)
         for field_id, value in edits.items():
+            if field_id in personal:
+                continue
             field = fields[field_id]
             if fact := reusable_edit(field, value, card['job']):
                 _replace(db, scope, {**fact, 'source_kind': 'card_edit',
@@ -1686,6 +1721,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         country = eligibility_country(form, card['job'])
         country_fields = selected_sponsorship_fields(form)
         for f in form.fields:
+            if f.id in personal:
+                continue
             answer = answers[f.id]
             value = answer['value']
             if approving and f.id in review_ids and answer['source'] == 'profile.interview':
@@ -1711,7 +1748,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         if waiting and blanks:
             raise ValueError('Answer the outstanding questions or leave this card for later.')
         if waiting or form.ats == 'workday' and action == 'accept':
-            for key in review_ids:
+            for key in review_ids - personal:
                 if answers[key]['value']:
                     answers[key] = standard(answers[key]['value'], 'Reviewed on this application.',
                                             'job_answer').model_dump()
@@ -1776,6 +1813,9 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
         else:
             require_dispatch(store, scope, card)
             form = ApplicationForm.model_validate(card['form'])
+            if any(personal_choice(f) and (f.required or card['answers'][f.id]['value'])
+                   and not explicit_choice(card['answers'][f.id]) for f in form.fields):
+                raise PolicyBlocked('Review the consent or declaration before continuing.')
             posting = parse_deck_posting(card['job']['employer_url'])
             if not posting or form.apply_url != posting.apply_url or form.ats != posting.ats:
                 raise ValueError('Employer identity changed since review.')
@@ -1996,7 +2036,10 @@ def queue_found_jobs(store, scope, *, run_id=None, search_id=DEFAULT_SEARCH):
                     return False
                 if run_id and run_id == pool['run_id']:
                     return True
-                if is_live(record({**job, 'url': job.get('employer_url') or job['url']})):
+                live = is_live(record({**job, 'url': job.get('employer_url') or job['url']}))
+                if live is None:
+                    return False
+                if live:
                     return True
                 remove_unavailable(store, scope, job_id, pool['run_id'], search_id)
                 unavailable = True
@@ -2098,7 +2141,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
             reconcile_employer(card)
         applied = bool(company_tags(history, card['job']['company'], job_id))
         if card['status'] in ('ready', 'needs_you', 'awaiting_answer') or (card['status'] == 'needs_manual' and eligible):
-            fingerprint = digest('applicant-prompts-v22', shared_inputs(), card, applied, eligible, assessments.get(job_id))
+            fingerprint = digest('applicant-prompts-v22-personal', shared_inputs(), card, applied, eligible, assessments.get(job_id))
             if job_id in cached and cached[job_id]['fingerprint'] == fingerprint:
                 cards[index] = json.loads(cached[job_id]['payload'])
                 continue
@@ -2143,6 +2186,8 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
                     answers[field.id] = Answer(source='draft unavailable', reason=(
                         'Answer drafting is off: the model is not configured. Enter your own answer.')).model_dump()
             complete_review(form, card, job, candidate(), applied)
+            card['personal_choice_ids'] = [f.id for f in form.fields
+                                           if personal_choice(f) and not explicit_choice(answers[f.id])]
             card['missing'] = missing(form, answers)
             if handoffs := eligibility_handoffs(form, answers):
                 card['eligibility_handoffs'] = handoffs
@@ -2151,6 +2196,8 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
                         'Your profile does not establish which option applies. We left this blank for you to check.'))
             if form.ats != 'workday':
                 card['status'] = 'needs_you' if card['missing'] else 'ready'
+            if card['status'] == 'ready' and any(f.required and f.id in card['personal_choice_ids'] for f in form.fields):
+                card['status'] = 'needs_you'
             letter_ids = [f['id'] for f in form_to_review['fields'] if writable_letter(FormField.model_validate(f))]
             card['review_question_ids'] = review_question_ids(form_to_review['fields'], answers, letter_ids)
             card['note_draft_ids'] = [f.id for f in form.fields if f.id in card['review_question_ids']
@@ -2224,18 +2271,20 @@ def deck(store, scope, search_id=DEFAULT_SEARCH):
                     and board_employer(c['job']['company'], c['job'].get('description'))}
         by_id = {card['finder_id']: card['job'] for card in cards}
         recognized = saved_elsewhere(db, scope, search_id, (row for row in rows if row['id'] in by_id))
+        listings = ListingHistory(today)
         for job_id, status, posting, assessment, strengths, gaps, overall, feedback, _, _ in rows:
+            job = json.loads(posting)
+            listings.add(job)
             if job_id in by_id and overall is not None:
                 by_id[job_id].update(score=round(overall), overall=overall, band=verdict_band(overall))
             assessments[job_id] = (assessment, strengths, gaps)
             if job_id not in visible or job_id in rejected:
                 filtered.add(job_id)
                 continue
-            job = json.loads(posting)
             decision, excluded = review_decision(job, criteria, today, profile)
             if job_id in by_id:
-                if job.get('posted_at'):
-                    by_id[job_id]['posted_at'] = job['posted_at']
+                if 'posted_at' in job or 'posted_at' in by_id[job_id]:
+                    by_id[job_id]['posted_at'] = job.get('posted_at')
                 decisions[job_id] = decision
                 if status == 'new' and criteria.rule_profile and decision.cut:
                     filtered.add(job_id)
@@ -2245,7 +2294,10 @@ def deck(store, scope, search_id=DEFAULT_SEARCH):
                                    excluded=feedback == 'no' or job_id in outside or labels.get(job_id, {}).get('label') == 'no'))
         skipped = {row[0] for row in db.execute("SELECT id FROM finder_jobs WHERE scope=? AND search_id=? AND status='skipped'",
                                                (scope, search_id))}
-    scores = {c['finder_id']: review_score(c['job'], c['finder_id'], history, today) for c in cards}
+    for job in by_id.values():
+        for key in ('rank_adjustment', 'rank_score', 'rank_reason'):
+            job.pop(key, None)
+    scores = {job_id: review_score(job, job_id, history, today) for job_id, job in by_id.items()}
 
     for job_id, decision in decisions.items():
         scores[job_id].update(rule_rank=decision.rank,
@@ -2295,6 +2347,17 @@ def deck(store, scope, search_id=DEFAULT_SEARCH):
     cards = [card for card in cards if card['status'] != 'rejected_by_user']
     ranked_picks = (card['finder_id'] for card in cards if card['finder_id'] in used)
     weekly_review_ids = review_ids(ranked_picks, pipeline)
+    weekly = set(weekly_review_ids)
+    waiting = {item['finder_id'] for item in pipeline if item['status'] == 'awaiting_answer'} & used
+    focus = 0
+    for card in cards:
+        job = card['job']
+        if card['status'] in ('ready', 'needs_you', 'awaiting_answer'):
+            job.update(listings.context(job))
+            reviewable = card['finder_id'] in waiting or (card['finder_id'] in weekly and job.get('web_fill_supported'))
+            if focus < 5 and reviewable and (job.get('overall') or 0) >= 30:
+                focus += 1
+                job['weekly_focus'] = focus
     card_ids = {card['id'] for card in pipeline}
     for record in applications.values():
         if search_id != DEFAULT_SEARCH or record['id'] in card_ids or record['id'].startswith('finder-'):

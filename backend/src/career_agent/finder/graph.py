@@ -64,8 +64,8 @@ class Admissions:
         self.lock = RLock()
         self.count = 0
         self.stop = Event()
-        self.seen = set()
         self.saved_aliases = set()
+        self.rejected = set()
         self.reason = None
 
     def halt(self, reason):
@@ -73,14 +73,11 @@ class Admissions:
             self.reason = self.reason or reason
             self.stop.set()
 
-    def claim(self, key, company, identity):
+    def duplicate_reason(self, key, company, identity):
         with self.lock:
-            if key in self.seen:
+            if key in self.saved_aliases:
                 return SEEN
-            if reason := self.backlog.duplicate_reason(key, company, identity):
-                return reason
-            self.seen.add(key)
-            return None
+            return self.backlog.duplicate_reason(key, company, identity)
 
     def admit(self, *aliases):
         keys = set(aliases) - {None}
@@ -143,7 +140,7 @@ class Branch:
             stats.jobs_found += 1
         description, flagged = clean_posting(job.description)
         job = replace(job, description=description, posting_flag=flagged or job.posting_flag)
-        identity = {'posting_flag': job.posting_flag, 'company': job.company, 'job_title': job.title, 'url': job.url}
+        identity = {'board': job.board, 'posting_flag': job.posting_flag, 'company': job.company, 'job_title': job.title, 'url': job.url}
         if not g.verify:
             self.event('found', **identity)
         key, company = canonical_posting(job.url), company_key(job.company)
@@ -151,7 +148,7 @@ class Branch:
             self.event('filter_reject', **identity, reason='invalid source identity')
             return
         stable_key = job_key(job.company, job.title, job.url, job.provider_id)
-        skip = g.admissions.claim(key, company, stable_key)
+        skip = g.admissions.duplicate_reason(key, company, stable_key)
         if skip:
             self.event('dedupe_skip', **identity, reason=skip)
             return
@@ -164,6 +161,11 @@ class Branch:
         if not reason:
             reason, unverified = eligibility(job, g.preferences, g.criteria.rule_profile)
         if reason:
+            with g.admissions.lock:
+                if job in g.admissions.rejected:
+                    self.event('dedupe_skip', **identity, reason=SEEN)
+                    return
+                g.admissions.rejected.add(job)
             self.event('filter_reject', **identity, location=job.location, reason=reason)
             return
         candidate = Candidate(job, key, company, stable_key, decision, unverified, identity)
@@ -228,7 +230,7 @@ class Branch:
             if g.admissions.stop.is_set():
                 return
             # Only claim aliases after checks, so an ineligible location cannot suppress a remote opening.
-            if not g.admissions.admit(stable_key, requisition_key(url) or employer_key, mirror_key(job)):
+            if not g.admissions.admit(key, stable_key, requisition_key(url) or employer_key, mirror_key(job)):
                 self.event('dedupe_skip', **identity, reason=SEEN)
                 return
             saved = g.backlog.save(g.run_id, job, key, company, checks_for(decision),
@@ -327,7 +329,8 @@ class Finder:
         with self.store.db() as db:
             eligible = eligible_ids(db, self.scope, [row['id'] for row in rows], self.search_id, rediscover=True)
             rows = [row for row in rows if row['id'] in eligible]
-            if active_ids(db, self.scope, self.search_id) is None:
+            previous = active_ids(db, self.scope, self.search_id)
+            if previous is None:
                 replace_pool(db, self.scope, [], self.run_id, self.search_id)
         kept = []
 
@@ -346,7 +349,11 @@ class Finder:
             if len(kept) >= self.target:
                 break
             for row, ok in zip(batch, self.probes.map(live, batch)):
-                if ok:
+                if ok is None:
+                    self.event("verification_pending", job_id=row["id"], board=row.get("board"))
+                    if previous and row["id"] in previous:
+                        kept.append(row["id"])
+                elif ok:
                     kept.append(row['id'])
                 else:
                     self.event('unavailable', job_id=row['id'])
