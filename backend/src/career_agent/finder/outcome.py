@@ -26,10 +26,13 @@ def finished_outcome(db, scope, run_id, overall, *, historical=False):
     rows = db.execute("""
         SELECT kind, CASE WHEN kind='finder_judge' THEN json_extract(payload,'$.judgment.tier')
                           ELSE json_extract(payload,'$.reason') END AS detail, count(*)
-        FROM events WHERE scope=? AND run_id=? AND kind IN ('finder_filter_reject','finder_dedupe_skip','finder_judge')
+        FROM events WHERE scope=? AND run_id=? AND kind IN
+            ('finder_filter_reject','finder_dedupe_skip','finder_judge','finder_verification_pending')
         GROUP BY kind, detail""", (scope, run_id))
     for kind, detail, count in rows:
-        if kind == 'finder_judge':
+        if kind == 'finder_verification_pending':
+            reasons[detail or 'verification temporarily unavailable'] += count
+        elif kind == 'finder_judge':
             if detail == 'no':
                 reasons['fit judge declined'] += count
             elif detail is None and 'judge_invalid' not in overall:
