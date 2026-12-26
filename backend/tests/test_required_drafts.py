@@ -116,3 +116,17 @@ def test_no_absence_inferred_over_related_evidence_or_outside_experience():
                   question('Which tools have you used?', 'Excel', 'None', 'None of the above', kind='multi_select'),
                   question('Which licenses will you need?', 'None', 'Driver')):
         assert review(field, rows=rows)[0] is None
+
+
+@pytest.mark.parametrize('fact', ['Software Engineer', 'Member of ASCE', 'American Society of Civil Engineers',
+                                  'Licensed Professional Engineer', 'PE', 'Civil engineering license'])
+def test_credential_menus_distinguish_job_titles_from_designations(fact):
+    field = question('Which licenses and certifications do you currently hold?',
+                     'None', 'PE - Professional Engineer', 'ASCE - American Society of Civil Engineers',
+                     kind='multi_select')
+    rows = [dict(key='experience.a.bullet.1', value='Built services.'), dict(key='experience.a.title', value=fact)]
+    value, answer, _ = review(field, rows=rows)
+    if fact == 'Software Engineer':
+        assert value == ['None'] and answer['needs_review']
+    else:
+        assert value != ['None']

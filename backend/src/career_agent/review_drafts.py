@@ -297,8 +297,18 @@ def required_draft(field, profile, evidence) -> Answer | None:
         if STARTUP.search(question) and any(STARTUP.search(str(r['value'])) for r in rows):
             return None
         topics = terms(question)
+        credentials = re.search(r'\b(?:professional organizations|licenses|certifications)\b', question)
+        if credentials:
+            resume = ' '.join(normalize(str(r['value'])) for r in rows)
+            if re.search(r'\b(?:licen[cs]e[ds]?|certified|certifications?|members?(?:hip)?)\b', resume):
+                return None
         for option in field.options:
-            topics.update(terms(option.label))
+            code, delimiter, name = option.label.partition(' - ')
+            if credentials and delimiter and code.isupper():
+                if normalize(name) in resume or re.search(rf'\b{re.escape(normalize(code))}\b', resume):
+                    return None
+            else:
+                topics.update(terms(option.label))
         if not any(topics & terms(str(r['value'])) for r in rows):
             return only(r'none(?: of the above)?|not yet',
                         'I found no match in your résumé. Check for experience or qualifications you haven’t listed.')
