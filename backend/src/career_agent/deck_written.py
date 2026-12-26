@@ -5,7 +5,7 @@ from .application_judgment import eligibility_question, normalize
 from .ats_drafting import outside_applicant_section, residence_conflict
 from .ats_education import ashby_education_part
 from .claim_checker import sentence_texts
-from .deck_writing import prohibits_writing
+from .deck_writing import narrative_issue, prohibits_writing
 from .intake_claims import valid_value
 from .posting_guard import clean_posting
 from .review_drafts import draft, terms
@@ -153,6 +153,23 @@ def story(question, job, work, rows):
     def rank(item):
         words = terms(item[0])
         return len(focus & words), len(adjacent & words), len(role & words), len(topics & words)
+
+    if re.search(r'\b(?:exceptional (?:thing|work)|accomplishment|proudest achievement)\b', question):
+        topic = terms(question) - {
+            'exceptional', 'achievement', 'accomplishment', 'thing', 'done', 'ever', 'is', 've',
+            'proud', 'proudest', 'sentence', 'nobody', 'asked', 'unprompted', 'own', 'initiative'}
+        initiative = re.search(r'\b(?:nobody asked|unprompted|own initiative)\b', question)
+        for text, fact in sorted(work, key=rank, reverse=True):
+            if 'proud' in question:
+                text = 'One example comes to mind. ' + next(sentence_texts(text))
+            if not topic <= terms(text) or narrative_issue(question, text, [fact['quote']]):
+                continue
+            if re.search(r'\b(?:reduced|increased|improved|cut|saved|grew|eliminated|resolved)\b', text, re.I):
+                reason = ('Confirm that you did this on your own initiative. The example only documents the work.'
+                          if initiative else 'Check that this is the accomplishment you want to highlight.')
+                return draft(text, reason, [fact])
+        if ' or ' not in question:
+            return None
 
     text, fact = max(work, key=rank, default=('', None))
     first = next(sentence_texts(text), '')
