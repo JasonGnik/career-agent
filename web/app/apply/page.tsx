@@ -18,6 +18,22 @@ import '../finder/finder.css';
 import '../recruiters/contacts.css';
 import './graphite.css';
 
+function completionSound() {
+  if (!window.AudioContext) return;
+  const context = new AudioContext();
+  const tone = context.createOscillator();
+  const volume = context.createGain();
+  const now = context.currentTime;
+  tone.frequency.value = 660;
+  volume.gain.setValueAtTime(0, now);
+  volume.gain.linearRampToValueAtTime(0.035, now + 0.01);
+  volume.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+  tone.connect(volume).connect(context.destination);
+  tone.onended = () => void context.close();
+  tone.start();
+  tone.stop(now + 0.23);
+}
+
 function filtered(all: Card[], filter: Filter) {
   return filter === 'All' ? all : all.filter(card => (card.status === 'ready') === (filter === 'Ready'));
 }
@@ -75,6 +91,10 @@ function ApplyWorkspace() {
 
 function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecruiter: string | null}) {
   const [data,setData] = useState<Deck|null>(null);
+  const [finished, setFinished] = useState(false);
+  const [sound, setSound] = useState(false);
+  useEffect(() => setSound(localStorage.getItem('review-completion-sound') === 'on'), []);
+  useEffect(() => { if (finished && sound) completionSound(); }, [finished]);
   const [lastYes, setLastYes] = useState<string>();
   const { lookups, refreshLookups, recruiterControls, recruiterDialog } = useRecruiterLookups();
   const latestRecruiter = lookups.find(item => item.job_id === (requestedRecruiter || lastYes));
@@ -106,6 +126,12 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
       if (cursor) {
         const queue = filtered(reviewStack(snapshot.cards), cursor.filter);
         setSelectedId(queue[Math.min(cursor.position, queue.length) - 1]?.finder_id);
+      }
+      if (reviewStack(snapshot.cards).length) setFinished(false);
+      else if (cursor && !snapshot.counts.preparing && !snapshot.pipeline?.some(item => item.status === 'preparing')
+        && !['running', 'queued'].includes(snapshot.finder_run?.status ?? '')) {
+        setSelected('All');
+        setFinished(true);
       }
       setData(snapshot);
       setError('');
@@ -385,7 +411,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
           selected !== 'All' ? <section className="graphite-empty"><h1>{selected === 'Ready' ? 'No ready cards.' : 'No open questions.'}</h1>
             <p>Choose All to review the full deck.</p></section> :
           <section className="graphite-empty" role="status">
-            <div className="flow-label">Applications</div>
+            <div className="flow-label">{finished && !searching && !preparing ? 'Review complete' : 'Applications'}</div>
             <h1>{preparing ? 'Preparing your applications…' : searching ? 'Finding jobs…' : 'No jobs to review.'}</h1>
             {data && !pauses.length && <p>{preparing || searching ? 'Your first match will appear here automatically.' : data.counts.filling ? 'Approved applications are being filled.'
               : data.weekly && data.weekly.picked >= data.weekly.limit ? 'Weekly limit reached. Preparation resumes Monday.'
@@ -398,6 +424,10 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
             }}/>}
           </section>}
         {data && <div className="review-hint">
+          <label><input type="checkbox" checked={sound} onChange={event => {
+            setSound(event.target.checked);
+            localStorage.setItem('review-completion-sound', event.target.checked ? 'on' : 'off');
+          }}/> Completion sound</label>
           {workdayDraft && <span>Workday draft only</span>}
           {!manual && !!pipeline.length && <Link href="/apply/activity">Application activity</Link>}
           {manual > 0 && <Link href="/apply/activity">{manual} for manual review ↗</Link>}

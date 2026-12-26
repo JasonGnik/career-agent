@@ -352,6 +352,7 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
   await page.keyboard.press('n');
   await page.keyboard.press('n');
   await expect(page.getByRole('heading',{name:'No jobs to review.'})).toBeVisible();
+  await expect(page.getByText('Review complete', {exact:true})).toBeVisible();
   expect(note).toBe('');
   await page.goto('/apply/activity');
   await expect(page.getByText(/Filled, not submitted/)).toBeVisible();
