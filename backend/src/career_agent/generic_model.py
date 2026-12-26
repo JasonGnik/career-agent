@@ -1,32 +1,53 @@
-"""Ask a cheap text model only for fields the existing drafts left blank."""
+"""Ask the configured answer model only for blank required fields."""
 import hashlib
 import json
+from datetime import date
 
-from .answer_provider import cost_usd, request_answers
-from .ats_drafting import Answer
-from .config import answer_provider, settings
+from .answer_fill import verified_answers
+from .answer_provider import Answers, RULES, cost_usd, request_answers
+from .answer_sheet import fact_sheet
+from .ats_consent import human_only
+from .ats_drafting import Answer, Draft, outside_applicant_section
+from .ats_schema import coverage
+from .codex_provider import CodexProvider
+from .config import answer_provider, model_provider, readiness, settings
+from .deck_answers import memory_key
 
-MODEL = 'claude-haiku-5-5'
 KIND = 'generic_field_answer'
 RESERVE_USD = 0.01
 
 
-def signature(field) -> str:
-    payload = dict(label=field.label, type=field.type, required=field.required,
-                   options=[option.label for option in field.options])
+def signature(field, context='') -> str:
+    payload = dict(context=context, field=field.model_dump(exclude={'id'}))
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
-def _cached(store, scope, key):
-    if not store:
-        return None
-    row = store.get(scope, KIND, key)
-    return row.get('value') if row else None
+def _codex_facts(store, scope, fields, profile):
+    reusable = {f'memory.{key}' for field in fields if (key := memory_key(field, ''))}
+    facts = []
+    for row in fact_sheet(store, scope):
+        key = row['key']
+        if key.startswith(('document.', 'interview.answers', 'application.eeo.')):
+            continue
+        if key.startswith('memory.'):
+            if key not in reusable:
+                continue
+            row = dict(row, key='application.saved.' + row['id'])
+        facts.append(row)
+    if not facts:
+        facts = [dict(id=key, key='identity.' + key, value=profile[key], source='apply_profile')
+                 for key in ('first_name', 'last_name', 'email', 'phone', 'location') if profile.get(key)]
+    return facts
 
 
-def _remember(store, scope, key, value):
-    if store and value:
-        store.put(scope, KIND, key, {'value': value})
+def _ask_codex(store, scope, run_id, facts, questions, targets, today):
+    provider = CodexProvider(store, scope, run_id)
+    payload = dict(facts=facts, questions=questions, today=today.isoformat())
+    reply = provider.generate([dict(role='user', content=json.dumps(payload))],
+                              [dict(name='fill_answers', input_schema=Answers.model_json_schema())],
+                              RULES, stage='application_answer_judgment', output_limit=8192)
+    proposals = Answers.model_validate(reply.blocks[0]['input']).answers
+    return verified_answers(facts, questions, proposals, targets, today)
 
 
 def ask_haiku(questions, facts):
@@ -37,31 +58,9 @@ def ask_haiku(questions, facts):
     return {item.field_id: item.answer for item in answers}, usage
 
 
-def fill_missing(form, draft, profile, *, store=None, scope='', run_id='', ask=None,
-                 run_cap=1.0, total_cap=1.0):
-    """Fill blank required fields. Cached signatures skip the model. Spend uses the ledger."""
-    answers = dict(draft.answers)
-    pending = []
-    for field in form.fields:
-        if answers[field.id].value or field.file_upload or field.type in ('hidden', 'unsupported', 'file'):
-            continue
-        if not field.required:
-            continue
-        key = signature(field)
-        if cached := _cached(store, scope, key):
-            answers[field.id] = Answer(value=cached, source='model cache', needs_review=True,
-                                       reason='Reused a cached model answer. Check it.')
-            continue
-        pending.append(field)
-    if not pending:
-        return draft.model_copy(update={'answers': answers})
-    questions = [dict(id=field.id, label=field.label, description=field.description,
-                      options=[option.label for option in field.options]) for field in pending]
-    facts = {key: profile.get(key) for key in ('full_name', 'email', 'phone', 'location') if profile.get(key)}
+def _metered_answers(store, scope, run_id, total_cap, run_cap, ask, questions, facts, pending):
     caller = ask or ask_haiku
-    charge = None
-    if store and run_id:
-        charge = store.reserve(scope, run_id, RESERVE_USD, total_cap, run_cap)
+    charge = store.reserve(scope, run_id, RESERVE_USD, total_cap, run_cap) if store and run_id else None
     try:
         proposed, usage = caller(questions, facts)
     except Exception:
@@ -69,28 +68,65 @@ def fill_missing(form, draft, profile, *, store=None, scope='', run_id='', ask=N
             store.settle(scope, charge, 0)
         raise
     if charge:
-        actual = cost_usd('anthropic', usage) if usage else 0
-        store.settle(scope, charge, actual)
-    for field in pending:
-        value = (proposed or {}).get(field.id) or ''
-        if field.options and value and value not in {option.label for option in field.options} | {option.value for option in field.options}:
-            value = ''
-        if value:
-            answers[field.id] = Answer(value=value, source='model', needs_review=True,
-                                       reason='A text model proposed this answer. Check it.')
-            _remember(store, scope, signature(field), value)
-    return draft.model_copy(update={'answers': answers})
+        store.settle(scope, charge, cost_usd('anthropic', usage) if usage else 0)
+    proposals = {}
+    for key, field in pending.items():
+        value = (proposed or {}).get(key)
+        if value and (not field.options or any(value in (o.label, o.value) for o in field.options)):
+            proposals[key] = Answer(value=value)
+    return proposals
 
 
-def configured():
-    return bool(answer_provider(settings()))
+def fill_missing(form, draft, profile, *, store=None, scope='', run_id='', ask=None,
+                 run_cap=1.0, total_cap=1.0, provider='anthropic'):
+    """Fill blank required fields. Reuse only same-posting, same-evidence proposals."""
+    answers = dict(draft.answers)
+    fields = [field for field in form.fields if field.required and not answers[field.id].value
+              and not field.file_upload and field.type not in ('hidden', 'unsupported', 'file')]
+    if provider == 'codex':
+        fields = [field for field in fields if not (field.survey or human_only(field)
+                  or outside_applicant_section(field) or field.control_id == 'account-gate')]
+    if not fields:
+        return draft
+    today = date.today()
+    if provider == 'codex':
+        facts = _codex_facts(store, scope, fields, profile)
+    else:
+        facts = {key: profile.get(key) for key in ('full_name', 'email', 'phone', 'location') if profile.get(key)}
+    context = [form.ats, form.board, form.job_id, provider, today.isoformat(), facts]
+    pending = {}
+    for field in fields:
+        key = signature(field, context)
+        cached = store.get(scope, KIND, key) if store else None
+        if cached:
+            answers[field.id] = Answer.model_validate(cached).model_copy(update={'source': 'model cache'})
+        else:
+            pending[field.id] = field
+    if pending:
+        questions = [dict(id=f.id, label=f.label, description=f.description, type=f.type,
+                          options=[option.label for option in f.options]) for f in pending.values()]
+        if provider == 'codex':
+            proposals = _ask_codex(store, scope, run_id, facts, questions, pending, today)
+        else:
+            proposals = _metered_answers(store, scope, run_id, total_cap, run_cap, ask, questions, facts, pending)
+        for key, answer in proposals.items():
+            answers[key] = answer.model_copy(update=dict(source='model', needs_review=True,
+                                                        reason='A text model proposed this answer. Check it.'))
+            if store:
+                store.put(scope, KIND, signature(pending[key], context), answers[key].model_dump())
+    filled = {key for key, answer in answers.items() if answer.value}
+    return Draft(answers=answers, **coverage(form.fields, filled))
 
 
 def live_model(store, scope, run_id):
-    """Ledger settings for a live walk. None when the cheap model is not configured."""
-    if not store or not configured():
+    """Use the subscription CLI when selected. It records usage without reserving API credit."""
+    if not store:
         return None
     config = settings(store.app_path.parent)
-    return dict(store=store, scope=scope, run_id=run_id or 'generic-walk',
-                run_cap=float(config.get('CAREER_RUN_CAP_USD') or 1),
-                total_cap=float(config.get('CAREER_TOTAL_CAP_USD') or 1))
+    options = dict(store=store, scope=scope, run_id=run_id or 'generic-walk')
+    if model_provider(config) == 'codex':
+        return dict(options, provider='codex') if readiness(config)['ready'] else None
+    selected = answer_provider(config)
+    if selected and selected[0] == 'anthropic':
+        return dict(options, run_cap=float(config['CAREER_RUN_CAP_USD']),
+                    total_cap=float(config['CAREER_TOTAL_CAP_USD']))

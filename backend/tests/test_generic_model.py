@@ -38,3 +38,60 @@ def test_field_signature_changes_when_the_options_change():
     changed = FIELD.model_copy(update={'label': 'Which editor do you prefer?'})
     assert signature(FIELD) != signature(changed)
     assert signature(FIELD) == signature(other)
+
+
+def test_codex_drafts_only_leftovers_reuses_current_evidence_and_never_charges(monkeypatch, tmp_path):
+    import json
+    from career_agent import codex_provider
+    from career_agent.deck_answers import label_key
+    from career_agent.generic_model import live_model
+
+    store = Store(tmp_path)
+    monkeypatch.setenv('CAREER_MODEL_PROVIDER', 'codex')
+    monkeypatch.setenv('CAREER_ALLOW_LIVE', '1')
+    monkeypatch.setattr(codex_provider.shutil, 'which', lambda _: '/fake/codex')
+    monkeypatch.setattr(codex_provider.CodexProvider, 'login', lambda *a, **kw: True)
+    calls = []
+
+    def invoke(self, prompt, schema, options):
+        payload = json.loads(json.loads(prompt.split('\n', 1)[1])['messages'][0]['content'])
+        calls.append(payload['questions'])
+        editor, unknown = payload['questions']
+        fact, = payload['facts']
+        answers = [dict(field_id=editor['id'], answer=fact['value']['answer'], fact_ids=[fact['id']], derived=False),
+                   dict(field_id=unknown['id'], answer='Unsupported', fact_ids=[fact['id']], derived=False)]
+        return dict(tool='fill_answers', content=json.dumps(dict(answers=answers))), dict(input_tokens=40, output_tokens=8)
+
+    monkeypatch.setattr(codex_provider.CodexProvider, 'invoke', invoke)
+    email = FIELD.model_copy(update=dict(id='email', label='Email'))
+    optional = FIELD.model_copy(update=dict(id='optional', label='Portfolio', required=False))
+    unknown = FIELD.model_copy(update=dict(id='extra', label='Where were you born?'))
+    fields = [email, FIELD, unknown, optional]
+    form = FORM.model_copy(update=dict(fields=fields))
+    answers = {f.id: Answer() for f in fields}
+    answers[email.id] = Answer(value=PROFILE['email'])
+    blank = Draft(answers=answers, **coverage(fields, {'email'}))
+    model = live_model(store, 'local', 'run')
+    key = label_key('which editor do you use')
+    store.put('other', 'apply_answer', key, dict(approved_at='today', question=FIELD.label, answer='Different user'))
+    for editor in ('Editor 1', 'Editor 2'):
+        store.put('local', 'apply_answer', key, dict(approved_at='today', question=FIELD.label, answer=editor))
+        result = fill_missing(form, blank, PROFILE, **model)
+        assert result.answered_required == 2
+        assert result.answers[FIELD.id].value == editor
+        assert result.answers[FIELD.id].needs_review
+        assert result.answers['email'].value == PROFILE['email']
+        assert not result.answers['extra'].value
+        assert not result.answers['optional'].value
+        card_field = FIELD.model_copy(update=dict(id='0:' + FIELD.id))
+        card = FORM.model_copy(update=dict(fields=[card_field]))
+        card_blank = Draft(answers={card_field.id: Answer()}, **coverage(card.fields, set()))
+        cached = fill_missing(card, card_blank, PROFILE, **model).answers[card_field.id]
+        assert cached.source == 'model cache' and cached.needs_review and cached.value == editor
+    assert [[q['id'] for q in questions] for questions in calls] == [[FIELD.id, 'extra']] * 2
+    usage = [e['payload'] for e in store.events('local', 'run') if e['kind'] == 'usage']
+    assert len(usage) == 2 and all(u['estimated_usd'] == 0 and u['provider'] == 'codex' for u in usage)
+    with store.db() as db:
+        assert db.execute('SELECT count(*) FROM charges').fetchone()[0] == 0
+    monkeypatch.setenv('CAREER_ALLOW_LIVE', '0')
+    assert live_model(store, 'local', 'run') is None

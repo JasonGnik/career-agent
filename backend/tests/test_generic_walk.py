@@ -136,3 +136,32 @@ def test_page_text_lists_labels_without_a_screenshot(employer):
         text = generic_walk.page_text(extract_fields(page))
     assert 'First name' in text and 'Email' in text
     assert 'screenshot' not in text.casefold()
+
+
+@pytest.mark.parametrize('label', ['Available to Start', 'If selected, when would you be available to start working?'])
+def test_contact_and_availability_read_back_without_a_model(employer, label):
+    employer['html'] = f"""<form id=application>
+        <label>Your electronic mail address<input required></label>
+        <label>City where you live<input required></label>
+        <label>{label}<input required></label>
+        <button>Submit application</button>
+    </form>"""
+    profile = dict(PROFILE, city='Chicago', start_date='2030-01-01')
+    with generic_application.guarded_page() as page:
+        page.goto(URL)
+        result = generic_walk.walk(page, parse_deck_posting(URL), profile, {}, JOB,
+                                   model={'ask': lambda *_: pytest.fail('Unexpected model call')})
+    assert result['status'] == 'review'
+    assert [row['value'] for row in result['pages'][0]['readback']] == [
+        PROFILE['email'], 'Chicago', '2030-01-01']
+    assert not result['submit_clicked']
+
+
+def test_contact_alias_does_not_disclose_applicant_email_to_reference_section(employer):
+    employer['html'] = """<form id=application>
+        <fieldset><legend>Reference</legend><label>Your electronic mail address<input required></label></fieldset>
+        <button>Submit application</button>
+    </form>"""
+    result = walk(employer)
+    assert result['status'] == 'needs_manual'
+    assert not result['draft'].answers['generic_0'].value

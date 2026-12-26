@@ -167,13 +167,13 @@ def walk(page, posting, profile, files, job, rows=(), *, today=None, model=None,
     from .ats_filler import fill_fields, readback
 
     skill = load_skill(posting.ats)
-    pages, collected = [], []
+    pages, collected, proposals = [], [], {}
     proposal = None
     previous = None
 
     def done(status, reason, text=''):
         return dict(status=status, reason=reason, pages=pages, fields=collected,
-                    submit_clicked=False, page_text=text, skill=skill['ats'],
+                    proposals=proposals, submit_clicked=False, page_text=text, skill=skill['ats'],
                     skill_proposal=proposal)
 
     for index in range(PAGE_LIMIT):
@@ -201,6 +201,9 @@ def walk(page, posting, profile, files, job, rows=(), *, today=None, model=None,
         form = _form(posting, frame, fields)
         if approved is None:
             draft = draft_page(form, profile, files, job, rows, today, model, interview)
+            if collect:
+                proposals.update({card_id(index, key): answer for key, answer in draft.answers.items()
+                                  if answer.source in ('model', 'model cache')})
             if missing := _missing(form, draft):
                 return dict(**done('needs_manual', 'No answer for ' + missing[0] + '.', text), draft=draft)
         else:

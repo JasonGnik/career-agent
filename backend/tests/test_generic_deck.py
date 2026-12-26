@@ -108,3 +108,40 @@ def test_big_three_stay_off_the_walker(ats, url, monkeypatch, tmp_path):
     result = deck_browser.fill_approved(form, draft, {}, {}, 'Example Studio', tmp_path / 'page.png')
     assert result['submit_clicked'] is False
     assert result['status'] == 'needs_manual'
+
+
+def test_card_retains_model_draft_from_walker_for_approval(employer, tmp_path, monkeypatch):
+    employer['html'] = STEPS.replace('Phone<input type=tel required>', 'Which editor do you use?<input required>')
+    calls = []
+
+    def ask(questions, facts):
+        calls.append([q['label'] for q in questions])
+        return {q['id']: 'Example Editor' for q in questions}, {}
+
+    monkeypatch.setattr('career_agent.generic_model.live_model',
+                        lambda store, scope, run_id: dict(store=store, scope=scope, run_id=run_id, ask=ask))
+    store, scope, review = prepared(tmp_path, employer)
+    question = next(field for field in review['form']['fields'] if field['label'] == 'Which editor do you use?')
+    answer = review['answers'][question['id']]
+    assert answer['needs_review'] and answer['value'] == 'Example Editor'
+    assert calls == [['Which editor do you use?']]
+    reviewed = {key: review['answers'][key]['value'] for key in review['review_question_ids']}
+    deck.decide(store, scope, 1, action='accept', version=review['version'],
+                reviewed_snapshot=review['review_snapshot'], reviewed_answers=reviewed)
+    result = deck.execute_deck(store, store.claim())
+    assert result['status'] == 'dry_run_filled' and not result['submit_clicked']
+    assert len(calls) == 1
+
+
+def test_unresolved_question_is_asked_once_and_stays_visible(employer, tmp_path, monkeypatch):
+    employer['html'] = STEPS.replace('Phone<input type=tel required>', 'Which editor do you use?<input required>')
+    calls = []
+
+    def ask(questions, facts):
+        calls.extend(q['label'] for q in questions)
+        return {}, {}
+
+    monkeypatch.setattr('career_agent.generic_model.live_model', lambda *_: dict(ask=ask))
+    _, _, review = prepared(tmp_path, employer)
+    assert calls == ['Which editor do you use?']
+    assert review['missing']
