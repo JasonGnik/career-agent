@@ -115,7 +115,7 @@ test('a partial search explains zero matches without a spend breakdown', () => {
       top_reasons: ['title', 'location'] } };
   const text = renderToStaticMarkup(createElement(SearchPlan, {
     run, view: emptyProgress(), criteria, options, busy: false, cleared: 0, async onCleared() {}, error: '', warning: '', searchId: 'default',
-    start() {}, edit() {},
+    start() {}, edit() {}, addTarget() {},
   })).replace(/<[^>]+>/g, '');
   assert.match(text, /No new matches/);
   assert.ok(text.includes(run.message));

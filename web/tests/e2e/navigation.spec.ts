@@ -16,11 +16,11 @@ test('tracker filters its eight recorded applications from home', async ({ page 
   expect(writes).toEqual([]);
 });
 
-test('home leads new users to the interview and existing users to Finder', async ({ page }) => {
+test('home leads new users to quick setup and existing users to Finder', async ({ page }) => {
   let started = false;
   await page.route('**/api/profile/intake/status', route => route.fulfill({ json: { started } }));
   await page.goto('/');
-  await expect(page.locator('.hero-actions .primary-button')).toHaveAttribute('href', '/interview');
+  await expect(page.locator('.hero-actions .primary-button')).toHaveAttribute('href', '/finder?setup=1');
   started = true;
   await page.reload();
   await expect(page.locator('.hero-actions .primary-button')).toHaveAttribute('href', '/finder?view=applications');
@@ -263,4 +263,22 @@ test('Gmail sync shows a new LinkedIn connection and preserves the draft without
   await expect(summary).toContainText('Connected Dec 21');
   await expect(page.getByText('Next, message them')).toBeVisible();
   await expect(draft).toHaveValue('Thanks for connecting!');
+});
+
+test('Today counts reviewable jobs and recovers from failed activity reads', async ({page}) => {
+  await page.route('**/api/profile/intake/status', route => route.fulfill({json:{started:true}}));
+  await page.route('**/api/applications/history', route => route.fulfill({json:{
+    application_tracker:{current:{interview:2,offer:1},no_response:3}, followups:[{due:true},{due:false}],
+  }}));
+  let failed = true;
+  await page.route('**/api/apply-deck', route => failed ? route.fulfill({status:500}) : route.fulfill({json:{
+    cards:[{status:'awaiting_answer'}, {status:'unsupported'}], weekly:{picked:2,found:4},
+  }}));
+  await page.goto('/');
+  await expect(page.getByRole('alert').filter({hasText:'saved work'})).toBeVisible();
+  failed = false;
+  await page.getByRole('button', {name:'Try again'}).click();
+  await expect(page.getByRole('link', {name:/1 Job to review 1 needs your input/})).toBeVisible();
+  await expect(page.getByRole('link', {name:/4 Matches this week/})).toBeVisible();
+  await expect(page.getByRole('link', {name:/2 Interviews.*1 follow-ups due/})).toBeVisible();
 });

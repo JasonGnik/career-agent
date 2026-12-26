@@ -4,7 +4,7 @@ import { LoadState } from '../load-state';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { SearchPlan } from './plan';
 import type { Deck } from '../apply/state';
-import { selectionWarning } from './selections';
+import { addRole, selectionWarning } from './selections';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { CommandBar } from '../shell';
@@ -125,5 +125,15 @@ function Finder({searchId}: {searchId: string}) {
   return <SearchPlan criteria={criteria} options={options} run={run} view={view} deck={deck} searchId={searchId}
     busy={starting} cleared={cleared} onCleared={onCleared} error={error}
     warning={selectionWarning(criteria, !!profile.facts.length) || status.message || (!status.ready ? 'Live runs are disabled on this server.' : '')}
+    addTarget={async role => {
+      if (locked.current) return;
+      locked.current = true;
+      setStarting(true); setError('');
+      try {
+        const next = addRole(criteria, role, Object.keys(options.roles));
+        setCriteria(await api<FinderCriteria>(searchPath('/finder/criteria', searchId), {method: 'PUT', body: JSON.stringify(next)}));
+      } catch { setError('Couldn’t save this role. Try adding it again.'); }
+      finally { locked.current = false; setStarting(false); }
+    }}
     edit={() => {setEditing(true); window.scrollTo(0,0);}} start={() => find(criteria)} />;
 }
