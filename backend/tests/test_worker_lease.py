@@ -103,3 +103,40 @@ def test_orphaned_queued_journey_does_not_starve_generic_work(tmp_path,monkeypat
     with (tmp_path/'worker.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         assert view(s,s.get(SCOPE,'journey','orphan'))['can_resume'] is False
+
+
+@pytest.mark.parametrize('workday', [False, True])
+def test_fill_burst_leaves_excess_queued_and_allows_preparation(tmp_path, monkeypatch, workday):
+    from threading import Event
+    from career_agent import apply_deck, worker
+
+    store = Store(tmp_path)
+    started, release, prepared = Event(), Event(), Event()
+    pool = worker.FillPool()
+    monkeypatch.setattr(worker, '_fills', pool)
+
+    def execute(store, run):
+        if run['payload']['stage'] == 'prepare':
+            prepared.set()
+        else:
+            started.set()
+            release.wait(10)
+        store.finish(SCOPE, run['id'], 'completed', {})
+
+    monkeypatch.setattr(apply_deck, 'execute_deck', execute)
+    try:
+        for job_id in range(5):
+            store.put(SCOPE, 'apply_card', f'finder-{job_id}',
+                      dict(authorized_submit=True, workday_on_approval=workday))
+            with store.db() as db:
+                apply_deck.queue(db, SCOPE, job_id, 'fill', False)
+        with store.db() as db:
+            apply_deck.queue(db, SCOPE, 5, 'prepare', False, priority=False)
+        for _ in range(3):
+            assert tick(store, keep_tabs=True)[0]
+        assert started.wait(2) and prepared.is_set()
+        statuses = sorted(run['status'] for run in store.runs(SCOPE) if run['stage'] == 'fill')
+        assert statuses == ['queued'] * 3 + ['running'] * 2
+    finally:
+        release.set()
+        pool.stop(store)

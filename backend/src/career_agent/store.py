@@ -264,7 +264,7 @@ class Store:
                 ids[agent] = rid
         return ids
 
-    def claim(self, *, priority_only=False):
+    def claim(self, *, priority_only=False, skip_fills=False):
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             experiment = self._experiment_state(db)
@@ -281,6 +281,8 @@ class Store:
                 (now(), priority_only)).fetchall()
             for row in rows:
                 payload = json.loads(row['payload'])
+                if skip_fills and payload.get('agent') == 'apply_deck' and payload.get('stage') == 'fill':
+                    continue
                 if paused and payload.get('agent') != 'apply_deck':
                     continue  # Deck browser work is free; metered prep independently enforces the cap.
                 # Explicit application workflows own their runs; the daemon must

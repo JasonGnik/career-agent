@@ -6,7 +6,9 @@ daemon is idle or paused. Approved Workday tabs remain available between queue t
 """
 from .file_io import lock_exclusive
 import os
+import signal
 import time
+from contextlib import nullcontext
 from threading import Event, Lock, Thread
 from pathlib import Path
 from .store import Store
@@ -41,14 +43,14 @@ def tick(store, *, recover=False, keep_tabs=False):
         # A queued record alone is not a live owner (launch may have crashed).
         # Only the execution lease excludes this worker, so orphaned records
         # cannot starve unrelated generic preparation work.
-        run = store.claim(priority_only=True)
+        run = _fills.claim(store, priority_only=True)
         if not run:
-            if not paused:
+            if not paused and not _fills.stopping.is_set():
                 advance_campaigns(store)
-            run = store.claim()
+            run = _fills.claim(store)
         if not run:
             from .apply_deck import auto_accept_next
-            if paused or os.getenv('CAREER_ISOLATED_PROFILE') == '1':
+            if paused or _fills.stopping.is_set() or _fills.full() or os.getenv('CAREER_ISOLATED_PROFILE') == '1':
                 return False, True
             return auto_accept_next(store), True
         agent = run['payload'].get('agent', 'opportunity')
@@ -59,8 +61,8 @@ def tick(store, *, recover=False, keep_tabs=False):
                 # Keep the execution lease while the daemon serves approvals during discovery.
                 search = Thread(target=execute_finder, args=(store, run), daemon=True)
                 search.start()
-                while search.is_alive():
-                    if urgent := store.claim(priority_only=True):
+                while search.is_alive() and not _fills.stopping.is_set():
+                    if urgent := _fills.claim(store, priority_only=True):
                         execute_application(store, urgent, keep_tabs)
                     else:
                         search.join(timeout=0.5)
@@ -75,7 +77,47 @@ def tick(store, *, recover=False, keep_tabs=False):
         return True, True
 
 
-_browser_profile = Lock()
+class FillPool:
+    """The daemon is the sole dispatcher. Excess fills stay in SQLite."""
+
+    def __init__(self):
+        self.active = {}
+        self.profile = Lock()
+        self.stopping = Event()
+
+    def full(self):
+        return len(self.active) >= 2
+
+    def claim(self, store, *, priority_only=False):
+        if self.stopping.is_set():
+            return None
+        self.active = {rid: task for rid, task in self.active.items() if task.is_alive()}
+        return store.claim(priority_only=priority_only, skip_fills=self.full())
+
+    def start(self, store, run, *, private_context):
+        from .apply_deck import execute_deck
+
+        def fill():
+            with nullcontext() if private_context else self.profile:
+                if not self.stopping.is_set():
+                    execute_deck(store, run)
+
+        task = Thread(target=fill, name='fill-' + run['id'], daemon=True)
+        self.active[run['id']] = task
+        task.start()
+
+    def stop(self, store):
+        self.stopping.set()
+        deadline = time.monotonic() + 1
+        for task in self.active.values():
+            if task.is_alive():
+                task.join(max(0, deadline - time.monotonic()))
+        with store.db() as db:
+            db.executemany("UPDATE runs SET status='interrupted' WHERE id=? AND status='running'",
+                           [(rid,) for rid in self.active])
+
+
+_fills = FillPool()
 
 
 def execute_application(store, run, keep_tabs):
@@ -88,14 +130,8 @@ def execute_application(store, run, keep_tabs):
     from .apply_deck import execute_deck
     payload = run['payload']
     card = store.get(run['scope'], 'apply_card', f"finder-{payload['finder_id']}") if keep_tabs and payload['stage'] == 'fill' else None
-    if card and card.get('workday_on_approval'):
-        Thread(target=execute_deck, args=(store, run), name='workday-' + run['id'], daemon=True).start()
-    elif card and card.get('authorized_submit'):
-        def run_approved():
-            with _browser_profile:
-                execute_deck(store, run)
-
-        Thread(target=run_approved, name='approved-' + run['id'], daemon=True).start()
+    if card and (card.get('workday_on_approval') or card.get('authorized_submit')):
+        _fills.start(store, run, private_context=card.get('workday_on_approval'))
     else:
         execute_deck(store, run)
 
@@ -108,7 +144,7 @@ def main():
             lock_exclusive(owner, blocking=False)
         except BlockingIOError:
             raise SystemExit('A local worker is already running')
-        stop_background = Event()
+        stop_background = _fills.stopping
         Thread(target=prepare_summaries, args=(store, stop_background), name="card-summaries", daemon=True).start()
         Thread(target=run_recruiter_worker, args=(store, 'local-candidate', stop_background),
                name='recruiter-lookup', daemon=True).start()
@@ -119,10 +155,10 @@ def main():
         next_draft_check = 0
         next_maintenance_check = 0
         try:
-            while True:
+            while not stop_background.is_set():
                 executed, recovered = tick(store, recover=recovery_pending, keep_tabs=True)
                 recovery_pending = not recovered
-                if not executed:
+                if not executed and not stop_background.is_set():
                     if recovered and time.monotonic() >= next_draft_check:
                         queue_existing_drafts(store)
                         next_draft_check = time.monotonic() + 30
@@ -132,8 +168,13 @@ def main():
                         next_maintenance_check = time.monotonic() + 300
                     time.sleep(0.5)
         finally:
-            stop_background.set()
+            _fills.stop(store)
 
 
 if __name__ == '__main__':
+    def terminate(*_):
+        _fills.stopping.set()
+
+    signal.signal(signal.SIGTERM, terminate)
+    signal.signal(signal.SIGINT, terminate)
     main()
