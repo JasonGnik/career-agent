@@ -90,10 +90,10 @@ class SubscriptionProvider:
             raise ValueError(f'Expected CAREER_MODEL_PROVIDER={self.name}')
         if not state['ready']:
             raise ValueError('Live calls are disabled. ' + '; '.join(state['missing']))
-        self.model, setup = CLI_SETUP[self.name]
+        self.model = state['model']
         executable = shutil.which(self.name)
         if not executable:
-            raise ValueError(setup)
+            raise ValueError(CLI_SETUP[self.name][1])
         self.executable = str(Path(executable).absolute())
         self.env = codex_env()
 
@@ -104,6 +104,8 @@ class SubscriptionProvider:
         state = readiness(settings(self.store.app_path.parent), model_key=self.readiness_model)
         if state['model_provider'] != self.name:
             raise BudgetStop('Model provider changed during this run')
+        if state['model'] != self.model:
+            raise BudgetStop('Model changed during this run')
         if not state['ready']:
             raise BudgetStop('; '.join(state['missing']))
 
@@ -147,7 +149,7 @@ class SubscriptionProvider:
                 raise BudgetStop('Run cleared')
             self.store.event(self.scope, self.run_id, 'model_request', {**meta, 'tools': names})
             try:
-                reply, usage = self.invoke(prompt, schema, options)
+                reply, usage, meta['model'] = self.invoke(prompt, schema, options, stage)
                 tool, content = reply['tool'], reply['content']
                 if tool not in choices or not isinstance(content, str):
                     raise ValueError()
@@ -181,8 +183,8 @@ class SubscriptionProvider:
         cached = usage.get('cached_input_tokens')
         if type(cached) is int and 0 <= cached <= tokens.get('input_tokens', 0):
             meta['cached_input_tokens'] = cached
-        self.store.event(self.scope, self.run_id, 'usage', {**meta, **tokens, 'estimated_usd': 0,
-                         'pricing_basis': f'{self.model} subscription' + ('' if tokens else ' (token usage unavailable)'),
+        self.store.event(self.scope, self.run_id, 'usage', {**meta, **tokens,
+                         'pricing_basis': f'{self.name} subscription' + ('' if tokens else ' (token usage unavailable)'),
                          'latency_ms': round((time.monotonic() - started) * 1000)})
         return ModelReply(blocks, stop_reason=stop_reason, call_id=call_id, **tokens)
 
@@ -193,13 +195,16 @@ class CodexProvider(SubscriptionProvider):
 
     login = staticmethod(signed_in)
 
-    def invoke(self, prompt, schema, options):
+    def invoke(self, prompt, schema, options, stage):
         workdir = options['cwd']
         schema_path = Path(workdir) / 'schema.json'
         output = Path(workdir) / 'reply.json'
         schema_path.write_text(json.dumps(schema), encoding='utf-8')
+        form_fill = stage in ('application_navigation', 'application_answer_judgment', 'form_fill')
+        effort = ['-c', 'model_reasoning_effort="low"'] if form_fill else []
         result = subprocess.run([
                 self.executable, 'exec', '--json', '--ignore-user-config', '--ignore-rules',
+                '-m', self.model, *effort,
                 '--sandbox', 'read-only', '--ephemeral', '--skip-git-repo-check',
                 '-c', 'approval_policy="never"', '-c', 'forced_login_method="chatgpt"',
                 '-c', 'cli_auth_credentials_store="auto"',
@@ -221,7 +226,7 @@ class CodexProvider(SubscriptionProvider):
                 cli_failure(line + '\n' + (result.stderr or ''))
         if result.returncode or not output.exists():
             cli_failure((result.stderr or '') + '\n' + (result.stdout or ''))
-        return json.loads(output.read_text(encoding='utf-8')), usage
+        return json.loads(output.read_text(encoding='utf-8')), usage, self.model
 
 
 class ClaudeProvider(SubscriptionProvider):
@@ -230,7 +235,7 @@ class ClaudeProvider(SubscriptionProvider):
 
     login = staticmethod(claude_signed_in)
 
-    def invoke(self, prompt, schema, options):
+    def invoke(self, prompt, schema, options, stage):
         result = subprocess.run([
             self.executable, '-p', '--tools', '', '--strict-mcp-config', '--disallowedTools', 'mcp__*',
             '--setting-sources', '',
@@ -241,4 +246,6 @@ class ClaudeProvider(SubscriptionProvider):
         response = json.loads(result.stdout)
         if response['is_error']:
             cli_failure(result.stdout)
-        return response['structured_output'], response.get('usage') or {}
+        models = response.get('modelUsage')
+        model = ', '.join(models) if isinstance(models, dict) and models else response.get('model')
+        return response['structured_output'], response.get('usage') or {}, model or 'Unknown'

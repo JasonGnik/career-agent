@@ -14,14 +14,14 @@ CLI_SETUP = {
 }
 API_KEYS = {'anthropic': ('ANTHROPIC_API_KEY', 'Anthropic'), 'openai': ('OPENAI_API_KEY', 'OpenAI'),
             'gemini': ('GEMINI_API_KEY', 'Gemini')}
-PROVIDER_MODELS = {'openai': 'CAREER_OPENAI_MODEL', 'gemini': 'CAREER_GEMINI_MODEL'}
+PROVIDER_MODELS = {'openai': 'CAREER_OPENAI_MODEL', 'gemini': 'CAREER_GEMINI_MODEL', 'codex': 'CAREER_CODEX_MODEL'}
 GEMINI = 'gemini-3.1-flash-lite'
 HAIKU = 'claude-haiku-5-5'
 # Standard USD per million tokens. Higher long-context tiers apply at reservation and settlement.
 MODEL_RATES = {'gpt-4.1-mini': (.40, 1.60), GEMINI: (.25, 1.50), HAIKU: (.10, .50), 'claude-sonnet-4-6': (3., 15.),
                'claude-sonnet-5-5': (2., 10.), 'claude-opus-5-5': (4., 20.)}
 KEYS = ('CAREER_ANSWER_PROVIDER', 'CAREER_ANSWER_EFFORT', 'META_MODEL_API_KEY', 'CAREER_ANTHROPIC_CONSOLE_PROFILE', 'OPENAI_API_KEY', 'CAREER_OPENAI_MODEL', 'GEMINI_API_KEY', 'CAREER_GEMINI_MODEL', 'CAREER_RESUME_GATE', 'CAREER_RESUME_GATE_MARGIN',
-        'CAREER_MODEL_PROVIDER', 'CAREER_CHECK_MODEL', 'CAREER_RECHECK_MODEL', 'CAREER_FINDER_MODEL', 'CAREER_PROMPT_CACHE','CAREER_INTERVIEW_MODEL', 'CAREER_PROFILE_IMPORT_MODEL', 'CAREER_TAILOR_MODEL', 'CAREER_COVER_MODEL',
+        'CAREER_MODEL_PROVIDER', 'CAREER_CODEX_MODEL', 'CAREER_CHECK_MODEL', 'CAREER_RECHECK_MODEL', 'CAREER_FINDER_MODEL', 'CAREER_PROMPT_CACHE','CAREER_INTERVIEW_MODEL', 'CAREER_PROFILE_IMPORT_MODEL', 'CAREER_TAILOR_MODEL', 'CAREER_COVER_MODEL',
         'CAREER_APPLICATION_MODEL', 'CAREER_JUDGMENT_MODEL', 'CAREER_MEMORY_MODEL', 'CAREER_WRITING_MODEL', 'ANTHROPIC_API_KEY', 'CAREER_OPPORTUNITY_MODEL', 'CAREER_ALLOW_LIVE',
         'CAREER_TOTAL_CAP_USD', 'CAREER_RUN_CAP_USD', 'CAREER_INPUT_USD_PER_MTOK',
         'CAREER_OUTPUT_USD_PER_MTOK')
@@ -59,6 +59,7 @@ def resolve_settings(values):
     resolved = {key: str(values.get(key, '')) for key in KEYS}
     resolved['CAREER_ALLOW_LIVE'] = resolved['CAREER_ALLOW_LIVE'] or '1'
     resolved['CAREER_MODEL_PROVIDER'] = resolved['CAREER_MODEL_PROVIDER'] or 'anthropic'
+    resolved['CAREER_CODEX_MODEL'] = resolved['CAREER_CODEX_MODEL'] or 'gpt-6.3-astra'
     resolved['CAREER_OPENAI_MODEL'] = resolved['CAREER_OPENAI_MODEL'] or 'gpt-4.1-mini'
     resolved['CAREER_GEMINI_MODEL'] = resolved['CAREER_GEMINI_MODEL'] or GEMINI
     resolved['CAREER_OPPORTUNITY_MODEL'] = resolved['CAREER_OPPORTUNITY_MODEL'] or HAIKU
@@ -118,7 +119,7 @@ def readiness(values=None, *, model_key='CAREER_OPPORTUNITY_MODEL'):
     if v.get('CAREER_ALLOW_LIVE') != '1':
         missing.append('Live calls are disabled on this server')
     return {'model_provider': provider, 'ready': not missing, 'configured': configured, 'key_present': key_present,
-            'model': CLI_SETUP[provider][0] if provider in CLI_SETUP else v.get(model_key) or 'Not configured', 'missing': missing,
+            'model': CLI_SETUP[provider][0] if provider == 'claude' else v.get(model_key) or 'Not configured', 'missing': missing,
             'run_cap': numbers.get('CAREER_RUN_CAP_USD', 0), 'total_cap': numbers.get('CAREER_TOTAL_CAP_USD', 0)}
 
 

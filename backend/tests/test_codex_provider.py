@@ -27,8 +27,14 @@ def test_default_provider_is_anthropic(config, monkeypatch, tmp_path):
     assert providers.create_provider(Store(tmp_path), 'one', 'run') == 'anthropic constructor'
 
 
-def test_codex_reply_uses_existing_tool_blocks_and_subscription_trace(config, monkeypatch, tmp_path):
+@pytest.mark.parametrize('stage, override', [
+    ('rubric', None), ('application_navigation', 'gpt-test-1'), ('application_answer_judgment', None),
+])
+def test_codex_reply_uses_existing_tool_blocks_and_subscription_trace(config, monkeypatch, tmp_path, stage, override):
     monkeypatch.setenv('CAREER_MODEL_PROVIDER', 'codex')
+    if override:
+        monkeypatch.setenv('CAREER_CODEX_MODEL', override)
+    model = override or 'gpt-6.3-astra'
     monkeypatch.delenv('CAREER_ALLOW_SUBMIT', raising=False)
     monkeypatch.setattr(codex_provider.shutil, 'which', lambda _: '/fake/codex')
 
@@ -36,6 +42,8 @@ def test_codex_reply_uses_existing_tool_blocks_and_subscription_trace(config, mo
         if command[1:] == ['login', 'status']:
             return subprocess.CompletedProcess(command, 0, '', 'Logged in using ChatGPT')
         assert command[1] == 'exec' and '--json' in command
+        assert command[command.index('-m') + 1] == model
+        assert ('model_reasoning_effort="low"' in command) == (stage != 'rubric')
         assert command[command.index('--sandbox') + 1] == 'read-only'
         assert '--ephemeral' in command and '--ignore-user-config' in command and 'shell_tool' in command
         assert not {'ANTHROPIC_API_KEY', 'OPENAI_API_KEY'} & options['env'].keys()
@@ -51,7 +59,7 @@ def test_codex_reply_uses_existing_tool_blocks_and_subscription_trace(config, mo
     assert live_status()['ready']
     store = Store(tmp_path)
     provider = providers.create_provider(store, 'one', 'run')
-    reply = provider.generate([], [{'name': 'judge', 'input_schema': {'type': 'object'}}], 'Judge.', stage='rubric')
+    reply = provider.generate([], [{'name': 'judge', 'input_schema': {'type': 'object'}}], 'Judge.', stage=stage)
     assert reply.blocks == [{'type': 'tool_use', 'id': reply.blocks[0]['id'], 'name': 'judge', 'input': {'score': 4}}]
     assert reply.blocks[0]['id'] and reply.stop_reason == 'tool_use' and reply.cost == 0
     usage = next(event['payload'] for event in store.events('one', 'run') if event['kind'] == 'usage')
@@ -59,7 +67,8 @@ def test_codex_reply_uses_existing_tool_blocks_and_subscription_trace(config, mo
     assert usage['input_tokens'] == reply.input_tokens == 21000
     assert usage['output_tokens'] == reply.output_tokens == 600
     assert usage['cached_input_tokens'] == 9856
-    assert usage['estimated_usd'] == 0 and not submit_enabled()
+    assert usage['model'] == model
+    assert 'estimated_usd' not in usage and not submit_enabled()
 
 
 def test_claude_reports_usage_and_does_not_treat_text_as_errors(config, monkeypatch, tmp_path):
@@ -71,7 +80,8 @@ def test_claude_reports_usage_and_does_not_treat_text_as_errors(config, monkeypa
             return subprocess.CompletedProcess(command, 0, '{"loggedIn":true,"authMethod":"claude.ai"}')
         usage = dict(input_tokens=400, output_tokens=100, cache_read_input_tokens=500, cache_creation_input_tokens=150)
         reply = dict(tool='', content='I fixed rate limit errors.')
-        return subprocess.CompletedProcess(command, 0, json.dumps(dict(is_error=False, structured_output=reply, usage=usage)))
+        response = dict(is_error=False, structured_output=reply, usage=usage, modelUsage={'claude-test': {}})
+        return subprocess.CompletedProcess(command, 0, json.dumps(response))
 
     monkeypatch.setattr(subprocess, 'run', run)
     store = Store(tmp_path)
@@ -79,6 +89,9 @@ def test_claude_reports_usage_and_does_not_treat_text_as_errors(config, monkeypa
     assert reply.blocks[0]['text'] == 'I fixed rate limit errors.'
     assert reply.input_tokens == 400 and reply.output_tokens == 100
     assert reply.cache_read_input_tokens == 500 and reply.cache_creation_input_tokens == 150
+    usage = next(event['payload'] for event in store.events('one', 'run') if event['kind'] == 'usage')
+    assert usage['model'] == 'claude-test' and usage['provider'] == 'claude'
+    assert 'estimated_usd' not in usage
     assert store.run_cost('one', 'run')['estimated_usd'] == 0
 
 
@@ -149,7 +162,7 @@ def test_codex_rejects_anthropic_search_without_switching(config, monkeypatch, t
     monkeypatch.setattr(codex_provider.shutil, 'which', lambda _: '/fake/codex')
     monkeypatch.setattr(providers, 'AnthropicProvider', lambda *a, **kw: pytest.fail('Switched to Anthropic'))
     store = Store(tmp_path)
-    assert readiness()['model'] == 'Codex CLI'
+    assert readiness()['model'] == 'gpt-6.3-astra'
     provider = providers.create_provider(store, 'one', 'run')
     assert isinstance(provider, codex_provider.CodexProvider)
     with pytest.raises(ValueError, match='Server-side search tools require'):

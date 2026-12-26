@@ -14,10 +14,10 @@ def contract(agent, *, max_results=5, base_edit=True, max_turns=None, model=None
     model_key = MODEL_KEYS.get(agent, 'CAREER_OPPORTUNITY_MODEL')
     judgment_model = config.get('CAREER_JUDGMENT_MODEL') or config.get('CAREER_OPPORTUNITY_MODEL')
     provider = config.get('CAREER_MODEL_PROVIDER')
-    if provider in CLI_SETUP:
-        model = judgment_model = CLI_SETUP[provider][0]
-    elif provider in PROVIDER_MODELS:
+    if provider in PROVIDER_MODELS:
         model = judgment_model = config[PROVIDER_MODELS[provider]]
+    elif provider in CLI_SETUP:
+        model = judgment_model = CLI_SETUP[provider][0]
     prompt = f'agents/{agent}/system.md'
     limits, tools = {}, []
     if agent == 'opportunity':

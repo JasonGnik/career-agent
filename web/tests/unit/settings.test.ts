@@ -7,7 +7,7 @@ import { ProviderForm, type Settings } from '../../app/settings/provider';
 const settings: Settings = {
   openai_model: "gpt-4.1-mini", openai_key_set: false,
   gemini_model: "gemini-3.1-flash-lite", gemini_key_set: false,
-  model_provider: 'anthropic', model: 'sample-model', codex_available: false,
+  model_provider: 'anthropic', model: 'sample-model', codex_available: false, codex_model: 'gpt-6.3-astra',
   anthropic_console_available: false, anthropic_console_connected: false,
   anthropic_key_set: true, live_enabled: true, submit_enabled: false,
   run_cap_usd: 1, total_cap_usd: 10, input_rate: 0.1, output_rate: 0.5,
@@ -33,6 +33,8 @@ test('Anthropic shows the configured model and rates without exposing stored key
 test('Codex offers installation help only when missing and needs no Anthropic inputs', () => {
   const html = render({ model_provider: 'codex' });
   assert.match(html, /Codex CLI not found/);
+  assert.match(html, /name="codex_model" value="gpt-6.3-astra"/);
+  assert.match(html, /Form filling uses low reasoning effort/);
   assert.match(html, /npm install/);
   assert.doesNotMatch(html, /anthropic_api_key|input_rate|output_rate/);
   const detected = render({ model_provider: 'codex', codex_available: true });
