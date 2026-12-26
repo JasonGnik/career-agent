@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { api, accountUrl } from '../api';
 import { useAnswerPreparation } from './answer-preparation';
+import { companySiteLink } from './company-site';
 import { boardName, followUpStep, formatManualAnswers, incompleteCheck, pipelineGroups, pipelineStage, postingLink, type PipelineItem } from './state';
 
 type Materials = {letter: string; answers: Record<string, string>};
@@ -85,6 +86,7 @@ function PipelineRow({item, status, manual, retry, review}: {
     return () => controller.abort();
   }, [open, item.finder_id, item.has_readback, item.status]);
   const url = postingLink(item.job);
+  const companyLink = manual && companySiteLink(item);
   const id = item.finder_id;
   const unconfirmed = item.status === 'submission_unconfirmed';
   const verifying = item.status === 'awaiting_verification' || item.status === 'captcha_pending';
@@ -93,13 +95,13 @@ function PipelineRow({item, status, manual, retry, review}: {
     : item.id && '/apply-deck/manual-materials?application_id=' + encodeURIComponent(item.id);
   return <details onToggle={event => setOpen(event.currentTarget.open)}>
     <summary><span>{item.job.company || 'Company unavailable'} · {item.job.title || 'Role unavailable'} · {boardName(item.job)} · {status}</span>
-      {(manual || unconfirmed) && <small className="manual-step">{followUpStep(item)}</small>}</summary>
+      {(manual || unconfirmed) && <small className="manual-step">{followUpStep(item)} {companyLink}</small>}</summary>
     {canReview && <p>Review the questions and proposed answers.</p>}
     {canReview && review && <button className="finder-new" onClick={() => review(id, item.search_id)}>Open review card</button>}
     {item.reason && !verifying && !incompleteCheck(item) && !item.can_retry_preparation && <p>{item.reason}</p>}
     {!!item.missing_labels?.length && <><h4>Missing required answers</h4>
       <ul>{item.missing_labels.map((group, index) => <li key={index}>{group.join(' or ')}</li>)}</ul></>}
-    {url && !unconfirmed && item.status !== 'captcha_pending' && <p><a href={url.href} target="_blank" rel="noreferrer">Open job posting</a></p>}
+    {url && !companyLink && !unconfirmed && item.status !== 'captcha_pending' && <p><a href={url.href} target="_blank" rel="noreferrer">Open job posting</a></p>}
     {manual && !verifying && open && materialsPath && <ManualMaterials key={materialsPath} path={materialsPath} draftId={item.draft_pending ? id : undefined}/>}
     {retry && id != null && item.can_prepare_workday &&
       <button className="finder-new" onClick={() => void retry(id)}>Return Workday job to review</button>}

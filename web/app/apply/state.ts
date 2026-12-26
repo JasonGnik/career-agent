@@ -54,7 +54,7 @@ export function sourceLabel(a: Answer) {
   if (a.source === 'source proposal') return 'Suggested job board';
   if (a.source === 'acknowledgement proposal') return 'Review employer acknowledgement';
   if (['choice proposal','export status proposal','export follow-up proposal'].includes(a.source)) return 'Proposed choice';
-  if (a.source === 'model draft') return 'Model draft';
+  if (['model draft', 'model', 'model cache'].includes(a.source)) return 'Model draft';
   if (a.source === 'profile draft' || a.source === 'experience draft' || a.source === 'profile.experience_years' && a.needs_review) return 'Draft from your background';
   if (a.source === 'letter template') return 'Letter template';
   return 'Standard answer';
@@ -135,8 +135,18 @@ export function boardName(job: PipelineItem['job']) {
   return board?.name ?? (job.employer_url && host ? host : saved?.name ?? host) ?? 'Unknown job board';
 }
 
+const adapters = new Set(['Greenhouse', 'Ashby', 'Lever', 'Workday']);
 export const supportsFill = (job: PipelineItem['job']) =>
-  job.web_fill_supported ?? ['Greenhouse', 'Ashby', 'Lever', 'Workday'].includes(boardName(job));
+  job.web_fill_supported ?? adapters.has(boardName(job));
+
+export function companySiteUrl(item: PipelineItem) {
+  const board = boardName(item.job);
+  if (adapters.has(board) || aggregators.has(board) || incompleteCheck(item)) return;
+  if (!item.job.employer_url && item.job.ats?.toLowerCase() === 'aggregator') return;
+  if (['verification_pending', 'captcha_pending', 'awaiting_verification', 'submission_unconfirmed'].includes(item.status)) return;
+  return postingLink(item.job)?.href;
+}
+
 export const reviewable = (card: Card) => card.status === 'awaiting_answer' ||
   (['ready', 'needs_you'].includes(card.status) && supportsFill(card.job) &&
     (boardName(card.job) === 'Workday' ? !!card.form || card.has_form !== undefined : card.has_form ?? !!card.form?.fields.length));

@@ -6,6 +6,7 @@ import { api, accountUrl } from '../api';
 import { DeckSearch } from './deck-search';
 import { ReviewBar, type Filter } from './review-bar';
 import { ApplyCard } from './card';
+import { companySiteLink } from './company-site';
 import { RecruiterContacts, useRecruiterLookups } from '../recruiters/contacts';
 import { ClearJobs } from '../finder/clear-jobs';
 import { defaultSearch, searchPath } from '../finder/search-path';
@@ -237,7 +238,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
           <p>Retrying refreshes the form for review. Nothing is submitted.</p>
           {recoverable.map(item => <div className="retry-row" key={item.finder_id}>
             <div><strong>{item.job.company} · {item.job.title}</strong>
-              <p>{preparationIssue(item)}</p></div>
+              <p>{preparationIssue(item)} {item !== lastApproved && companySiteLink(item)}</p></div>
             <button className="finder-new" disabled={queuing} onClick={() => void retryPreparation([item])}>
               Retry
             </button>
@@ -262,6 +263,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
               setSelected('All');
               setSelectedId(lastApproved.finder_id);
             }}>Answer remaining questions</button>}
+          {approval.group === 'Needs attention / manual' && companySiteLink(lastApproved)}
           {lastApproved.screenshot ? <a href={accountUrl(lastApproved.screenshot)} target="_blank" rel="noreferrer">
             {approval.group === 'Approved, filled as a dry run (not submitted)' ? 'View filled form' : 'View form screenshot'}</a>
             : approval.group === 'Needs attention / manual' && <Link href="/apply/activity">View next steps</Link>}
