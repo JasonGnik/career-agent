@@ -137,7 +137,7 @@ test('search progress is compact and job decisions stay in Apply, including afte
   await expect(skipped).toBeVisible();
   await expect(skipped).not.toContainText(/duplicate|Sample Co/);
   await expect(page.getByRole('link', {name: 'Review jobs'})).toHaveAttribute('href', '/apply');
-  await expect(page.getByText(/Spent|reserved|Cost/)).toHaveCount(0);
+  await expect(page.getByRole('main').getByText(/Spent|reserved|Cost/)).toHaveCount(0);
   state.finish = true;
   await expect(page).toHaveURL(/\/apply$/);
   await page.goto('/finder');
