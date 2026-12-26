@@ -1,5 +1,6 @@
 'use client';
 
+import { LoadState } from '../load-state';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
@@ -46,8 +47,8 @@ export default function PreferencesPage() {
     <main data-career-screen className="settings-page job-preferences">
       <Link href="/settings">Back to settings</Link>
       <h1>Job preferences</h1>
-      {error && <p role="alert">{error}</p>}
-      {!data && !error && <p role="status">Loading preferences…</p>}
+      {data && error && <p role="alert">{error}</p>}
+      {!data && <LoadState subject="job preferences" error={error} />}
       {data && <>
         <section className="settings-panel">
           <h2>Ranking feedback</h2>

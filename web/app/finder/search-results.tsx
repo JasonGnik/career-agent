@@ -1,3 +1,4 @@
+import { LoadState } from '../load-state';
 import Link from 'next/link';
 import { useEffect, useState, useRef } from 'react';
 import { api } from '../api';
@@ -50,10 +51,8 @@ export function SearchResults({searchId}: {searchId: string}) {
     </nav>
     {job ? <JobCard key={job.id} job={job} busy={busy} error={error} onDecide={decide}
       counter={`${pending.length} ${pending.length === 1 ? 'job' : 'jobs'} to review`} /> :
-      <section className="rv-card">
-        <h1>{jobs ? 'No jobs to review.' : error ? 'Could not load results.' : 'Loading results…'}</h1>
-        {error && <><p role="alert">{error}</p><button onClick={() => {setError(''); setRetry(value => value + 1);}}>Try again</button></>}
-      </section>}
+      !jobs ? <LoadState subject="search results" error={error} retry={() => {setError(''); setRetry(v => v + 1);}} /> :
+      <section className="rv-card"><h1>No jobs to review.</h1></section>}
     {!!saved.length && <section className="rv-card finder-saved" aria-label="Saved jobs">
       <h2>Saved in this search</h2>
       <ul>{saved.map(item => <li key={item.id}>
