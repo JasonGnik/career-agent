@@ -354,6 +354,8 @@ def _append_event(store, scope, id, request: ApplicationEventRequest | GmailEvid
                     _write(db, scope, 'apply_card', id, card, stamp)
                     _write(db, scope, 'pending_voice', id, {}, stamp)
         _write(db, scope, 'application', id, payload, stamp)
+        if status == "interview" and (not mail or mail.classification == "interview_invite"):
+            _write(db, scope, "tracker_followup", id, {}, stamp)
     return {'id': id, **payload, 'created_at': current['created_at']}, True
 
 
@@ -424,6 +426,7 @@ def list_applications(store, scope):
 
 def tracker_history(store, scope):
     from .receipts import receipt_summaries
+    from .tracker_followups import next_actions
     from .google_tools import GoogleTools
 
     rows = list_applications(store, scope)
@@ -445,10 +448,11 @@ def tracker_history(store, scope):
     gmail_connected = GoogleTools(store.app_path.parent).status(refresh=False)['connected']
     return dict(applications=applications, receipts=receipt_summaries(store, scope),
                 application_tracker=tracker_summary(store, scope, rows=rows),
+                followups=next_actions(store, scope, applications),
                 gmail_connected=gmail_connected)
 
 
-def tracker_summary(store, scope, no_response_days=14, *, rows=None):
+def tracker_summary(store, scope, no_response_days=21, *, rows=None):
     """Cumulative first milestones, plus age-based no response (never rejection)."""
     if not isinstance(no_response_days, int) or not 1 <= no_response_days <= 365:
         raise ValueError('No-response window must be 1–365 days')
