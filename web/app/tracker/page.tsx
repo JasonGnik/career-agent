@@ -10,6 +10,7 @@ import type { AppState } from '../types';
 import { trackerRows, type TrackerRow } from './activity';
 import { ReceiptList, ReceiptPanel, type Summary } from './receipts';
 import { TrackerChart } from './chart';
+import { ApplicationFollowups, type Followup } from './followups';
 import { TrackedRecruiters, useRecruiterLookups, type RecruiterControls } from '../recruiters/contacts';
 import '../recruiters/contacts.css';
 import './tracker.css';
@@ -20,7 +21,7 @@ const stage = (row: TrackerRow) => row.label === 'No reply' ? row.label : row.st
 const group = (row: TrackerRow) => row.date ? month.format(new Date(row.date)) : 'Undated';
 const formatDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
 
-type TrackerState = AppState & { receipts?: Summary[]; application_tracker?: { no_response?: number; no_response_ids?: string[] }; gmail_connected?: boolean };
+type TrackerState = AppState & { followups?: Followup[]; receipts?: Summary[]; application_tracker?: { no_response?: number; no_response_ids?: string[] }; gmail_connected?: boolean };
 type SyncResult = { connected?: number; updated: number; skipped: number; unmatched: string[]; truncated: boolean };
 type Mark = (row: TrackerRow, outcome: string) => void;
 
@@ -180,6 +181,8 @@ export default function TrackerPage() {
         </div>
         {notice && <p className="tracker-notice" role="status">{notice}</p>}
         {updateError && <p className="tracker-notice" role="alert">{updateError}</p>}
+        {!error && !!history?.followups?.length &&
+          <ApplicationFollowups items={history.followups} refresh={() => setAttempt(value => value + 1)} />}
         {error ? <div className="tracker-message" role="alert">
           <p>{error}</p>
           <button type="button" className="tracker-chip" onClick={() => { setError(''); setAttempt(value => value + 1); }}>Try again</button>

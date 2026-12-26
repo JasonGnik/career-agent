@@ -1996,7 +1996,10 @@ def queue_found_jobs(store, scope, *, run_id=None, search_id=DEFAULT_SEARCH):
                     return False
                 if run_id and run_id == pool['run_id']:
                     return True
-                if is_live(record({**job, 'url': job.get('employer_url') or job['url']})):
+                live = is_live(record({**job, 'url': job.get('employer_url') or job['url']}))
+                if live is None:
+                    return False
+                if live:
                     return True
                 remove_unavailable(store, scope, job_id, pool['run_id'], search_id)
                 unavailable = True

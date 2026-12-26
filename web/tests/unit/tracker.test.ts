@@ -143,3 +143,13 @@ test('Gmail confirmations and views stay in Applied without hiding later outcome
   mail.status = event.status = 'interview';
   assert.equal(trackerRows([mail])[0].label, 'Interview');
 });
+
+test('No reply starts at 21 days and clears with an outcome', () => {
+  const pending = application('past', 'submitted');
+  pending.submitted_at = new Date(Date.now() - 20 * 86400000).toISOString();
+  assert.equal(trackerRows([pending])[0].label, 'Applied');
+  pending.submitted_at = new Date(Date.now() - 21 * 86400000).toISOString();
+  assert.equal(trackerRows([pending])[0].label, 'No reply');
+  pending.status = 'interview';
+  assert.equal(trackerRows([pending])[0].label, 'Interview');
+});

@@ -11,6 +11,7 @@ import httpx
 from ..ats_schema import parse_deck_posting
 from ..discovery import public_url
 from .employer_url import SUPPORTED
+from .titles import role_matcher
 from .criteria import JobRecord
 from .job_key import employer_name, readable_company
 from .options import metro_groups
@@ -191,6 +192,7 @@ class Freehire:
                 self.next_request = monotonic() + .5  # Paginated guest reads also share a two-per-second limit.
 
     def search(self, query, criteria, budget):
+        relevant = role_matcher(criteria, query)
         titles = (query,) if isinstance(query, str) else query
         terms = [re.sub(r'\s+OR\s+', ' ', t) for t in titles]
         params = [('q', ' OR '.join('title:' + t for t in terms)), ('description_format', 'text'),
@@ -215,8 +217,9 @@ class Freehire:
                 rows = body['data']
                 if not isinstance(rows, list):
                     raise ValueError('Invalid search results')
-                matches = [r for r in rows if isinstance(r, dict) and isinstance(r.get('title'), str)]
-                feed_result(budget, 'freehire', len(rows), len(matches))
+                listings = [r for r in rows if isinstance(r, dict) and isinstance(r.get('title'), str)]
+                matches = [r for r in listings if relevant(r['title'], field_text(r.get('description')))]
+                feed_result(budget, 'freehire', len(rows), len(matches), off_title=len(listings) - len(matches))
                 jobs = []
                 for row in matches:
                     if budget.stopped():
@@ -225,7 +228,7 @@ class Freehire:
                     if job:
                         jobs.append(job)
                     else:
-                        budget.event('filter_reject', reason='invalid source identity',
+                        budget.event('filter_reject', reason='invalid source identity', board='freehire', source=field_text(row.get('source')),
                                      company=row.get('company'), job_title=row['title'])
                 yield from budget.ordered(jobs)
                 next_offset = offset + PAGE_SIZE

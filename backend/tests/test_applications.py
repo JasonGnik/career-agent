@@ -122,6 +122,9 @@ def test_tracker_counts_first_interview_and_no_response_separately(tmp_path):
     store.put(SCOPE, 'job', 'job2', {'title': 'Coordinator', 'url': 'https://example.com/job/2'})
     second = prepare_application(store, SCOPE, 'job2'); second = submitted(store, second['id'])
     second['submitted_at'] = (datetime.now(timezone.utc) - timedelta(days=21)).isoformat()
+
+
+    second['submitted_at'] = (datetime.now(timezone.utc) - timedelta(days=22)).isoformat()
     second['events'][-1]['occurred_at'] = second['submitted_at']
     store.put(SCOPE, 'application', second['id'], {k: v for k, v in second.items() if k not in ('id','created_at')})
     summary = tracker_summary(store, SCOPE)
@@ -328,6 +331,9 @@ def test_sync_gmail_no_submissions_and_reader_error(tracker, monkeypatch):
 def test_legacy_applications_keep_their_submission_date_and_allow_outcomes(tracker, fake_gmail):
     store, client = tracker
     stamp = (datetime.now(timezone.utc) - timedelta(days=21)).isoformat()
+
+
+    stamp = (datetime.now(timezone.utc) - timedelta(days=22)).isoformat()
     for key in ('manual', 'mail'):
         store.put(SCOPE, 'application', key, {
             'job': {'company': key, 'title': 'Analyst'}, 'status': 'applied', 'submitted_at': stamp})
@@ -342,6 +348,32 @@ def test_legacy_applications_keep_their_submission_date_and_allow_outcomes(track
     after = tracker_summary(store, SCOPE)
     assert after['no_response'] == 1
     assert after['daily'] == before['daily']
+
+
+def test_tracker_followups_save_next_action_and_schedule_next_reminder(tracker):
+    store, client = tracker
+    tracked_application(store, 'follow-up')
+    tracked_application(store, 'terminal', status='rejected')
+    initial = client.get('/applications/history').json()['followups']
+    assert len(initial) == 1
+    assert client.post('/tracker/follow-ups/terminal/sent').status_code == 404
+    for date in ('2025-04-04', '2099-02-31'):
+        assert client.put('/tracker/follow-ups/follow-up', json={
+            'next_action': 'Check application status', 'due_date': date}).status_code == 422
+    assert initial[0]['application_id'] == 'follow-up'
+    assert initial[0]['next_action'] == 'Send follow-up'
+    assert initial[0]['due_date']
+    saved = client.put('/tracker/follow-ups/follow-up', json={
+        'next_action': 'Check application status', 'due_date': '2099-01-02'})
+    assert saved.status_code == 200
+    assert saved.json()['next_action'] == 'Check application status'
+    assert client.get('/applications/history').json()['followups'][0]['due_date'] == '2099-01-02'
+    sent = client.post('/tracker/follow-ups/follow-up/sent')
+    assert sent.status_code == 200
+    assert sent.json()['next_action'] == 'Wait for response'
+    assert sent.json()['sent_at']
+    assert client.get('/applications/history').json()['followups'][0]['sent_at'] == sent.json()['sent_at']
+    assert sent.json()['due_date'] > datetime.now(timezone.utc).date().isoformat()
 
 
 def test_history_keeps_outcomes_without_private_materials(tmp_path):
@@ -406,3 +438,13 @@ def test_tracker_accepts_local_submission_dates(tmp_path):
     summary = tracker_summary(Store(tmp_path), SCOPE, rows=[row])
     assert summary['no_response_ids'] == ['legacy']
     assert summary['daily'][0]['date'] == '2020-01-01'
+
+
+def test_interview_starts_a_new_followup_cycle(tracker):
+    store, client = tracker
+    tracked_application(store, 'reply')
+    assert client.post('/tracker/follow-ups/reply/sent').status_code == 200
+    record_application_event(store, SCOPE, 'reply', 'interview', idempotency_key='first-interview')
+    reminder, = client.get('/applications/history').json()['followups']
+    assert reminder['sent_at'] is None
+    assert reminder['next_action'] == 'Send follow-up'

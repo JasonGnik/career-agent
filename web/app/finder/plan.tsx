@@ -50,6 +50,7 @@ export function SearchPlan({criteria, options, run, view, deck, busy, warning, e
       <div>
         <h2 className="flow-label">Weekly target</h2>
         <p><strong>{weekly.limit.toLocaleString('en-US')}</strong> {weekly.limit === 1 ? 'review' : 'reviews'}</p>
+        <p>{weekly.picked} of {weekly.limit} picked this week</p>
         <p>Finder looks for {daily} {daily === 1 ? 'job' : 'jobs'} per day.</p>
       </div>
       {searchId === defaultSearch && <Link href="/interview#target">Edit weekly target</Link>}
@@ -59,6 +60,7 @@ export function SearchPlan({criteria, options, run, view, deck, busy, warning, e
     </p>}
     {searching ? <>
       <RunProgress run={run} view={view}/>
+      {run.selections && <Criteria criteria={run.selections} options={options}/>}
       <div className="plan-links"><Link href={searchPath('/apply', searchId)}>Review jobs <ArrowRight size={16}/></Link>
         <small>Search continues in the background.</small></div>
     </> : <>

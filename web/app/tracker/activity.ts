@@ -33,7 +33,7 @@ function eventSource(event?: ApplicationEvent) {
   return 'Unknown';
 }
 
-export function trackerRows(applications: readonly Application[], noReplyIds: string[] = []): TrackerRow[] {
+export function trackerRows(applications: readonly Application[], noReplyIds?: string[]): TrackerRow[] {
   const rows: TrackerRow[] = [];
   const noReply = new Set(noReplyIds);
   for (const application of applications) {
@@ -54,7 +54,8 @@ export function trackerRows(applications: readonly Application[], noReplyIds: st
     let label: string = rawStatus === 'accepted' ? 'Offer accepted' : status;
     if (receipt === 'confirmation') label = 'Confirmed';
     if (receipt === 'application_viewed') label = 'Viewed';
-    if (status === 'Applied' && noReply.has(application.id)) label = 'No reply';
+    if (status === 'Applied' && (noReplyIds ? noReply.has(application.id) :
+        application.submitted_at && Date.parse(application.submitted_at) <= Date.now() - 21 * 86400000)) label = 'No reply';
     const date = event?.occurred_at ?? application.updated_at ?? application.submitted_at ?? application.created_at;
     rows.push({
       id: application.id,
