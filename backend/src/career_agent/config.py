@@ -7,10 +7,10 @@ from pathlib import Path
 from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parents[3]
-CODEX_SETUP = 'Install Codex CLI and run codex login --device-auth to sign in with ChatGPT.'
+CODEX_SETUP = 'Open Settings and connect Codex using your ChatGPT account.'
 CLI_SETUP = {
     'codex': ('Codex CLI', CODEX_SETUP),
-    'claude': ('Claude Code CLI', 'Install Claude Code CLI and run claude auth login with a Claude subscription.'),
+    'claude': ('Claude Code CLI', 'Sign in to Claude Code with a Claude subscription, then test the connection in Settings.'),
 }
 API_KEYS = {'anthropic': ('ANTHROPIC_API_KEY', 'Anthropic'), 'openai': ('OPENAI_API_KEY', 'OpenAI'),
             'gemini': ('GEMINI_API_KEY', 'Gemini')}

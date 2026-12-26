@@ -3,7 +3,7 @@ import { ArrowUpRight } from 'lucide-react';
 import { api, ApiError } from '../api';
 
 const accounts = !!process.env.NEXT_PUBLIC_CAREER_ACCOUNTS;
-const providers = { anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Gemini', codex: 'Codex CLI', claude: 'Claude Code CLI' };
+export const providers = { anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Gemini', codex: 'Codex CLI', claude: 'Claude Code CLI' };
 const dashboards = {
   anthropic: {
     name: 'Claude Console', url: 'https://platform.claude.com/keys/api-keys', action: 'Create key',
@@ -351,14 +351,10 @@ export function ProviderForm({ settings, onSettings, setup = false }: {
       {!provider && <p>Choose a provider to draft answers.</p>}
       {provider === 'codex' && <>
         <p>{settings.codex_available ? 'Codex CLI detected.' : 'Codex CLI not found.'}</p>
-        {!settings.codex_available && <p><a href="https://learn.chatgpt.com/docs/cli" target="_blank" rel="noreferrer">Install Codex</a> with <code>npm install -g @openai/codex</code> on this machine.</p>}
+        {!settings.codex_available && <p><a href="https://learn.chatgpt.com/docs/cli" target="_blank" rel="noreferrer">Install Codex</a>, then return here to connect.</p>}
         <p>Connect to reuse your existing ChatGPT sign-in or open it in your browser.</p>
-        <details>
-          <summary>Sign in from a terminal</summary>
-          <p>Run <code>codex login --device-auth</code> on this machine, complete the browser steps, then return here.</p>
-        </details>
       </>}
-      {provider === 'claude' && <p><a href="https://code.claude.com/docs/en/quickstart" target="_blank" rel="noreferrer">Open the Claude Code setup guide</a>. On this machine, run <code>claude auth login</code> and sign in to Claude Code, then return here.</p>}
+      {provider === 'claude' && <p><a href="https://code.claude.com/docs/en/quickstart" target="_blank" rel="noreferrer">Open the Claude Code setup guide</a>. Sign in to Claude Code on this computer, then return here.</p>}
       {apiProvider === 'anthropic' && !accounts && <>
         {settings.anthropic_console_available ? <div className="settings-actions">
           <button type="submit" value="console" formNoValidate disabled={settings.read_only || locked('model_provider') || !!signIn}>
