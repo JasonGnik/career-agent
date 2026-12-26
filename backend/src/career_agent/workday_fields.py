@@ -18,7 +18,7 @@ from .deck_answers import (confirmed_criteria, draft_answers, eligibility_countr
                            selected_letter_answer, standard, us_work_without_sponsorship, writable_letter)
 from .deck_age import age_answer
 from .deck_browser import dry_run_attachments
-from .deck_profile_answers import education_month, school_name
+from .deck_profile_answers import education_month, graduation_date, school_name
 from .deck_writing import letter_pdf
 from .employment_history import previous_employer_answer
 from .answer_rules import disclosure
@@ -463,7 +463,7 @@ def experience_value(key, f, facts):
                 if len(matches) == 1:
                     return matches[0], [school['degree']]
             dates = school.get('dates')
-            graduation = education_month(dates['value']) if dates else None
+            graduation = education_month(graduation_date(dates['value'])) if dates else None
             if graduation:
                 status = 'completed' if graduation < date.today().replace(day=1) else 'in progress(?: or not completed)?'
                 matches = [o.label for o in f.options if re.fullmatch(

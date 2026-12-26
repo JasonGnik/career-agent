@@ -9,7 +9,7 @@ from .ats_forms import read_form
 from .ats_lever import FormHTML
 from .ats_schema import GREENHOUSE_DEMOGRAPHIC_CONSENT, FormField, Option, uses_dom
 from .profile_projection import country_name
-from .deck_profile_answers import education_month, estimated_enrollment
+from .deck_profile_answers import education_dates, education_month, estimated_enrollment
 
 
 def hidden(node):
@@ -187,7 +187,7 @@ def hosted_answer(field, profile, facts):
         match = re.search(r'\bin\s+(.+)$', value, re.I)
         value = match[1] if match else ''
     elif key.endswith('-month'):
-        dates = re.split(r'\s*(?:[–—]|\s-\s|\sto\s)\s*', value.strip(), maxsplit=1)
+        dates = education_dates(value)
         if key == 'start-month' and len(dates) != 2:
             return missing
         month = education_month(dates[0] if key == 'start-month' else dates[-1])

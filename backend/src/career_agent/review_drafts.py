@@ -5,7 +5,7 @@ from .application_judgment import eligibility_question, normalize
 from .ats_drafting import Answer, _choice, _profile_choice
 from .ats_consent import human_only
 from .deck_age import age_requirement
-from .deck_profile_answers import education_month, education_records, evidence_rows
+from .deck_profile_answers import education_month, education_records, evidence_rows, graduation_date
 from .intake_claims import previous_interview
 from .interview_resume import experience_years, history
 from .posting_guard import clean_posting
@@ -183,7 +183,7 @@ def review_draft(field, profile, rows, today, category, *, company='') -> Answer
             record = next(iter(schools.values()))
             degrees, dates = record.get('degree', []), record.get('dates', [])
             if len(degrees) == len(dates) == 1 and re.search(r'\bbachelor', degrees[0]['value'], re.I):
-                end = education_month(re.split(r'\s*(?:[–—]| - | to )\s*', dates[0]['value'])[-1])
+                end = education_month(graduation_date(dates[0]['value']))
                 if end and 0 < (today.year - end.year) * 12 + today.month - end.month < 12 * int(recent[1]):
                     return draft(str(preferences['gpa']), 'Check the GPA against your recent undergraduate degree.',
                                  degrees + dates)

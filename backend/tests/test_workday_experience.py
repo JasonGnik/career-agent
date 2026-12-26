@@ -57,7 +57,7 @@ COMPLETED = "Bachelor's Degree - completed"
 IN_PROGRESS = "Bachelor's Degree - in progress or not completed"
 
 
-@pytest.mark.parametrize('when,expected', [('May 2020', COMPLETED), ('May 2099', IN_PROGRESS)])
+@pytest.mark.parametrize('when,expected', [('May 2020', COMPLETED), ('Sep 2016 – May 2020', COMPLETED), ('May 2099', IN_PROGRESS)])
 def test_degree_uses_graduation_date_to_distinguish_completion_options(when, expected):
     facts = [dict(key='education.first.degree', value='Bachelor of Science in Math'),
              dict(key='education.first.dates', value=when)]

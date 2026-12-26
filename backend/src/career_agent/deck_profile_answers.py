@@ -47,6 +47,19 @@ def education_month(value):
     return None
 
 
+def education_dates(value):
+    return re.split(r'\s*(?:[–—]|\s-\s|\sto\s)\s*', value.strip(), maxsplit=1)
+
+
+def graduation_date(value):
+    dates = education_dates(value)
+    if len(dates) == 2:
+        start, end = map(education_month, dates)
+        if not start or not end or start > end:
+            return ''
+    return dates[-1]
+
+
 def estimated_enrollment(graduation, degree):
     end = education_month(graduation)
     if not end:
@@ -95,7 +108,7 @@ def ashby_education_answer(field, rows):
         return Answer(reason='The profile has no unique school for this education record.')
     degree = data.get('degree', '')
     level, separator, _ = degree.partition(' in ')
-    dates = re.split(r'\s*(?:[–—]|\s-\s|\sto\s)\s*', data.get('dates', ''), maxsplit=1)
+    dates = education_dates(data.get('dates', ''))
     start = education_month(dates[0]) if len(dates) == 2 else None
     estimated = len(dates) == 1 and part.startswith('startDate-')
     if estimated:
@@ -154,16 +167,17 @@ def doctoral_graduation(rows):
         if not isinstance(degree['value'], str) or not isinstance(dates['value'], str):
             return None
         degrees.extend([degree, dates])
+        end = graduation_date(dates['value'])
         if re.match(r'(?:ph\.?d|doctor of philosophy|doctorate)\b', degree['value'], re.I):
-            if not education_month(dates['value']):
+            if not education_month(end):
                 return None
-            doctorates.append((degree, dates))
+            doctorates.append((degree, dates, end))
         elif not (re.match(r'(?:bachelor|master|associate|b\.?[as]|m\.?[as]|mba|bsc)\b', degree['value'], re.I)
-                  and completed_date(dates['value'])):
+                  and completed_date(end)):
             return None
     if len(doctorates) == 1:
-        degree, dates = doctorates[0]
-        return Answer(value=dates['value'], source='profile.education', needs_review=True,
+        degree, dates, end = doctorates[0]
+        return Answer(value=end, source='profile.education', needs_review=True,
                       reason='Confirm your PhD graduation date.', evidence=evidence_rows([degree, dates]))
     if degrees and not doctorates:
         return Answer(value='N/A', source='profile.education', needs_review=True,
@@ -188,7 +202,8 @@ def education_answer(field, question, rows):
         if any(len(items) != 1 or not isinstance(items[0]['value'], str) for items in record.values()):
             return None
         data = {key: items[0]['value'] for key, items in record.items()}
-        if requires_completion and not completed_date(data.get('dates', '')):
+        data['dates'] = graduation_date(data.get('dates', ''))
+        if requires_completion and not completed_date(data['dates']):
             continue
         level = 3 if re.search(r'\b(?:master|ph\.?d|doctorate|mba)\b', data.get('degree', ''), re.I) else (
             2 if re.search(r'\b(?:bachelor|b\.?[as]\.?)\b', data.get('degree', ''), re.I) else 1)
@@ -206,7 +221,7 @@ def education_answer(field, question, rows):
     major = data.get('discipline') or (main_label(degree) if re.search(r'\bin\s', degree, re.I) else '')
     minor_match = re.search(r'\bminor in ([^,;]+)', degree, re.I)
     minor = data.get('minor') or (minor_match[1] if minor_match else '')
-    graduated = data.get('dates', '')
+    graduated = data['dates']
     separate = completed_date(graduated)
     school = data.get('school', '').partition('|')[0].strip() if field.options else school_name(data.get('school', ''))
     values = {
