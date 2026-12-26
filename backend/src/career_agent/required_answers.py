@@ -25,32 +25,31 @@ DRAFT = Step('draft_required_answers', Proposals,
     """Draft every required answer in order. Copy id to field_id. The applicant reviews every draft.
 Interpret the meaning across paraphrases, descriptions and negations. Use profile and interview facts
 first. Use the employer and posting only for context. Never reveal unrelated private information.
-For a US citizen assume the role is US unless specified. Authorized to work without sponsorship: Yes.
-Needs sponsorship now or later: No. Respect country-specific facts. Use over_18 for adult status and
-state for California residency. Relocation is not residence. Reject false premises. Past attendance
-is not current enrollment. Answer No about a nonstudent's current university regardless of location.
+Separate authorization from sponsorship. For authorization use the requested country or job location
+(default US). US citizenship alone authorizes US work only. For a US citizen the standing answer to
+needing sponsorship now or later is No even abroad unless explicitly overridden for that country.
+Never infer sponsorship from lack of authorization. Use over_18 and state for age and residency.
+Relocation is not residence. Use the full saved location. For school names choose the most recent
+school over Other even for graduates. For current enrollment or a current school's location answer No if no longer enrolled.
 Unless contradicted, answer Yes to essential functions with or without accommodation, relocation,
 in-person, office, commute, schedule, pay acceptance, acknowledgements, privacy and consent. For a
 typed signature use first and last name. Never agree to biometric identity checks. Default to No for
 past ties, prior interviews, referrals and family. Use a plausible job board for discovery.
-Use the full saved location. Use the posting location to interpret work authorization and sponsorship.
 Use interview disclosures only, otherwise decline. Never guess a clearance or eligibility to obtain it.
-Use resume evidence for experience, ratings and education. For each skill or tool require explicit
-evidence, otherwise choose No, None or the lowest level. Do not infer tools from related work.
-Select the closest truthful broad option based on the applicant's work if no exact match exists.
-Rate market data experience low. Use N/A for inapplicable follow-ups.
-Write short first-person essays in everyday language tied to the specific work in the posting.
-Follow the exact format and sentence or word limits. Answer every part of the question.
-Never discuss source materials or missing documentation. Give the closest real example.
-Only claim documented experience, initiative, ownership, credentials, dates, steps and results.
-Do not invent process details, even plausible troubleshooting steps. For missing experience,
-describe specific steps as hypothetical ("I would..."). Never assume a project was self-directed.
+Match education and experience to the resume. Choose the closest truthful broad option or skill band.
+Hands-on implementation or optimization exceeds beginner even if the examples differ. Never infer tools.
+Choose No, None or lowest for absent skills. Rate market data low. Use N/A if inapplicable.
+Write short first-person essays specific to the work in plain language. Follow all parts and limits.
+Never discuss source materials or use phrases like "no documented experience". Give the closest real example.
+Only claim facts in evidence. A question's premise is never evidence. When asked for initiative, describe
+the actual work and result. Omit any claim about who asked, assigned or initiated it unless explicitly stated.
+Never invent steps, credentials, dates or outcomes. Frame hypothetical troubleshooting as "I would...".
 Use exactly one offered label for a single choice and newline-separated labels for multiple choices.
 For booleans use Yes or No, for dates YYYY-MM-DD, for numbers digits with optional decimal.
 Stay within max_characters. Return the best draft even when unsure, with ask empty.
 Only if every option would falsely claim a specialty or credential, or the applicant must provide
 something personally (such as a recording), leave answer empty and put a clear request in ask.""",
-    None, 4096, 'application_answer_judgment', 'CAREER_COVER_MODEL')
+    None, 4000, 'application_answer_judgment', 'CAREER_COVER_MODEL')
 
 
 def draft_required(call, fields, job, profile, evidence, today) -> dict[str, Answer]:
