@@ -2,7 +2,7 @@
 import re
 
 from .application_judgment import eligibility_question, normalize
-from .ats_drafting import Answer, _choice, _profile_choice
+from .ats_drafting import Answer, _choice, _profile_choice, outside_applicant_section
 from .ats_consent import human_only
 from .deck_age import age_requirement
 from .deck_profile_answers import education_month, education_records, evidence_rows, graduation_date
@@ -266,6 +266,28 @@ def review_draft(field, profile, rows, today, category, *, company='') -> Answer
 OWNER = re.compile(r'\b(?:founder|owner|director|partner)\b', re.I)
 
 
+def unverified_qualification(field, profile, evidence) -> Answer | None:
+    """Propose No for unmatched skills only with an explicit preference for unverified drafts."""
+    if (not field.required or field.type != 'single_select' or field.survey or field.description
+            or not evidence.get('interview') or (profile.get('answer_preferences') or {}).get('draft_unverified') is not True
+            or sorted(normalize(o.label) for o in field.options) != ['no', 'yes']
+            or human_only(field) or eligibility_question(field) or outside_applicant_section(field)):
+        return None
+    question = normalize(field.label)
+    if (not re.match(r'(?:(?:do you have|do you possess) (?:experience|(?:at least |minimum |a minimum of )?'
+                     r'(?:one|two|three|\d+) (?:\(\d+\) )?years? of experience|strong understanding)|'
+                     r'are you (?:proficient in|familiar with))\b', question)
+            or re.search(r'\b(?:not|never|without|no|lack|unable|or less|convicted|disability|medical|terminated|fired)\b',
+                         question)
+            or clean_posting(field.label)[1]):
+        return None
+    topics = terms(question) - {'familiar', 'understanding', 'strong', 'two', 'three', 'minimum', 'posses'}
+    if not topics or any(topics & terms(str(row['value'])) for row in evidence.get('rule_rows', [])):
+        return None
+    if value := _choice(field, 'No'):
+        return draft(value, 'I found no matching experience. Check for qualifications missing from your profile.')
+
+
 def required_draft(field, profile, evidence) -> Answer | None:
     """Last resort for a required question nothing else answered. Only answers that claim nothing new, always flagged."""
     interview = evidence.get('interview')
@@ -310,6 +332,8 @@ def required_draft(field, profile, evidence) -> Answer | None:
         return pick('Yes', 'You said you have no disability. Check that you can do the duties listed.')
     if graduate and (age := age_requirement(field)) and age['years'] == '18' and age['comparison'] not in ('under', 'younger than'):
         return pick('Yes', 'You hold a degree but no date of birth is saved. Check that you are 18 or older.')
+    if proposal := unverified_qualification(field, profile, evidence):
+        return proposal
     if interview.get('degree.held') == 'bachelor' and re.match(r'is your (?:academic )?advisor supportive\b', question):
         return pick('No', 'Your profile shows a finished bachelor’s degree and no advisor. Change this if one has agreed.')
     if re.match(r'have you ever been (?:separated|terminated|dismissed|discharged|fired|asked to resign)\b', question):

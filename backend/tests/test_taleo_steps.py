@@ -94,6 +94,7 @@ class Fixture:
                             street_address='123 Example', country='United States', phone='+1 (312) 555-0100',
                             email='a@example.invalid')
         self.disclosures = {'gender': 'Male'}
+        self.evidence = {}
         self.answers = {}
         self.rows = []
         self.fields = []
@@ -151,6 +152,20 @@ def test_exact_label_not_option_position_for_prior_employment(browser):
     flow.answers['prior'] = Answer(value='No', source='review draft')
     steps._fill(flow, steps.ADDITIONAL)
     assert flow.rows[0]['value'] == 'No'
+    flow.page.close()
+
+
+def test_unmatched_experience_draft_stays_flagged_on_taleo(browser):
+    field = radio('skill', '1. Are you familiar with textile processing? . Required', ['YES', 'NO'])
+    flow = Fixture(browser, html(steps.QUALIFICATIONS, 4, field))
+    flow.evidence = {'interview': {'degree.held': 'bachelor'}}
+    flow.answers['skill'] = Answer(value='NO', source='review draft')
+    with pytest.raises(account_gate.Handoff, match='Needs review'):
+        steps._fill(flow, steps.QUALIFICATIONS)
+    flow.profile['answer_preferences'] = {'draft_unverified': True}
+    steps._fill(flow, steps.QUALIFICATIONS)
+    assert flow.rows[0]['value'] == 'NO' and flow.values['skill']['needs_review']
+    assert not flow.page.evaluate('window.clicks')
     flow.page.close()
 
 
