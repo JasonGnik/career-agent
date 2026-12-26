@@ -59,7 +59,7 @@ def resolve_settings(values):
     resolved = {key: str(values.get(key, '')) for key in KEYS}
     resolved['CAREER_ALLOW_LIVE'] = resolved['CAREER_ALLOW_LIVE'] or '1'
     resolved['CAREER_MODEL_PROVIDER'] = resolved['CAREER_MODEL_PROVIDER'] or 'anthropic'
-    resolved['CAREER_CODEX_MODEL'] = resolved['CAREER_CODEX_MODEL'] or 'gpt-6.3-astra'
+    resolved['CAREER_CODEX_MODEL'] = resolved['CAREER_CODEX_MODEL'] or 'gpt-6-luna'
     resolved['CAREER_OPENAI_MODEL'] = resolved['CAREER_OPENAI_MODEL'] or 'gpt-4.1-mini'
     resolved['CAREER_GEMINI_MODEL'] = resolved['CAREER_GEMINI_MODEL'] or GEMINI
     resolved['CAREER_OPPORTUNITY_MODEL'] = resolved['CAREER_OPPORTUNITY_MODEL'] or HAIKU
