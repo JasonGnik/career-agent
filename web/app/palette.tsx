@@ -57,7 +57,7 @@ export function Palette({ routes }: { routes: Record<string, string> }) {
     <button className="command-trigger" aria-label="Commands" aria-keyshortcuts="Meta+k Control+k" onClick={() => open(false)}>
       <Search size={16}/><kbd>⌘K</kbd>
     </button>
-    <dialog className="palette" ref={dialog} onClose={() => setVisible(false)} aria-label={help ? 'Keyboard shortcuts' : 'Commands'}
+    <dialog className="palette" ref={dialog} onClose={event => { if (!event.currentTarget.open) setVisible(false); }} aria-label={help ? 'Keyboard shortcuts' : 'Commands'}
       onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
       {visible && <div>
         <header>
