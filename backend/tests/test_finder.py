@@ -1150,3 +1150,10 @@ def test_refresh_retains_only_previously_verified_unknowns_until_rechecked(tmp_p
     pending, _ = graph(tmp_path, [job(2)], verify=lambda _: None).run()
     assert len(original) == 1 and [row['id'] for row in pending] == [original[0]['id']]
     assert not graph(tmp_path, [], verify=lambda _: False).run()[0]
+
+
+def test_inconclusive_checks_name_the_resolver_without_admitting_the_job(tmp_path):
+    rows, summary = graph(tmp_path, [job()], verify=lambda _: None).run()
+    assert not rows
+    assert summary['overall']['filter_rejects'] == summary['overall']['unavailable'] == 0
+    assert summary['outcome']['reason_counts'] == {'greenhouse verification temporarily unavailable': 1}

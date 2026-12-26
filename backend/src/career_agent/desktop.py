@@ -1,7 +1,10 @@
 """One loopback listener for the packaged UI and account gateway."""
 import asyncio
+import base64
+import hashlib
 import json
 import os
+import re
 import secrets
 import socket
 import sys
@@ -14,8 +17,35 @@ from starlette.responses import Response
 from starlette.staticfiles import StaticFiles
 
 
+class DesktopFiles(StaticFiles):
+    def __init__(self, directory):
+        super().__init__(directory=directory)
+        self.scripts = {
+            file.resolve(): ' '.join(
+                "'sha256-" + base64.b64encode(hashlib.sha256(script).digest()).decode() + "'"
+                for script in re.findall(rb'<script[^>]*>(.*?)</script>', file.read_bytes(), re.S) if script
+            )
+            for file in Path(directory).glob('*.html')
+        }
+
+    def file_response(self, full_path, stat_result, scope, status_code=200):
+        response = super().file_response(full_path, stat_result, scope, status_code)
+        scripts = self.scripts.get(Path(full_path), '')
+        response.headers.update({
+            'Content-Security-Policy': (
+                f"default-src 'none'; script-src 'self' {scripts}; style-src 'self' 'unsafe-inline'; "
+                "img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; "
+                "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+            ),
+            'Referrer-Policy': 'no-referrer',
+            'X-Content-Type-Options': 'nosniff',
+            'X-Frame-Options': 'DENY',
+        })
+        return response
+
+
 def desktop(api, web, key):
-    files = StaticFiles(directory=web) if web else None
+    files = DesktopFiles(web) if web else None
 
     async def handle(scope, receive, send):
         if scope['type'] == 'lifespan':

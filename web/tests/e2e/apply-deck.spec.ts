@@ -714,11 +714,14 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
     searchStatus = 'running';
     return r.fulfill({status:202, json:{id:'search', status:searchStatus}});
   });
+  let saved!: () => void;
+  const saving = new Promise<void>(resolve => { saved = resolve; });
   const decisions:string[] = [];
-  await page.route('**/api/apply-deck/*/decision', r => {
+  await page.route('**/api/apply-deck/*/decision', async r => {
     const id = Number(r.request().url().split('/').at(-2));
     const body = r.request().postDataJSON();
     decisions.push(id + '/' + body.action);
+    if (id === 2) await saving;
     expect(body.live).toBe(false);
     cards.find(c => c.finder_id === id)!.status = body.action === 'accept' ? 'filling' : 'rejected_by_user';
     return r.fulfill({json:{status:'ok'}});
@@ -748,6 +751,10 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
   await expect(page.getByText('1 of 2')).toBeVisible();
   await yes.click();
   await expect(page.getByRole('heading',{name:'Analyst',exact:true})).toBeVisible();
+  await page.keyboard.press('n');
+  await expect(page.getByRole('button', {name:'No', exact:true})).toHaveAttribute('aria-expanded', 'false');
+  saved();
+  await expect(page.locator('.graphite-deck')).toHaveAttribute('aria-busy', 'false');
   await page.keyboard.press('n');
   await page.keyboard.press('n');
   await expect(page.getByRole('heading',{name:'No jobs to review.'})).toBeVisible();

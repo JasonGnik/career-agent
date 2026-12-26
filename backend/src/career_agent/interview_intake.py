@@ -7,6 +7,7 @@ from pydantic import Field
 from . import application_intake, form_questions, onboarding, interview_model, interview_resume, interview_rounds
 from .applications import _write, get_application_profile
 from .career_interview import _answer_fact, known_values
+from .file_io import lock_exclusive
 from .finder.facts import job_families
 from .finder.rule_profile import Profile, place_title
 from .finder.options import search_terms
@@ -268,12 +269,18 @@ def _save(db, store, scope, values, profile, stamp, questions, include_adjacent)
             stamp, titles, values['adjacent_roles'], include_adjacent)
 
 
+def _profile_revision(db, scope):
+    return db.execute("""SELECT id, updated_at FROM profile_facts WHERE scope=?
+        UNION ALL SELECT id, created_at FROM records WHERE scope=? AND kind='settings'
+        AND id IN ('interview','finder_profile','finder_criteria','finder_resume','weekly_target')
+        ORDER BY id""", (scope, scope)).fetchall()
+
+
 def _draft(store, scope, turn=None, *, resume=None, session=None, proposal=None, expected=None):
     if resume:
         turn = Turn()
     with store.db() as db:
-        if turn:
-            db.execute('BEGIN IMMEDIATE')
+        revision = _profile_revision(db, scope) if turn and turn.confirm else None
         saved = store.get(scope, 'settings', 'interview') or {}
         published_edits = _published_edits(saved)
         if expected is not None and saved != expected:
@@ -431,8 +438,11 @@ def _draft(store, scope, turn=None, *, resume=None, session=None, proposal=None,
                 profile['profile_version'] = '1.0.' + str(int(version.split('.')[-1]) + 1)
         turns = _conversation(saved.get('turns', []), turn, changed, values, missing, issues)
         if turn:
+            db.execute('BEGIN IMMEDIATE')
             stamp = now()
             if turn.confirm:
+                if _profile_revision(db, scope) != revision:
+                    raise ValueError('The workspace changed. Reload before confirming.')
                 if not profile:
                     raise ValueError('Finish the missing answers and resolve any conflicts first.')
                 if not confirmed or not application_intake.RULES.keys() <= base.keys():
@@ -481,6 +491,17 @@ def _draft(store, scope, turn=None, *, resume=None, session=None, proposal=None,
 
 
 def interview(store, scope, turn=None, *, resume=None):
+    if not turn and not resume:
+        return _draft(store, scope)
+    with (store.app_path.parent / 'interview.lock').open('a') as lock:
+        try:
+            lock_exclusive(lock, blocking=False)
+        except BlockingIOError:
+            raise ValueError('An interview update is in progress. Reload before continuing.') from None
+        return _update(store, scope, turn, resume)
+
+
+def _update(store, scope, turn, resume):
     if not turn or (turn.answer is None and not turn.back):
         return _draft(store, scope, turn, resume=resume)
     if turn.edits or turn.text or turn.confirm or (turn.answer is not None and turn.back):
