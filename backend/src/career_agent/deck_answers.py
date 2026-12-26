@@ -1709,8 +1709,28 @@ def clearance_answer(field, interview, preferences):
 def confirmed_interview_answer(field, question, values, preferences=None):
     if 'clearance' in question and (answer := clearance_answer(field, values or {}, preferences or {})):
         return answer
-    if (not values or question_context(field).rstrip('. …') not in ('', 'select', 'choose one')
-            or field.survey or human_only(field) or field.file_upload or outside_applicant_section(field)):
+    if not values or field.survey or human_only(field) or field.file_upload or outside_applicant_section(field):
+        return None
+    context = question_context(field).rstrip('. …')
+    if field.type == 'single_select' and 'highest' in question:
+        family = question_family(question.removeprefix('which of the following best describes your '))
+        if (not family or family.topic not in ('degree', 'education') or family.intent != 'highest'
+                or context.rstrip('?') not in ('', 'select', 'choose one', question)):
+            return None
+        degree = values.get('degree.held')
+        if degree in ('associate', 'bachelor', 'master'):
+            pattern = degree + r"(?:['’]?s)?(?: degree)?"
+        elif degree == 'doctorate':
+            pattern = r'doctor(?:al|ate)(?: degree)?'
+        elif degree == 'none':
+            pattern = 'no degree'
+        else:
+            return None
+        labels = [o.label for o in field.options if re.fullmatch(pattern, normalize(o.label))]
+        if len(labels) == 1 and (answer := _choice(field, labels[0])) is not None:
+            return standard(answer, 'Confirmed in your career interview.', 'profile.interview.degree.held')
+        return None
+    if context not in ('', 'select', 'choose one'):
         return None
     if (field.type in ('single_select', 'multi_select') and values.get('employment_types')
             and re.fullmatch(r'(?:which|what) (?:types? of employment|employment types?) are you '
