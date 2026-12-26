@@ -12,6 +12,7 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from .file_io import lock_exclusive, private_fd
 from .store import now
+from . import credentials
 
 
 def private_folder(folder):
@@ -54,15 +55,13 @@ class WorkdayAccount:
             yield
 
     def _cipher(self, *, create=False):
-        private_folder(self.key.parent)
-        try:
-            with os.fdopen(private_fd(self.key), 'rb') as key:
-                return Fernet(key.read())
-        except FileNotFoundError:
-            if not create:
-                raise
-            key = Fernet.generate_key()
-            replace_private(self.key, key)
+        with credentials.locked(self.key):
+            key = credentials.read(self.key)
+            if key is None:
+                if not create:
+                    raise FileNotFoundError
+                key = Fernet.generate_key().decode()
+                credentials.write(self.key, key)
             return Fernet(key)
 
     def _load(self):
