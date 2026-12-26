@@ -141,7 +141,8 @@ class Wizard:
         self.posting = parse_deck_posting(form.apply_url)
         self.profile, _, self.cfg = deck.load_profile(store, scope, ats=form.ats)
         candidate = deck.review_profile(store, scope)
-        self.disclosures = candidate[2]['disclosures'] if candidate else {}
+        self.evidence = candidate[2] if candidate else {}
+        self.disclosures = self.evidence.get('disclosures', {})
         self.files = {k: Path(v) for k, v in card['files'].items()}
         self.hashes = card['hashes']
         self.rows = []
@@ -259,11 +260,10 @@ class Wizard:
         reviewed = any(':' in key for key in saved)
         if not reviewed:
             from .generic_model import live_model
-            candidate = deck.review_profile(self.store, self.scope)
-            interview = candidate[2].get('interview') if candidate else {}
+            interview = self.evidence.get('interview', {})
             result = walk(self.page, self.posting, self.profile, self.files, self.card['job'], collect=True,
                           model=live_model(self.store, self.scope, self.card.get('prep_run_id')),
-                          interview=interview)
+                          interview=interview, rows=self.evidence.get('rule_rows', ()))
             if result['status'] == 'needs_manual' and (
                     'sign in' in result['reason'] or 'code' in result['reason']):
                 self.stop(result['reason'])

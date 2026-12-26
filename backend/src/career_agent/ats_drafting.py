@@ -401,6 +401,8 @@ def outside_applicant_section(field):
     section = field.section.strip()
     if not section or _APPLICANT_SECTION.fullmatch(section):
         return False
+    if field.type == 'single_select' and normalize(section) in ('qualifications', 'job specific questions'):
+        return False
     if not _OTHER_PERSON.search(section) and re.fullmatch(
             r"[\w.&' -]+ application form|please answer thoroughly(?: for .+)?", section, re.I):
         return False

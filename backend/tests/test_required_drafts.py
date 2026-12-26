@@ -15,11 +15,11 @@ def question(label, *labels, kind='single_select', survey=False, section='Applic
                      required=True, survey=survey, section=section)
 
 
-def review(field, *, interview=INTERVIEWED, eeo=None, rows=()):
+def review(field, *, interview=INTERVIEWED, eeo=None, rows=(), preferences=None):
     form = ApplicationForm(ats='greenhouse', board='sample', job_id='1', title='Analyst',
                            apply_url='', source_url='', fields=[field])
     answers = {field.id: Answer().model_dump()}
-    profile = dict(answer_preferences={}, visa_sponsorship={'United States': False})
+    profile = dict(answer_preferences=preferences or {}, visa_sponsorship={'United States': False})
     evidence = dict(disclosures=eeo or {}, rule_rows=list(rows), interview=interview)
     complete_review(form, dict(answers=answers), dict(company='Example', title='Analyst'),
                     (profile, ApplyProfile(), evidence), applied=False)
@@ -29,6 +29,19 @@ def review(field, *, interview=INTERVIEWED, eeo=None, rows=()):
     if isinstance(value, list):
         value = [labels[v] for v in value]
     return labels.get(value, value) if not isinstance(value, list) else value, answer, missing(form, answers)
+
+
+def test_unmatched_skill_requires_opt_in_and_never_overrides_related_evidence():
+    field = question('Are you familiar with textile processing?', 'No', 'Yes', section='Qualifications')
+    preferences = {'draft_unverified': True}
+    assert not review(field)[0]
+    assert not review(field, preferences=preferences, interview={})[0]
+    value, answer, blanks = review(field, preferences=preferences)
+    assert value == 'No' and answer['needs_review'] and not blanks
+    rows = [dict(key='skills.line', value='Textile production')]
+    assert review(field, preferences=preferences, rows=rows)[0] != 'No'
+    for prompt in ['Do you have experience without supervision?', 'Do you have a license?']:
+        assert review(question(prompt, 'Yes', 'No'), preferences=preferences)[0] != 'No'
 
 
 @pytest.mark.parametrize('field, expected', [

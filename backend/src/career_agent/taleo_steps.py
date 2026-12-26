@@ -14,6 +14,7 @@ from .deck_answers import remembered_choice
 from .gate_taleo import FLOW, HOST, MASS, same_job
 from .deck_choices import CHOICE_PROPOSAL
 from .profile_import import STATE_ABBREVIATIONS
+from .review_drafts import unverified_qualification
 
 PERSONAL = 'Candidate Personal Information'
 ADDITIONAL = 'Additional Information'
@@ -162,7 +163,7 @@ def _questions(flow, title, known):
 
 
 def _qualification(field, answer, profile, facts=None):
-    """These questions determine eligibility. A résumé omission is not a negative answer."""
+    """Retain unsupported experience drafts only when the candidate opted in."""
     source = answer['source']
     if source in ('job_answer', 'answer memory', 'saved_answer', 'confirmed_equivalent', 'profile.response'):
         return answer
@@ -213,6 +214,9 @@ def _qualification(field, answer, profile, facts=None):
     if (source in (CHOICE_PROPOSAL, 'model draft', 'eligibility proposal')
             or source in ('review draft', 'experience draft') and not answer.get('evidence')
             and category(field) not in ('prior_employment', 'ties', 'schedule', 'workplace', 'travel')):
+        if source == 'review draft' and (proposal := unverified_qualification(field, profile, facts)):
+            if answer.get('value') == proposal.value:
+                return proposal.model_dump()
         return Answer(reason='Check this qualification against your own experience.').model_dump()
     return answer
 
@@ -306,17 +310,12 @@ def _fill(flow, title):
     elif title == 'Employment History':
         known = _employment(flow)
     fields, proposed = _questions(flow, title, known)
-    facts = {}
-    if title in ('General Questions', 'Job Specific Questions'):
-        from .apply_deck import review_profile
-        candidate = review_profile(flow.store, flow.scope)
-        facts = candidate[2] if candidate else {}
 
     def prepare(values):
         values.update(proposed)
         for field in fields:
             if title in (QUALIFICATIONS, 'General Questions', 'Job Specific Questions') and field.type == 'single_select':
-                values[field.id] = _qualification(field, values[field.id], flow.profile, facts)
+                values[field.id] = _qualification(field, values[field.id], flow.profile, flow.evidence)
 
     draft = flow.draft(fields, title, prepare=prepare)
     for field in fields:
