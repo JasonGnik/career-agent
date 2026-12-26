@@ -1,4 +1,5 @@
 import { AccountGate } from './account';
+import { UsageProvider } from './usage';
 import { BudgetProvider } from './costs/budget';
 import type { Metadata } from 'next';
 import '@fontsource/ibm-plex-sans/latin-400.css';
@@ -24,6 +25,6 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  const workspace = <BudgetProvider>{children}</BudgetProvider>;
+  const workspace = <UsageProvider><BudgetProvider>{children}</BudgetProvider></UsageProvider>;
   return <html lang="en"><body>{process.env.NEXT_PUBLIC_CAREER_ACCOUNTS ? <AccountGate>{workspace}</AccountGate> : workspace}</body></html>;
 }

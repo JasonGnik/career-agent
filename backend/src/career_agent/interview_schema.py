@@ -97,7 +97,7 @@ for group, paths in (
                    'degree.held degree.equivalent_experience_ok'),
     ('Location and pay', 'locations.tiers work_modes pay.minimum_annual_usd travel.cut_above travel.rank_lower_above travel.read_range_as'),
     ('Eligibility', 'work_authorization.status work_authorization.needs_sponsorship clearance.held clearance.will_obtain'),
-    ('Search settings', 'posting_age skip company_history_tags excluded_companies ranking.order'),
+    ('Search settings', 'posting_age excluded_companies ranking.order'),
 ):
     for path in paths.split():
         FIELDS[path] = _criterion_field(path, group)
@@ -123,9 +123,6 @@ FIELDS.update(
 FIELDS['travel.read_range_as'].update(options={'low_end': 'Low end'}, description=DEFAULT_RULES['travel.read_range_as'][1])
 FIELDS['families.unlisted_action'].update(options={'keep_ranked_last': 'Keep and rank lower'},
                                           description=DEFAULT_RULES['families.unlisted_action'][1])
-for key in ('skip', 'company_history_tags'):
-    FIELDS[key]['options'] = {k: FIELDS[key]['options'][k] for k in DEFAULTS[key]}
-    FIELDS[key]['description'] = DEFAULT_RULES[key][1]
 FIELDS.update(application_intake.FIELDS)
 FIELDS['period']['options'] = {'day': 'Day', 'week': 'Week'}
 

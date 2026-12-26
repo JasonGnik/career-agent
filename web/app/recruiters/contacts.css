@@ -97,3 +97,7 @@
 .recruiter-evidence { font-size: 13px; }
 .recruiter-proof { font-size: 14px; margin-bottom: 14px; }
 .recruiter-proof form { margin-top: 10px; }
+.tracked-recruiters > details > summary { padding-block: 10px; }
+.tracked-recruiters > details > summary strong { width: 100%; font: 400 14px/1.5 var(--font-body); }
+.recruiter-controls small { display: block; font-size: 12px; }
+.recruiter-draft select { padding: 10px; color: inherit; background: var(--color-bg); border: 1px solid var(--color-control-border); }

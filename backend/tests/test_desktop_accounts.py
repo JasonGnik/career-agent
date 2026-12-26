@@ -1,7 +1,7 @@
 import json
 from io import BytesIO
 from uuid import UUID
-from zipfile import ZipFile
+from zipfile import is_zipfile
 
 import httpx
 import pytest
@@ -28,6 +28,8 @@ def test_desktop_signup_migration_backup_and_fresh_install(tmp_path, monkeypatch
     (local / 'data/provider.json').write_text('{"GEMINI_API_KEY":"fixture"}')
     owner = str(UUID(int=1))
     manifests, objects = [], {}
+    backup = {'passphrase': 'synthetic backup phrase'}
+    wrong = {'passphrase': 'wrong backup phrase'}
 
     def upstream(request):
         path = request.url.path
@@ -44,8 +46,14 @@ def test_desktop_signup_migration_backup_and_fresh_install(tmp_path, monkeypatch
                 return httpx.Response(200, json=manifests)
             record = json.loads(request.content)
             assert record['user_id'] == owner
+            if manifests:
+                assert request.method == 'PATCH'
+                assert request.url.params['sha256'] == 'eq.' + manifests[0]['sha256']
+                assert request.url.params['user_id'] == 'eq.' + owner
+            else:
+                assert request.method == 'POST'
             manifests[:] = [record]
-            return httpx.Response(201)
+            return httpx.Response(201, json=manifests)
         if path == OBJECTS and request.method == 'DELETE':
             old, = json.loads(request.content)['prefixes']
             assert old.startswith(owner + '/')
@@ -79,11 +87,18 @@ def test_desktop_signup_migration_backup_and_fresh_install(tmp_path, monkeypatch
                 assert client.get('/profile').status_code == 409
                 assert client.post('/account/migrate', json={'name': 'daisy', 'password': 'wrong password'}).status_code == 400
                 assert not client.post('/account/migrate', json={'name': 'daisy', 'password': 'legacy password'}).json()['needs_profile']
-                assert not client.post('/account/backup').json()['checkpoint_pending']
-                with ZipFile(BytesIO(next(iter(objects.values())))) as archive:
-                    assert 'provider.json' not in archive.namelist()
+                assert client.post('/account/backup').status_code == 400
+                assert not objects
+                assert client.post('/account/backup', json=backup).json()['backup_enabled']
+                assert not is_zipfile(BytesIO(next(iter(objects.values()))))
+                assert manifests[0]['counts'] == {'encrypted': True}
+                assert client.post('/account/backup', json=wrong).status_code == 409
             else:
-                assert not account['needs_profile']
+                assert account['needs_profile'] and account['backup_locked']
+                assert client.post('/account/start').status_code == 409
+                assert client.post('/account/restore', json=wrong).status_code == 409
+                assert not (accounts / owner / 'data').exists()
+                assert not client.post('/account/restore', json=backup).json()['needs_profile']
             assert client.get('/profile').is_success
             settings = client.get('/settings').json()
             assert settings['gemini_key_set'] == (machine == 'original')
@@ -129,7 +144,8 @@ def test_offline_refresh_keeps_worker_and_logout_waits_for_active_request(tmp_pa
 
     class Cloud:
         async def authenticate(self, *args):
-            return Login(str(UUID(int=1)), 'test@example.test', 'bearer', 'binding', time.monotonic() + 1, 'token')
+            return Login(str(UUID(int=1)), 'test@example.test', 'bearer', 'binding', time.monotonic() + 1, 'token',
+                         backup=object())
 
         async def recover(self, *args):
             return False
@@ -261,3 +277,17 @@ def test_desktop_password_recovery_opens_only_the_verified_workspace(tmp_path, m
         assert result.json()['name'] == email
         assert client.get('/account').json() == result.json()
         assert client.get('/profile', headers={'X-Career-Account': result.json()['binding']}).is_success
+
+
+def test_desktop_backup_rejects_tampering_and_cross_account_restore():
+    from career_agent.backup import Backup
+
+    phrase = 'synthetic backup phrase'
+    backup = Backup('one', phrase)
+    payload = backup.seal(b'private profile')
+    assert payload != backup.seal(b'private profile')
+    assert Backup.open('one', phrase, payload) == b'private profile'
+    with pytest.raises(ValueError):
+        Backup.open('two', phrase, payload)
+    with pytest.raises(ValueError):
+        Backup.open('one', phrase, payload[:-1] + bytes([payload[-1] ^ 1]))

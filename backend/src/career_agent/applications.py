@@ -423,6 +423,21 @@ def list_applications(store, scope):
     return store.all(scope, 'application')
 
 
+def offer_posting(job):
+    from .ats_schema import parse_deck_posting
+    from .deck_answers import posting_salary
+
+    source = parse_deck_posting(job.get('employer_url') or job.get('url'))
+    if not source:
+        return {}
+    url = source.apply_url
+    if source.ats in ('lever', 'ashby'):
+        url = url.rsplit('/', 1)[0]
+    # Aggregator pay fields can be estimates. Only quote the posting text for those.
+    salary = job.get('salary') if job.get('route') in ('ats_board_seed', 'job_link', 'public_boards') else None
+    return {'url': url, 'salary': posting_salary({'salary': salary, 'description': job.get('description')}) or None}
+
+
 def tracker_history(store, scope):
     from .receipts import receipt_summaries
     from .tracker_followups import next_actions
@@ -435,6 +450,8 @@ def tracker_history(store, scope):
                                            'submitted_at', 'updated_at', 'created_at') if key in row}
         job = row.get('job') or {}
         item['job'] = {key: job.get(key) or '' for key in ('company', 'title')}
+        if row.get('status') == 'offer':
+            item['job'].update(offer_posting(job))
         item['events'] = []
         for event in row.get('events', []):
             entry = {key: event.get(key) for key in ('id', 'status', 'occurred_at', 'origin')}
