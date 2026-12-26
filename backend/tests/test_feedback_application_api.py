@@ -17,8 +17,8 @@ def test_feedback_and_resume_packet_round_trip_without_models(tmp_path):
     packet=c.post('/applications/prepare',json={'job_id':'j','document_id':doc['id']}).json()
     assert packet['status']=='prepared' and packet['base_resume']['original_available']
     assert c.get('/state').json()['application_tracker']['totals']['submitted']==0
-    assert c.post(f"/applications/{packet['id']}/fill-form",json={'expected_form_fingerprint':'x'*64,'employer_confirmed':False}).status_code==422
-    assert c.post(f"/applications/{packet['id']}/inspect-form",json={'url':'http://localhost:1234/'}).status_code==409
+    assert c.post(f"/applications/{packet['id']}/fill-form",json={'expected_form_fingerprint':'x'*64,'employer_confirmed':False}).status_code==404
+    assert c.post(f"/applications/{packet['id']}/inspect-form",json={'url':'http://localhost:1234/'}).status_code==404
     assert c.post(f"/applications/{packet['id']}/events",json={'status':'submitted','idempotency_key':'one'}).status_code==409
     response=c.post(f"/applications/{packet['id']}/events",json={'status':'submitted','idempotency_key':'two','evidence':{'kind':'user_report','text':'Test-only confirmation'}})
     assert response.status_code==200
