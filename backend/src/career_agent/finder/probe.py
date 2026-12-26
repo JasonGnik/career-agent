@@ -139,15 +139,17 @@ def _check(job, read):
         if result is not None:
             return result
     except httpx.HTTPStatusError as exc:
-        if exc.response.status_code in (404, 410, 429) or exc.response.is_redirect:
+        if exc.response.status_code == 429:
+            return None
+        if exc.response.status_code in (404, 410) or exc.response.is_redirect:
             return False
     except json.JSONDecodeError:
         pass
     return _employer_page(job, read)
 
 
-def is_live(job: JobRecord, *, transport=None) -> bool:
-    """Unknown and closed postings both stay out of the visible queue."""
+def is_live(job: JobRecord, *, transport=None) -> bool | None:
+    """None means the check was inconclusive. Retry on the next refresh."""
     if not public_url(job.url):
         return False
     deadline = monotonic() + 5
@@ -157,6 +159,8 @@ def is_live(job: JobRecord, *, transport=None) -> bool:
 
         try:
             return _check(job, read)
+        except httpx.HTTPStatusError as exc:
+            return False if exc.response.status_code in (404, 410) else None
         except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError, KeyError, AttributeError, RecursionError,
                 OSError, OverflowError):
-            return False
+            return None
