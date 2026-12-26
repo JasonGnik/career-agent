@@ -18,8 +18,9 @@ CLIENT = {'installed': {
 }}
 
 
+@pytest.mark.parametrize('packaged', [True, False])
 @pytest.mark.parametrize('accept', [True, False])
-def test_gmail_connect_checks_desktop_consent_and_persists_only_verified_mail(tmp_path, monkeypatch, accept):
+def test_gmail_connect_checks_desktop_consent_and_persists_only_verified_mail(tmp_path, monkeypatch, accept, packaged):
     exchanged = []
 
     def exchange(flow, *, authorization_response, **kwargs):
@@ -40,15 +41,21 @@ def test_gmail_connect_checks_desktop_consent_and_persists_only_verified_mail(tm
     monkeypatch.setattr(GoogleTools, 'build_service', staticmethod(build))
     client = TestClient(create_app(tmp_path))
     assert not client.get('/settings').json()['gmail_configured']
-    for invalid in [b'z' * (16 * 1024 + 1), b'{}', json.dumps({'installed': {
-        **CLIENT['installed'], 'token_uri': 'https://example.invalid/steal',
-    }}).encode()]:
-        response = client.post('/settings/gmail/client', files={'file': ('not-client.json', invalid)})
-        assert response.status_code == 422 and 'fixture-private' not in response.text
+    if packaged:
+        monkeypatch.setenv('CAREER_DESKTOP', '1')
+        monkeypatch.setenv('CAREER_GOOGLE_DESKTOP_ID', CLIENT['installed']['client_id'])
+        monkeypatch.setenv('CAREER_GOOGLE_DESKTOP_SECRET', CLIENT['installed']['client_secret'])
+        assert not (tmp_path / 'google/client_secret.json').exists()
+    else:
+        for invalid in [b'z' * (16 * 1024 + 1), b'{}', json.dumps({'installed': {
+            **CLIENT['installed'], 'token_uri': 'https://example.invalid/steal',
+        }}).encode()]:
+            response = client.post('/settings/gmail/client', files={'file': ('not-client.json', invalid)})
+            assert response.status_code == 422 and 'fixture-private' not in response.text
 
-    response = client.post('/settings/gmail/client', files={'file': ('client.json', json.dumps(CLIENT))})
-    assert response.json() == {'configured': True}
-    assert (tmp_path / 'google/client_secret.json').stat().st_mode & 0o777 == 0o600
+        response = client.post('/settings/gmail/client', files={'file': ('client.json', json.dumps(CLIENT))})
+        assert response.json() == {'configured': True}
+        assert (tmp_path / 'google/client_secret.json').stat().st_mode & 0o777 == 0o600
     assert client.get('/settings').json()['gmail_configured']
     started = client.post('/settings/gmail/connect').json()
     assert client.post('/settings/gmail/connect').json() == started
