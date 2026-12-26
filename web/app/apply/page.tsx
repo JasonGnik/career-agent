@@ -84,6 +84,13 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
   const [selected, setSelected] = useState<Filter>('All');
   const canLeave = useRef<() => boolean>(null);
   const deciding = useRef(false);
+  const [advancing, setAdvancing] = useState<number>();
+  const [skipped, setSkipped] = useState<{id:number; version:number; company:string}>();
+  useEffect(() => {
+    if (!skipped) return;
+    const timer = setTimeout(() => setSkipped(undefined), 12000);
+    return () => clearTimeout(timer);
+  }, [skipped]);
   const [error,setError] = useState('');
   const [queuing, setQueuing] = useState(false);
   const [retryMessage, setRetryMessage] = useState('');
@@ -151,7 +158,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
   const receipts = pipeline.filter(item => item.status === 'verification_pending');
   const manual = pipeline.filter(item => pipelineStage(item)?.group === 'Needs attention / manual' &&
     !['verification_pending', 'captcha_pending', 'awaiting_verification'].includes(item.status)).length;
-  const all = reviewStack(data?.cards ?? []);
+  const all = reviewStack(data?.cards ?? []).filter(item => item.finder_id !== advancing);
   const questions = all.filter(item => item.status === 'needs_you' || item.status === 'awaiting_answer');
   const prepared = all.filter(item => item.status === 'ready').length;
   const preparing = data?.counts.preparing || pipeline.some(item => item.status === 'preparing');
@@ -222,19 +229,48 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
   });
   const live = !!data?.submit_enabled && !card?.offline;
   const workdayDraft = !!data?.workday_draft_only && card?.job.ats === 'workday' && !card.offline;
+  async function undoSkip() {
+    if (!skipped || deciding.current || canLeave.current?.() === false) return;
+    deciding.current = true;
+    generation.current++;
+    try {
+      await api(searchPath('/apply-deck/' + skipped.id + '/undo-skip?version=' + skipped.version, searchId), {method:'POST'});
+      setSelected('All');
+      setSelectedId(skipped.id);
+      setSkipped(undefined);
+      await refresh();
+    } catch {
+      setError('Couldn’t restore this job. Refresh Review to check its status.');
+    } finally { deciding.current = false; }
+  }
   async function saveDecision(body: object) {
     if (!card || deciding.current) return;
     deciding.current = true;
-    generation.current++; // An earlier poll must not replace the card during feedback.
+    generation.current++;
+    const action = 'action' in body ? body.action : undefined;
+    const advance = action !== 'save' || card.status === 'awaiting_answer';
+    const optimistic = (action === 'reject' || action === 'accept') && cards.length > 1 &&
+      !('letter' in body && body.letter !== undefined) && !('edits' in body && body.edits && Object.keys(body.edits).length);
+    if (optimistic) {
+      setAdvancing(card.finder_id);
+      setSelectedId(cards[position < cards.length ? position : position - 2].finder_id);
+    }
     try {
-      await api('/apply-deck/' + card.finder_id + '/decision', {method: 'POST', body: JSON.stringify(body)});
-      const advance = card.status === 'awaiting_answer' || !('action' in body) || body.action !== 'save';
+      const saved = await api<{undo_version?:number}>('/apply-deck/' + card.finder_id + '/decision',
+        {method: 'POST', body: JSON.stringify(body)});
       await load(advance ? {position, filter:selected} : undefined);
-      if ('action' in body && body.action === 'accept') {
+      if (saved?.undo_version) setSkipped({id:card.finder_id, version:saved.undo_version, company:card.job.company});
+      if (action === 'accept') {
         setLastYes(String(card.finder_id));
         refreshLookups();
       }
+    } catch (err) {
+      if (optimistic) setSelectedId(card.finder_id);
+      if (action === 'reject') setError('Couldn’t save your skip. Check your connection and try again.');
+      else if (optimistic) setError('Couldn’t confirm approval. Check Review activity before trying again.');
+      else throw err;
     } finally {
+      setAdvancing(undefined);
       deciding.current = false;
     }
   }
@@ -272,6 +308,9 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
   </>;
   return <main className="graphite">
     {recruiterDialog}
+    {skipped && <div className="undo-toast" role="status">Skipped {skipped.company}
+      <button onClick={undoSkip}>Undo</button>
+    </div>}
     <CommandBar current="Review" searchId={searchId} />
       {!!pauses.length && <div className="graphite-pauses">
         {pauses.map(item => <p key={item.id ?? item.finder_id} role="alert">
@@ -305,7 +344,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
         {recoverable.length > 1 && <button className="finder-new" disabled={queuing}
           onClick={() => void retryPreparation(recoverable)}>{queuing ? 'Queuing…' : 'Retry all'}</button>}
       </section>}
-      <div ref={deckStart} className="graphite-deck">
+      <div inert={advancing !== undefined} aria-busy={advancing !== undefined} ref={deckStart} className="graphite-deck">
         {lastApproved && approval && !pauses.includes(lastApproved) && <section className="fill-progress" aria-label="Last approved application">
           <div role="status">
             <strong>{lastApproved.status === 'filling' ? 'Filling the application…' :
