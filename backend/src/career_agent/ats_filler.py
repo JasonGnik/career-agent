@@ -321,9 +321,6 @@ def _read(controls: Locator, kind: str, field=None):
         return controls.evaluate("e=>e.value === e.__careerSelectedSchool ? e.value : ''")
     if field and field.name == 'location' and lever_location(controls):
         return read_lever_location(controls)
-    if field and education_list(field):
-        return controls.evaluate("""e=>e.closest('.select__control,[class*="-control"]')
-            ?.querySelector('.select__single-value')?.textContent?.trim() || ''""")
     if kind in ('radio', 'checkbox', 'choice') or kind.startswith('select-'):
         if kind.startswith('select-'):
             selected = controls.evaluate("e=>Array.from(e.selectedOptions, o=>({key:o.value,label:o.label}))")
@@ -340,15 +337,17 @@ def _read(controls: Locator, kind: str, field=None):
         return [o['key'] for o in selected]
     if kind == 'file':
         return controls.evaluate("e=>Array.from(e.files, f=>f.name)")
-    return controls.evaluate("""e=>{
+    return controls.evaluate("""(e,directory)=>{
         const parent=e.closest('.select__control,[class*="-control"]');
         const flag=parent?.querySelector('.select__single-value .iti__flag');
         const region=flag && [...flag.classList].find(c=>/^iti__[a-z]{2}$/.test(c));
         if(region)return new Intl.DisplayNames(['en'],{type:'region'}).of(region.slice(-2).toUpperCase());
         const chips=parent?.querySelectorAll('.select__multi-value__label');
-        return chips?.length ? Array.from(chips,n=>n.textContent) :
-            parent?.querySelector('.select__single-value')?.textContent || e.value;
-    }""")
+        if(chips?.length)return Array.from(chips,n=>n.textContent);
+        const selected=parent?.querySelector('.select__single-value')?.textContent?.trim();
+        if(directory || (e.role==='combobox' && parent?.matches('.select__control')))return selected || '';
+        return selected || e.value;
+    }""", bool(field and education_list(field)))
 
 
 def equivalent(field, observed, expected):
@@ -536,14 +535,13 @@ def _set(page: Page, controls: Locator, kind: str, field: FormField, value: str 
     else:
         raise ValueError('Unsupported selector or control type.')
     observed = _read(controls, kind, field)
-    if field.type == 'location' and controls.get_attribute('role') == 'combobox':
-        # React can briefly show only the typed city after the option click.
-        deadline = monotonic() + 2
-        while not equivalent(field, observed, expected) and monotonic() < deadline:
-            page.wait_for_timeout(50)
-            observed = _read(controls, kind, field)
-    if not equivalent(field, observed, expected):
-        raise ValueError('Filled value did not persist.')
+    deadline = monotonic() + 2
+    while not equivalent(field, observed, expected):
+        if (kind not in ('text', 'search', 'combobox') or controls.get_attribute('role') != 'combobox'
+                or monotonic() >= deadline):
+            raise ValueError('Filled value did not persist.')
+        page.wait_for_timeout(50)
+        observed = _read(controls, kind, field)
     # Greenhouse marks each input in a required checkbox group as required.
     # Only valueMissing on an unselected option is represented by the group's choice.
     greenhouse_group = kind == 'checkbox' and field.raw_type == 'multi_value_multi_select' and bool(expected)
