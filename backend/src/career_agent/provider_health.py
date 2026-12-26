@@ -27,8 +27,8 @@ def check_connection(config, *, console_root=None):
                 if claude_signed_in(executable, cwd=cwd, env=codex_env(), text=True):
                     return Connection(ok=True, code='ok', message='Claude Code CLI is signed in.')
         except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
-            return Connection(ok=False, code='cli_error', message='Check claude auth status in a terminal.')
-        return Connection(ok=False, code='unauthenticated_cli', message='Sign in with claude auth login.')
+            return Connection(ok=False, code='cli_error', message='Could not check Claude Code. Reopen Claude Code and try again.')
+        return Connection(ok=False, code='unauthenticated_cli', message='Sign in to Claude Code and test again.')
     if config['CAREER_MODEL_PROVIDER'] == 'codex':
         executable = shutil.which('codex')
         if not executable:
@@ -38,9 +38,9 @@ def check_connection(config, *, console_root=None):
                 if signed_in(str(Path(executable).absolute()), cwd=cwd, env=codex_env(), text=True):
                     return Connection(ok=True, code='ok', message='Codex CLI is signed in with ChatGPT.')
         except (OSError, subprocess.TimeoutExpired, UnicodeError):
-            return Connection(ok=False, code='cli_error', message='Could not run Codex. Check codex login status in a terminal.')
+            return Connection(ok=False, code='cli_error', message='Could not check Codex. Reconnect your ChatGPT account and try again.')
         return Connection(ok=False, code='unauthenticated_cli',
-                          message='Run codex login --device-auth and sign in with ChatGPT, then test again.')
+                          message='Choose Connect Codex CLI and sign in with ChatGPT.')
 
     profile = None
     if config['CAREER_MODEL_PROVIDER'] == 'openai':
