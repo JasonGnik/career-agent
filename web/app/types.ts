@@ -50,7 +50,7 @@ export type FinderCriteria = {
   family_mode: 'auto' | 'manual';
   search_titles: Record<string, string[]>;
   role_list: string[]; role_categories: string[]; custom_roles: string[];
-  rule_profile: FinderRules; auto_apply_only: boolean; routes: string[];
+  rule_profile: FinderRules; auto_apply_only: boolean; routes: string[]; seed_boards?: string[];
 };
 export type RuleOption = {const: string; title: string; description?: string};
 export type RuleCatalog = Record<'place' | 'mode' | 'level' | 'travel_bucket' | 'range_reading' | 'job_family' |

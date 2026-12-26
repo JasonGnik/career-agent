@@ -917,3 +917,67 @@ def test_finder_active_snapshot_survives_saved_edits(workspace, monkeypatch):
     assert client.post('/finder/runs', json={'criteria': criteria}).status_code == 202
     assert client.put('/finder/criteria', json={**criteria, 'target_count': 3}).is_success
     assert client.get('/finder/runs/latest').json()['selections'] == criteria
+
+
+def test_followed_boards_are_first_in_daily_search(workspace, monkeypatch):
+    from career_agent.finder.queue import maintain_pools
+    from career_agent.finder.graph import Finder
+    from career_agent.finder.seed_boards import SeedBoards
+
+    monkeypatch.setenv('CAREER_ALLOW_LIVE', '1')
+    monkeypatch.setenv('CAREER_CONFIG_ENV_ONLY', '1')
+    client, store = workspace
+    selections = dict(custom_roles=['Implementation Consultant'], cities=['Chicago, IL'], routes=['ats_board_seed'],
+                      seed_boards=['https://boards.greenhouse.io/summit?source=example',
+                                   'https://job-boards.greenhouse.io/summit/', 'https://jobs.lever.co/team',
+                                   'https://jobs.ashbyhq.com/studio'])
+    assert client.put('/finder/criteria', json=selections).is_success
+    assert client.put('/finder/criteria', json={**selections, 'seed_boards': ['https://jobs.lever.co.test/team']}).status_code == 422
+    assert client.get('/finder/criteria?view=selections').json()['seed_boards'] == [
+        'greenhouse:summit', 'lever:team', 'ashby:studio']
+    store.put(LOCAL_SCOPE, 'settings', 'weekly_target', {'limit': 7})
+    maintain_pools(store)
+    run = client.get('/finder/runs/latest').json()
+    daily = Criteria.model_validate(store.get_run(LOCAL_SCOPE, run['id'])['criteria'])
+    reads = []
+
+    def feed(ats, board):
+        reads.append((ats, board))
+        if board != 'summit':
+            return [], []
+        return [dict(url='https://job-boards.greenhouse.io/summit/jobs/1432', title='Implementation Consultant',
+                     company='Summit', location='Chicago, IL', description='Implement software.')], []
+
+    jobs, _ = Finder(store, LOCAL_SCOPE, run['id'], daily, {'ats_board_seed': SeedBoards(feed)},
+                     verify=lambda job: True).run()
+    assert [job['company'] for job in jobs] == ['Summit']
+    assert reads == [('greenhouse', 'summit'), ('lever', 'team'), ('ashby', 'studio')]
+
+
+def test_paste_job_checks_the_board_and_adds_once_to_the_selected_pool(workspace, monkeypatch):
+    monkeypatch.setenv('CAREER_CONFIG_ENV_ONLY', '1')
+    monkeypatch.setenv('CAREER_ALLOW_LIVE', '1')
+    client, store = workspace
+    search = client.post('/finder/searches', json={'name': 'Other'}).json()['id']
+    store.put(LOCAL_SCOPE, 'settings', 'finder_pool:' + search, {'ids': [], 'run_id': 'completed'})
+    path = '/finder/jobs?search_id=' + search
+    url = 'https://job-boards.greenhouse.io/summit/jobs/1432'
+    reads = []
+
+    def read(ats, board, *, eu):
+        reads.append((ats, board, eu))
+        return [dict(url=url, title='Implementation Consultant', company='Summit',
+                     description='Implement software.', location='Chicago, IL')], []
+
+    monkeypatch.setattr('career_agent.employer_boards.read_board', read)
+    for invalid in ['https://127.0.0.1/', 'https://jobs.lever.co.test/team/1', 'https://name@jobs.lever.co/team/1']:
+        assert client.post(path, json={'url': invalid}).status_code == 422
+    assert not reads
+    assert client.post(path, json={'url': url + '9'}).status_code == 404
+    assert reads == [('greenhouse', 'summit', False)]
+    assert client.post(path, json={'url': url + '?tracking=ignored'}).status_code == 201
+    assert client.post(path, json={'url': url}).status_code == 409
+    job, = client.get('/finder/backlog?search_id=' + search).json()
+    assert job['employer_url'] == url
+    assert client.get('/finder/backlog').json() == []
+    assert not store.all(LOCAL_SCOPE, 'submission_attempt')

@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
+from ..employer_boards import board_seed
 from .affinity import close_families
 from .levels import LEVELS
 from .rule_profile import Families, Profile, place_title, FAMILIES, SCHEMA, LEVELS as LEVEL_KEYS
@@ -130,6 +131,12 @@ class Selections(BaseModel):
     preferred_posting_days: int | None = Field(default=None, ge=1)
     target_count: int = Field(default=20, ge=0)
     routes: list[Term] = Field(default_factory=lambda: list(DEFAULT_ROUTES))
+    seed_boards: list[str] = Field(default_factory=list, max_length=30)
+
+    @field_validator('seed_boards')
+    @classmethod
+    def normalize_boards(cls, values):
+        return unique(board_seed(value.strip()) for value in values)
 
     @model_validator(mode='before')
     @classmethod
@@ -300,7 +307,7 @@ def derive(s: Selections) -> Criteria:
                     excluded_companies=s.excluded_companies, preferred_companies=s.preferred_companies, prefer_startups=s.prefer_startups,
                     experience_levels=s.experience_levels, selection_guidance=guidance,
                     posted_within_days=s.posted_within_days, preferred_posting_days=s.preferred_posting_days,
-                    target_count=s.target_count, enabled_routes=s.routes,
+                    target_count=s.target_count, enabled_routes=s.routes, seed_boards=s.seed_boards,
                     **UI_LIMITS)
     return with_profile(criteria, s.rule_profile) if s.rule_profile else criteria
 
@@ -347,4 +354,4 @@ def migrate(c: Criteria) -> Selections:
                       preferred_companies=unique(c.preferred_companies),
                       auto_apply_only=c.auto_apply_only, prefer_startups=c.prefer_startups, salary_min=salary,
                       posted_within_days=c.posted_within_days, preferred_posting_days=c.preferred_posting_days,
-                      target_count=c.target_count, routes=[r for r in c.enabled_routes if r in ROUTES])
+                      target_count=c.target_count, seed_boards=c.seed_boards, routes=[r for r in c.enabled_routes if r in ROUTES])

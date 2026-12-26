@@ -1,3 +1,4 @@
+import { JobLink } from './job-link';
 import { ClearJobs } from './clear-jobs';
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
@@ -78,6 +79,7 @@ export function SearchPlan({criteria, options, run, view, deck, busy, warning, e
         </button>
         <button onClick={edit} disabled={busy}>Change search filters</button>
       </div>
+      <JobLink searchId={searchId} />
       <ClearJobs searchId={searchId} count={deck?.clearable_count} label="Clear found jobs" disabled={busy} onCleared={onCleared}/>
       {cleared > 0 && <p className="plan-result" role="status">Cleared {cleared} {cleared === 1 ? 'job' : 'jobs'}.</p>}
     </>}

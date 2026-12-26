@@ -25,7 +25,7 @@ from .preferences import eligibility, load_preferences
 from .fit import evidence
 from .profile import profile_summary, ranking_profile
 from .ranking import prioritize_titles, signals
-from .sources import BranchBudget
+from .sources import BranchBudget, SeedBoards
 from .pool import active_ids, eligible_ids, pool_target, replace_pool
 from .searches import DEFAULT_SEARCH
 from .widening import search_tiers
@@ -244,7 +244,7 @@ class Branch:
         self.event('save', **identity, job_id=saved, posting_level=asdict(posting_level(job)),
                    position=g.backlog.save_position(g.run_id, saved))
 
-    def run(self):
+    def run(self, *, one_batch=False):
         g = self.graph
         limit = g.criteria.per_branch_search_budget * getattr(self.source, 'pages_per_search', 1)
         try:
@@ -252,7 +252,7 @@ class Branch:
                 return
             self.event('branch_start', search_budget=limit)
             budget = BranchBudget(limit, g.admissions.stop.is_set, self.event, priority=None if g.verify else g.priority,
-                                  page_done=self.flush)
+                                  page_done=None if one_batch else self.flush)
             rows = iter(self.source.search(self.query, g.tiers[g.tier], budget)) if limit else iter(())
             while not g.admissions.stop.is_set():
                 job = next(rows, None)
@@ -401,6 +401,14 @@ class Finder:
                                    for source in sources]
                         current = [Branch(self, query, source) for group in zip_longest(*queries)
                                    for source, query in zip(sources, group) if query is not None]
+                        if self.daily_discovery and c.seed_boards:
+                            # Rank all followed boards together before a fast source can fill today's pool.
+                            for branch in current:
+                                if isinstance(branch.source, SeedBoards):
+                                    first, branch.source = branch.source.split_followed(c)
+                                    followed = Branch(self, branch.query, first)
+                                    branches.append(followed)
+                                    followed.run(one_batch=True)
                         branches.extend(current)
                         if current:
                             self.fan_out(current)

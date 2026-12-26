@@ -1,3 +1,4 @@
+import { useSearchParams } from 'next/navigation';
 import { LoadState } from '../load-state';
 import Link from 'next/link';
 import { useEffect, useState, useRef } from 'react';
@@ -24,7 +25,8 @@ export function SearchResults({searchId}: {searchId: string}) {
 
   const pending = jobs?.filter(job => !job.feedback) ?? [];
   const saved = jobs?.filter(job => job.feedback === 'yes') ?? [];
-  const job = pending[0];
+  const linked = Number(useSearchParams().get('job'));
+  const job = pending.find(item => item.id === linked) ?? pending[0];
   async function decide(feedback: Decision, note?: string) {
     if (!job || locked.current) return;
     locked.current = true;

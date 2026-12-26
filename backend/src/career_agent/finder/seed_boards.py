@@ -48,16 +48,27 @@ class SeedBoards:
     batch_size = 10_000
     pages_per_search = 300
 
-    def __init__(self, feed=employer_boards.read_board, seeds=None, *, history=None):
+    def __init__(self, feed=employer_boards.read_board, seeds=None, *, history=None, paused=None):
         self.feed, self.seeds = feed, seeds
         self.history = history
+        self.paused = paused
+
+    def boards(self, criteria):
+        return self.seeds if self.seeds is not None else load_seeds(
+            criteria, known=self.history() if self.history else ())
+
+    def split_followed(self, criteria):
+        followed = {key.casefold() for key in criteria.seed_boards}
+        first, rest = [], []
+        for ats, token in self.boards(criteria):
+            (first if f'{ats}:{token}'.casefold() in followed else rest).append((ats, token))
+        paused = set()
+        return SeedBoards(self.feed, first, paused=paused), SeedBoards(self.feed, rest, paused=paused)
 
     def search(self, query, criteria, budget):
         relevant = role_matcher(criteria, query)
-        seeds = self.seeds if self.seeds is not None else load_seeds(
-            criteria, known=self.history() if self.history else ())
-        paused = set()
-        for ats, token in seeds[:budget.searches]:
+        paused = self.paused if self.paused is not None else set()
+        for ats, token in self.boards(criteria)[:budget.searches]:
             if budget.stopped():
                 return
             if ats in paused:

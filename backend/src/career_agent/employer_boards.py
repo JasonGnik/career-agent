@@ -35,6 +35,21 @@ class Board:
         return f'{self.ats}{region}/{self.board}'
 
 
+def board_seed(value: str) -> str:
+    if re.fullmatch(r'(greenhouse|ashby|lever):[A-Za-z0-9_-]{1,80}', value):
+        return value
+    board = posting_board(value)
+    if board and not board.eu and board.ats in ('greenhouse', 'ashby', 'lever'):
+        return f'{board.ats}:{board.board}'
+    parsed = urlsplit(value)
+    host = {'boards.greenhouse.io': 'greenhouse', 'job-boards.greenhouse.io': 'greenhouse',
+            'jobs.lever.co': 'lever', 'jobs.ashbyhq.com': 'ashby'}.get(parsed.netloc.lower())
+    token = parsed.path.removeprefix('/').removesuffix('/')
+    if parsed.scheme == 'https' and host and SLUG.fullmatch(token):
+        return f'{host}:{token}'
+    raise ValueError('Paste a Greenhouse, Lever or Ashby board link.')
+
+
 def posting_board(url):
     if not isinstance(url, str) or not url:
         return None
