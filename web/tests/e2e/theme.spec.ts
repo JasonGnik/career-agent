@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 test('all workspace routes use the application review background', async ({ page }) => {
   await page.route('**/api/**', route => route.abort());
-  for (const path of ['/apply', '/', '/interview', '/settings', '/finder', '/finder/label', '/tracker']) {
+  for (const path of ['/apply', '/', '/interview', '/settings', '/finder', '/finder/label', '/tracker', '/costs']) {
     await page.goto(path);
     await expect(page.locator('body'), path).toHaveCSS('background-color', 'rgb(12, 12, 12)');
   }
@@ -16,11 +16,11 @@ test('primary navigation stays in place and uses mint only during interaction', 
   for (const width of [360, 1024, 1440]) {
     await page.setViewportSize({width, height: 900});
     await page.goto('/interview');
-    await expect(tabs).toHaveCount(5);
+    await expect(tabs).toHaveCount(6);
     await page.evaluate(() => document.fonts.ready);
     const positions = () => tabs.evaluateAll(links => links.map(a => a.getBoundingClientRect().toJSON()));
     const initial = await positions();
-    for (const name of ['Find jobs', 'Review', 'Tracker', 'Settings', 'Interview']) {
+    for (const name of ['Find jobs', 'Review', 'Tracker', 'Costs', 'Settings', 'Interview']) {
       const link = nav.getByRole('link', {name, exact: true});
       await link.hover();
       await expect(link).toHaveCSS('color', mint);

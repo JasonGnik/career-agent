@@ -101,6 +101,10 @@ class SubscriptionProvider:
         return self.generate(messages, tools, system)
 
     def check_configuration(self):
+        try:
+            self.store.check_daily_cap(self.scope)
+        except ValueError as exc:
+            raise BudgetStop(str(exc)) from None
         state = readiness(settings(self.store.app_path.parent), model_key=self.readiness_model)
         if state['model_provider'] != self.name:
             raise BudgetStop('Model provider changed during this run')

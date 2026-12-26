@@ -11,6 +11,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from .costs import check_daily_budget
 from .models import Preferences
 from .tracing import redact
 
@@ -68,9 +69,12 @@ class Store:
               id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL,
               run_id TEXT NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS run_events ON events(scope,run_id,id);
+            CREATE INDEX IF NOT EXISTS usage_period ON events(scope,created_at,run_id)
+              WHERE kind IN ('model_request','usage');
             CREATE TABLE IF NOT EXISTS charges (
               id TEXT PRIMARY KEY, scope TEXT NOT NULL, run_id TEXT NOT NULL,
               reserved REAL NOT NULL, actual REAL, created_at TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS daily_charges ON charges(scope,created_at);
             CREATE TABLE IF NOT EXISTS experiment_budget (
               id INTEGER PRIMARY KEY CHECK (id=1), cap_usd REAL NOT NULL,
               baseline_rowid INTEGER NOT NULL, baseline_usd REAL NOT NULL,
@@ -493,6 +497,10 @@ class Store:
             db.execute("UPDATE experiment_budget SET paused_reason=COALESCE(paused_reason,?) WHERE id=1",
                        (reason[:300],))
 
+    def check_daily_cap(self, scope):
+        with self.db() as db:
+            check_daily_budget(db, scope, now())
+
     def reserve(self, scope, run_id, amount, total_cap, run_cap):
         amount, total_cap, run_cap = map(self._positive_money, (amount, total_cap, run_cap))
         id = ident()
@@ -500,6 +508,8 @@ class Store:
             db.execute("BEGIN IMMEDIATE")
             if run_cleared(db, scope, run_id):
                 raise ValueError("Run cleared. No paid request sent.")
+            stamp = now()
+            check_daily_budget(db, scope, stamp, amount)
             # Every provider and every candidate shares this installation ledger.
             total = db.execute("SELECT COALESCE(SUM(COALESCE(actual,reserved)),0) FROM charges").fetchone()[0]
             run = db.execute("SELECT COALESCE(SUM(COALESCE(actual,reserved)),0) FROM charges WHERE run_id=?", (run_id,)).fetchone()[0]
@@ -511,7 +521,7 @@ class Store:
                     raise ValueError("Shared experiment spending cap reached; no paid request sent")
             if total + amount > total_cap or run + amount > run_cap:
                 raise ValueError("Spending cap reached; no paid request sent")
-            db.execute("INSERT INTO charges VALUES (?,?,?,?,?,?)", (id, scope, run_id, amount, None, now()))
+            db.execute("INSERT INTO charges VALUES (?,?,?,?,?,?)", (id, scope, run_id, amount, None, stamp))
         return id
 
     def settle(self, scope, charge_id, actual):

@@ -1,0 +1,112 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
+import json
+
+from fastapi.testclient import TestClient
+import pytest
+
+from career_agent.api import create_app, LOCAL_SCOPE as SCOPE
+from career_agent.store import now
+
+
+@pytest.fixture
+def client(tmp_path):
+    return TestClient(create_app(tmp_path))
+
+
+def test_budget_prevents_overbooking_and_recovers_after_settlement(client):
+    store = client.app.state.store
+    for invalid in (-1, True, '2', 'nan'):
+        assert client.put('/costs/budget', json={'cap_usd': invalid}).status_code == 422
+    assert client.put('/costs/budget', json={'cap_usd': .25}).is_success
+
+    def reserve(i):
+        try:
+            return store.reserve(SCOPE, str(i), .25, 5, 5)
+        except ValueError as exc:
+            assert 'Daily' in str(exc)
+
+    with ThreadPoolExecutor(2) as pool:
+        charge, = filter(None, pool.map(reserve, range(2)))
+    budget = client.get('/costs/budget').json()
+    assert budget['paused'] and budget['settled_usd'] == 0 and budget['held_usd'] == .25
+    store.settle(SCOPE, charge, .1)
+    assert not client.get('/costs/budget').json()['paused']
+    store.settle(SCOPE, store.reserve(SCOPE, 'new', .15, 5, 5), .15)
+    assert client.get('/costs/budget').json()['paused']
+    assert not client.put('/costs/budget', json={'cap_usd': None}).json()['paused']
+
+
+def test_report_reconciles_retries_subscriptions_and_submissions(client):
+    store = client.app.state.store
+    job = dict(company='Example', title='Designer', ats='greenhouse')
+    store.put(SCOPE, 'application', 'finder-4', dict(job=job, submitted_at=now()))
+    store.put(SCOPE, 'application', 'dry', dict(job=job, status='filled'))
+    with store.db() as db:
+        db.execute('INSERT INTO runs VALUES (?,?,?,?,?)', ('run', SCOPE, 'done', json.dumps({'finder_id':4}), now()))
+    meta = dict(call_id='api', stage='card_extract', model='example', provider='anthropic')
+    for i in range(2):
+        charge = store.reserve(SCOPE, 'run', .5, 5, 5)
+        store.event(SCOPE, 'run', 'request_started', dict(meta, charge_id=charge))
+    store.settle(SCOPE, charge, .01234)
+    store.event(SCOPE, 'run', 'usage', dict(meta, charge_id=charge, estimated_usd=99, input_tokens=12,
+                                            cache_read_input_tokens=3, output_tokens=5))
+    cli = dict(provider='codex', model='test', stage='application_navigation', call_id='cli')
+    store.event(SCOPE, 'run', 'model_request', cli)
+    store.event(SCOPE, 'run', 'usage', dict(cli, input_tokens=30, cached_input_tokens=20, output_tokens=4))
+    store.event(SCOPE, 'run', 'model_request', dict(cli, call_id='failed'))
+    store.event('other', 'run', 'usage', dict(cli, model='private'))
+    report = client.get('/costs').json()
+    assert report['submitted'] == 1
+    assert all('Example' in r['application'] and r['ats'] == 'greenhouse' for r in report['rows'])
+    assert sum(r['calls'] for r in report['rows']) == 4
+    assert sum(r['pending'] for r in report['rows']) == 1
+    assert sum(r['settled_usd'] or 0 for r in report['rows']) == .01234
+    assert all(r['settled_usd'] is None for r in report['rows'] if r['billing'] == 'subscription')
+    assert {(r['stage'], r['input_tokens']) for r in report['rows'] if r['input_tokens']} == {
+        ('Form fill', 30), ('Fit extraction', 15)}
+    week = client.get('/costs?period=week').json()
+    start = date.fromisoformat(week['start'])
+    assert start.weekday() == 0 and date.fromisoformat(week['end']) == start + timedelta(days=6)
+    assert week['rows'] == report['rows']
+    assert client.get('/costs?date=2020-01-01').json()['rows'] == []
+
+
+def test_subscription_counted_on_start_day_with_late_usage(client):
+    from career_agent.costs import midnight
+    store = client.app.state.store
+    today = date.today()
+    yesterday = today - timedelta(days=1)
+    meta = dict(provider='codex', call_id='one', model='test', stage='essay',
+                application_job_id='finder-7', reasoning_effort='medium')
+    store.event(SCOPE, 'overnight', 'model_request', meta)
+    with store.db() as db:
+        db.execute("UPDATE events SET created_at=? WHERE run_id='overnight'", (midnight(yesterday),))
+    store.event(SCOPE, 'overnight', 'usage', dict(meta, input_tokens=10, cached_input_tokens=4,
+                                                  output_tokens=5, reasoning_output_tokens=2))
+    assert not client.get('/costs').json()['rows']
+    row, = client.get(f'/costs?date={yesterday}').json()['rows']
+    assert row['application'] == 'finder-7' and row['reasoning_effort'] == 'medium'
+    assert (row['input_tokens'], row['cached_input_tokens']) == (10, 4)
+    assert (row['output_tokens'], row['reasoning_output_tokens']) == (5, 2)
+
+
+def test_zero_cap_stops_cli_before_login_and_resets_daily(client, monkeypatch):
+    from career_agent import codex_provider, providers
+    from career_agent.costs import midnight
+    store = client.app.state.store
+    monkeypatch.setenv('CAREER_MODEL_PROVIDER', 'codex')
+    monkeypatch.setenv('CAREER_ALLOW_LIVE', '1')
+    monkeypatch.setattr(codex_provider.shutil, 'which', lambda _: '/fake/codex')
+    provider = providers.create_provider(store, SCOPE, 'run')
+    monkeypatch.setattr(provider, 'login', lambda *a, **kw: pytest.fail('CLI invoked'))
+    client.put('/costs/budget', json={'cap_usd': 0})
+    with pytest.raises(providers.BudgetStop, match='Daily'):
+        provider.generate([], [], 'fixture')
+    assert not store.events(SCOPE, 'run')
+    client.put('/costs/budget', json={'cap_usd': 1})
+    store.reserve(SCOPE, 'run', 1, 5, 5)
+    assert client.get('/costs/budget').json()['paused']
+    with store.db() as db:
+        db.execute('UPDATE charges SET created_at=?', (midnight(date.today() - timedelta(days=1)),))
+    assert not client.get('/costs/budget').json()['paused']

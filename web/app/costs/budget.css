@@ -1,0 +1,15 @@
+.budget-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 4px var(--gutter);
+  background: var(--color-subtle);
+  border-bottom: 1px solid var(--color-control-border);
+  font-size: var(--text-sm);
+}
+.budget-banner button { display: grid; place-items: center; width: 40px; height: 40px; background: none; border: 0; }
+.budget-banner a { margin-left: 8px; }
+@media (max-width: 360px) {
+  .command-bar nav a { min-width: 0; }
+}
