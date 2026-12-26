@@ -18,7 +18,7 @@ from .submission_mode import local_switch_available, save_local_switch, submit_e
 from .provider_health import Connection, check_connection
 from .composio_gmail import ComposioGmail
 from .gmail_connection import GmailProvider, gmail_router
-from .google_tools import GoogleTools, private_write
+from .google_tools import GoogleTools, packaged_client, private_write
 from .models import StrictModel
 
 Provider = Literal['anthropic', 'codex', 'openai', 'claude', 'gemini']
@@ -183,7 +183,7 @@ def settings_router(store):
             gmail_provider=google.gmail_settings().get('provider', 'direct'),
             composio_configured=ComposioGmail().configured,
             gmail_connected=google.status(refresh=False)['connected'],
-            gmail_configured=(google.home / 'client_secret.json').is_file(),
+            gmail_configured=(google.home / 'client_secret.json').is_file() or bool(packaged_client()),
         )
 
     @router.put('/submission')

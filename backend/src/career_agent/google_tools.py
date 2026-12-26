@@ -75,6 +75,15 @@ def manual_consent(flow, response_file, *, timeout, announce):
     raise TimeoutError('No OAuth response arrived.')
 
 
+def packaged_client():
+    client_id = os.getenv('CAREER_GOOGLE_DESKTOP_ID')
+    secret = os.getenv('CAREER_GOOGLE_DESKTOP_SECRET')
+    if os.getenv('CAREER_DESKTOP') == '1' and client_id and secret:
+        return {'installed': dict(client_id=client_id, client_secret=secret,
+                                  auth_uri='https://accounts.google.com/o/oauth2/v2/auth',
+                                  token_uri='https://oauth2.googleapis.com/token')}
+
+
 def connect(data_dir, *, response_file=None, timeout=300, announce=None, with_drive=False,
             open_browser=True, save_credentials=None):
     from google_auth_oauthlib.flow import InstalledAppFlow
@@ -88,8 +97,11 @@ def connect(data_dir, *, response_file=None, timeout=300, announce=None, with_dr
                 announce(url)
             return url, state
 
-    flow = ConsentFlow.from_client_secrets_file(str(home / 'client_secret.json'), scopes=scopes,
-                                                autogenerate_code_verifier=True)
+    path = home / 'client_secret.json'
+    config = json.loads(path.read_text()) if path.is_file() else packaged_client()
+    if not config:
+        raise ValueError('Google sign-in is not configured.')
+    flow = ConsentFlow.from_client_config(config, scopes=scopes, autogenerate_code_verifier=True)
     if flow.client_type != 'installed':
         raise ValueError('Use a Desktop OAuth client.')
     if response_file is not None:
