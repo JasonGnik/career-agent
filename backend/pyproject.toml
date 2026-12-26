@@ -20,6 +20,7 @@ dependencies = [
     "jsonschema>=4.23,<5",
     "tzdata>=2026.6",
     "cryptography>=44,<51",
+    "keyring>=25,<27",
 ]
 
 [dependency-groups]

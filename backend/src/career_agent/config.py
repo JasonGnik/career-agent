@@ -6,6 +6,9 @@ import shutil
 from pathlib import Path
 from dotenv import dotenv_values
 
+from . import credentials
+from .file_io import atomic_write, private_fd
+
 ROOT = Path(__file__).resolve().parents[3]
 CODEX_SETUP = 'Install Codex CLI and run codex login --device-auth to sign in with ChatGPT.'
 CLI_SETUP = {
@@ -42,9 +45,37 @@ def environment_settings():
 
 def provider_settings(data_dir):
     path = data_dir / 'provider.json'
-    if not path.exists():
+    if not path.exists() and not (credentials.NATIVE and path.with_suffix('.ref').exists()):
         return {}
-    return {k: v for k, v in json.loads(path.read_text(encoding='utf-8')).items() if k in KEYS}
+    with credentials.locked(path):
+        raw = {}
+        if path.exists():
+            with os.fdopen(private_fd(path), encoding='utf-8') as current:
+                raw = json.load(current)
+        values = {k: v for k, v in raw.items() if k in KEYS}
+        if credentials.NATIVE:
+            saved = json.loads(credentials.read(data_dir / credentials.PROVIDER) or '{}')
+            if any(key in values and values[key] != value for key, value in saved.items()):
+                raise credentials.CredentialError('Provider credentials differ. Resolve the conflict before retrying.')
+            values.update(saved)
+            if any(key.endswith('_API_KEY') for key in raw):
+                _save_provider(path, values)
+        return values
+
+
+def _save_provider(path, values):
+    if credentials.NATIVE:
+        keys = {k: v for k, v in values.items() if k.endswith('_API_KEY')}
+        if keys:
+            credentials.write(path.parent / credentials.PROVIDER, json.dumps(keys))
+            values = {k: v for k, v in values.items() if k not in keys}
+    atomic_write(path, json.dumps(values))
+
+
+def save_provider(data_dir, values):
+    path = data_dir / 'provider.json'
+    with credentials.locked(path):
+        _save_provider(path, values)
 
 
 def settings(data_dir=None):
