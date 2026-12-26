@@ -1,12 +1,15 @@
+from datetime import datetime
 from functools import lru_cache
 from threading import Lock
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import Field
 
 from .apply_deck import (KIND, answer_handoff, app_id, attachment, decide, enqueue_prep, queue_found_jobs, save_weekly_target)
+from .finder.pool import active_ids
 from .finder.queue import refill
 from .finder.card_extract import enrich_card
 from .finder.searches import DEFAULT_SEARCH, job_search_id, require_search, searches, setting_key
@@ -108,6 +111,27 @@ def deck_router(store, scope, views):
         if saved is None:
             raise HTTPException(409, 'Weekly target changed. Reopen the editor and try again.')
         return saved if 'revision' in body.model_fields_set else {'limit': saved['limit']}
+
+    @router.get('/attention')
+    def attention():
+        day = datetime.now(ZoneInfo(store.preferences(scope)['timezone'])).date().isoformat()
+        saved = searches(store, scope)
+        counts = [views.read(search['id'])['counts'] for search in saved]
+        waiting = sum(row.get('needs_you', 0) + row.get('awaiting_answer', 0) for row in counts)
+        runs = []
+        with store.db() as db:
+            for row in db.execute("""SELECT id, json_extract(payload,'$.search_id') AS search_id
+                    FROM runs WHERE scope=? AND status IN ('completed','partial')
+                    AND json_extract(payload,'$.agent')='finder' AND json_extract(payload,'$.scheduled')=1
+                    AND json_extract(payload,'$.cleared_at') IS NULL
+                    AND json_extract(payload,'$.discovery_day')=?""", (scope, day)):
+                pool = active_ids(db, scope, row['search_id'])
+                if pool:
+                    fresh = sum(job[0] in pool for job in db.execute(
+                        'SELECT id FROM finder_jobs WHERE scope=? AND run_id=?', (scope, row['id'])))
+                    if fresh:
+                        runs.append(dict(row, matches=fresh))
+        return dict(waiting=waiting, runs=runs)
 
     @router.get('/version')
     def version():

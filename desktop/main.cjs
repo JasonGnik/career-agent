@@ -6,6 +6,7 @@ if (process.env.CAREER_DESKTOP_TEST === '1') {
   app.setPath('userData', process.env.CAREER_TEST_DIR)
 }
 const runtime = require('./runtime.cjs')
+const { settings, save, menu, windowBounds, watchMatches } = require('./preferences.cjs')
 const { googleSignIn } = require('./google.cjs')
 let window, stopping, stopped, restart
 let status = []
@@ -35,10 +36,17 @@ function updates() {
     autoUpdater.setFeedURL({ provider: 'generic', url: process.env.CAREER_TEST_CLOUD })
   }
   autoUpdater.on('error', () => console.warn('Update unavailable. Will retry tomorrow.'))
-  autoUpdater.on('update-downloaded', async ({ version }) => {
+  if (settings.update?.version === app.getVersion()) {
+    void dialog.showMessageBox({ message: 'What’s new in Career Agent ' + app.getVersion(), detail: settings.update.notes })
+    save({ update: null })
+  }
+  autoUpdater.on('update-downloaded', async ({ version, releaseNotes }) => {
+    const text = Array.isArray(releaseNotes) ? releaseNotes.map(item => item.note).join('\n') : releaseNotes
+    const notes = text?.replace(/<[^>]+>/g, ' ').trim().slice(0, 1400) || 'No release notes were provided.'
+    save({ update: { version, notes } })
     const { response } = await dialog.showMessageBox({
       message: 'Career Agent ' + version + ' is ready.',
-      detail: 'Restart now or install the update when you quit Career Agent.',
+      detail: 'What’s new\n' + notes + '\n\nRestart now or install the update when you quit Career Agent.',
       buttons: ['Restart now', 'When I quit'], cancelId: 1,
     })
     if (response === 0) {
@@ -49,6 +57,13 @@ function updates() {
   const check = () => autoUpdater.checkForUpdates().catch(() => {})
   check()
   setInterval(check, 86400000).unref()
+  return async () => {
+    const result = await check()
+    const message = !result ? 'Couldn’t check for updates. Check your connection and try again.'
+      : result.isUpdateAvailable ? 'Downloading Career Agent ' + result.updateInfo.version + '…'
+        : 'Career Agent ' + app.getVersion() + ' is up to date.'
+    await dialog.showMessageBox({ message })
+  }
 }
 
 function failed() {
@@ -63,7 +78,7 @@ async function launch() {
   if (stopping) return
   window = new BrowserWindow({
     icon: path.join(__dirname, 'icons', 'app-icon-1024.png'),
-    width: 1240, height: 840, minWidth: 720, minHeight: 560, backgroundColor: '#111111',
+    ...windowBounds(), minWidth: 720, minHeight: 560, backgroundColor: '#111111',
     show: false, autoHideMenuBar: true,
     webPreferences: { partition: 'career', sandbox: true, contextIsolation: true,
       nodeIntegration: false, preload: path.join(__dirname, 'preload.cjs') },
@@ -105,16 +120,30 @@ async function launch() {
     if (new URL(url).origin !== origin) event.preventDefault()
   })
   window.on('close', event => {
-    if (!stopping) {
-      event.preventDefault()
-      window.hide()
+    save({ bounds: window.getNormalBounds() })
+    if (stopping) return
+    event.preventDefault()
+    if (settings.quitOnClose) return app.quit()
+    window.hide()
+    if (!settings.explained) {
+      save({ explained: true })
+      void dialog.showMessageBox({
+        message: 'Career Agent is still running',
+        detail: (process.platform === 'darwin' ? 'Click its Dock icon to reopen.' : 'Click its tray icon to reopen.')
+          + ' Choose Quit on Close in the Career Agent menu to stop background searches when you close the window.',
+      })
     }
   })
   const report = () => contents.send('browser-progress', ...status)
   contents.on('did-finish-load', report)
   await window.loadURL(origin)
   show()
-  updates()
+  function navigate(route) {
+    show()
+    void window.loadURL(origin + route)
+  }
+  menu(window, navigate, updates())
+  watchMatches(window, origin, navigate)
   function install() {
     runtime.install((...state) => {
       status = state
