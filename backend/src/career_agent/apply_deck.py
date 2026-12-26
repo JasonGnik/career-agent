@@ -22,7 +22,7 @@ from pydantic import ValidationError
 from .answer_fill import factual, fill, revalidate_answers
 from .finder.preferences import CLEARANCE_REQUIRED, mandatory
 from .ats_consent import policy_read_confirmation
-from .deck_written import work_sample, written_drafts, writing_sample
+from .deck_written import ACCOMPLISHMENT, work_sample, written_drafts, writing_sample
 from .answer_rules import CATALOG, category, disclosure_fallback, rule_answer, reusable_edit
 from .review_drafts import required_draft, review_draft, unanswered_prompt
 from .profile_projection import project_application, usable
@@ -1231,7 +1231,7 @@ def attachment(store, job_id, field_id, content):
 ANSWER_DRAFT_VERSION = 6
 
 
-def draft_questions(form, card):
+def draft_questions(form, card, candidate=None):
     answers, job = card['answers'], card['job']
     version = card.get('answer_draft_version')
     questions = []
@@ -1250,6 +1250,14 @@ def draft_questions(form, card):
             if project_outcome_parent(form, index) not in questions:
                 continue
         questions.append(field)
+    if candidate and len(questions) == 1:
+        field = questions[0]
+        if field.required and ACCOMPLISHMENT.search(field.label):
+            proposal = written_drafts(form, job, answers, candidate).get(field.id)
+            if proposal and len(proposal['evidence']) == 1:
+                quote = proposal['evidence'][0].get('quote', '')
+                if normalize(proposal['value'].removeprefix('I ')) == normalize(quote):
+                    return []
     return questions
 
 
@@ -1396,7 +1404,7 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
             for answer in answers.values():
                 if answer.get('source') == 'draft unavailable' and answer.get('reason') == DRAFT_ERROR:
                     answer['source'] = ''
-        questions = draft_questions(form, card)
+        questions = draft_questions(form, card, candidate)
         form_inputs, fingerprint, targets = answer_fact_inputs(form, card, candidate)
         field_ids = {f.id for f in questions} | targets.keys()
         result['draftable'] = len(field_ids)
@@ -2100,7 +2108,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
         if card['status'] == 'needs_manual' and eligible and drafting:
             form = prepared_review_form(card, job, candidate, memories, drafting=drafting)
             draft_card = {**card, 'job': job}
-            if draft_questions(form, draft_card) or answer_fact_inputs(form, draft_card, candidate())[2]:
+            if draft_questions(form, draft_card, candidate()) or answer_fact_inputs(form, draft_card, candidate())[2]:
                 card['draft_pending'] = True
         if card['status'] in ('ready','needs_you','awaiting_answer'):
             form_to_review = card.get('form') or {}
@@ -2120,7 +2128,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
                 refresh_review_letter(card, job, form, profile, template(bool(card.get('letter_mode'))), policy)
             form_to_review = card['form']
             answers = card['answers']
-            questions = draft_questions(form, {**card, 'job': job}) if eligible else []
+            questions = draft_questions(form, {**card, 'job': job}, candidate()) if eligible else []
             if drafting and eligible and (questions or answer_fact_inputs(form, {**card, 'job': job}, candidate())[2]):
                 card['draft_pending'] = True
             elif questions:

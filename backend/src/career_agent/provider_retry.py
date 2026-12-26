@@ -81,7 +81,7 @@ def queue_existing_drafts(store):
     for scope, card in candidates:
         profile = candidate(scope)
         form = prepared_review_form(card, card['job'], lambda: profile, lambda: memories(scope))
-        if draft_questions(form, card) or answer_fact_inputs(form, card, profile)[2]:
+        if draft_questions(form, card, profile) or answer_fact_inputs(form, card, profile)[2]:
             request_after_prep(store, scope, card, priority=False)
 
 

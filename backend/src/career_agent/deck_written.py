@@ -96,6 +96,9 @@ def product_improvement(question, job, work):
                          'Check the proposed change against the product today.', [source])
 
 
+ACCOMPLISHMENT = re.compile(r'\b(?:exceptional (?:thing|work)|accomplishment|proudest achievement)\b', re.I)
+
+
 def story(question, job, work, rows):
     if re.fullmatch(r'have you (?:integrated|incorporated) ai tools into your (?:daily )?workflows?\s*\??', question):
         for text, source in work:
@@ -154,7 +157,7 @@ def story(question, job, work, rows):
         words = terms(item[0])
         return len(focus & words), len(adjacent & words), len(role & words), len(topics & words)
 
-    if re.search(r'\b(?:exceptional (?:thing|work)|accomplishment|proudest achievement)\b', question):
+    if ACCOMPLISHMENT.search(question):
         topic = terms(question) - {
             'exceptional', 'achievement', 'accomplishment', 'thing', 'done', 'ever', 'is', 've',
             'proud', 'proudest', 'sentence', 'nobody', 'asked', 'unprompted', 'own', 'initiative'}
