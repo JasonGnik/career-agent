@@ -56,6 +56,28 @@ RESUME = FormField(id='resume', name='resume', label='Resume', type='file', raw_
                    file_upload=True, required=True, alternative_group='resume')
 
 
+def test_ashby_binds_phone_apart_from_sms_and_preserves_the_approved_option_value(dry_run):
+    fields = [
+        FormField(id='phone', name='phone', label='Phone', type='phone', raw_type='Phone', required=True),
+        FormField(id='work', name='work', label='Authorized to work?', type='single_select',
+                  raw_type='ValueSelect', required=True,
+                  options=[dict(value='Yes ', label='Yes '), dict(value='No', label='No')]),
+    ]
+    markup = """
+        <div data-field-path="phone">
+          <input type="tel" name="phone" required>
+          <label><input name="sms" type="radio" onchange="phone.value=''">Yes</label>
+          <label><input name="sms" type="radio" onchange="phone.value=''">No</label>
+        </div>
+        <div data-field-path="work">
+          <label><input name="work" type="radio">Yes</label>
+          <label><input name="work" type="radio">No</label>
+        </div>"""
+    result = dry_run('ashby', markup, fields, {'phone': '+16175550101', 'work': 'Yes '})
+    assert result['status'] == 'dry_run_filled'
+    assert [r['value'] for r in result['readback']] == ['+16175550101', ['Yes ']]
+
+
 def test_hosted_ashby_verifies_local_file_and_named_survey_choice(dry_run):
     survey = FormField(id='choice', name='_systemfield_eeoc_gender', label='Gender', survey=True,
                        type='single_select', raw_type='ValueSelect', required=False,
@@ -74,7 +96,8 @@ def test_hosted_ashby_verifies_local_file_and_named_survey_choice(dry_run):
     assert choice['value'] == ['decline']
 
 
-def test_approved_ashby_custom_survey_reads_back_opaque_values_and_skips_optional_blanks(dry_run):
+@pytest.mark.parametrize('source', ['job_answer', 'standing rule'])
+def test_approved_ashby_custom_survey_reads_back_opaque_values_and_skips_optional_blanks(dry_run, source):
     age = FormField(id='age', name='age', label='Age', survey=True, required=False,
                     type='single_select', raw_type='ValueSelect',
                     options=[dict(value='age_30_to_39', label='30-39'), dict(value='other', label='Other')])
@@ -89,7 +112,7 @@ def test_approved_ashby_custom_survey_reads_back_opaque_values_and_skips_optiona
         <label><input type=checkbox name=groups>Prefer not to answer</label>
         <label><input type=radio name=other>Other</label>"""
     result = dry_run('ashby', markup, [age, groups, blank], {'age': 'age_30_to_39', 'groups': ['skip']},
-                     sources={'groups': 'review draft'})
+                     sources={'groups': 'review draft', 'age': source})
     assert result['status'] == 'dry_run_filled'
     assert [(r['status'], r['value']) for r in result['readback']] == [
         ('filled', ['age_30_to_39']), ('filled', ['skip']), ('intentionally blank', [])]

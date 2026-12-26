@@ -146,12 +146,12 @@ def _controls(page: Page, form: ApplicationForm, field: FormField) -> Locator:
     native = f':is({controls})'
     if form.ats == 'ashby':
         if part := ashby_education_part(field):
-            group = page.locator(_attr('data-field-path', ASHBY_EDUCATION))
-            row = group.locator('.ashby-application-form-input-education-entry')
-            if group.count() != 1 or row.count() != 1:
+            row = page.locator(_attr('data-field-path', ASHBY_EDUCATION))
+            school = row.locator('input[role=combobox]')
+            if row.count() != 1 or school.count() != 1:
                 raise SelectorMissing('Cannot identify a unique employer education entry.')
             if part == 'school':
-                return row.locator('input[role=combobox]')
+                return school
             if part.endswith(('-month', '-year')):
                 date, unit = part.split('-')
                 controls = row.locator(_attr('id', f'{ASHBY_EDUCATION}-{date}') + ' select')
@@ -164,6 +164,8 @@ def _controls(page: Page, form: ApplicationForm, field: FormField) -> Locator:
         group = page.locator(_attr('data-field-entry-id', field.control_id))
         if not group.count():
             group = page.locator(_attr('data-field-path', field.name))
+        if field.type == 'phone' and group.locator('input[type=tel]').count():
+            return group.locator('input[type=tel]')
         choices = group.locator('button[data-option][aria-pressed]:not([type=submit])')
         if choices.count():
             return choices
@@ -219,8 +221,8 @@ def _options(controls: Locator, field: FormField | None) -> list[dict]:
     values = [o['value'] for o in options]
     for option in options:
         option['key'] = option['value'] if values.count(option['value']) == 1 else option['label']
-        if field and field.survey and option['value'] == 'on':
-            matches = [o.value for o in field.options if o.label == option['label']]
+        if field and option['value'] == 'on':
+            matches = [o.value for o in field.options if o.label.strip() == option['label']]
             if len(matches) == 1:
                 option['key'] = matches[0]
     if len({o['key'] for o in options}) != len(options):
@@ -380,7 +382,7 @@ def _choices(options: list[dict], kind: str, field: FormField, values: list[str]
             tokens.add('true' if value == 'Yes' else 'false')
         if kind == 'checkbox' and field.type == 'boolean' and len(options) == 1:
             return [options[0]['key']] if value == 'Yes' else []
-        matches = [o for o in options if o['value'].casefold() in tokens or o['label'].casefold() in tokens]
+        matches = [o for o in options if o['key'].casefold() in tokens or o['label'].casefold() in tokens]
         if len(matches) != 1:
             raise ValueError('Answer does not match exactly one displayed option.')
         if eligibility_question(field) and normalize(matches[0]['label']) != normalize(label):
@@ -597,7 +599,7 @@ def fill_fields(page: Page, form: ApplicationForm, draft: Draft, files: dict[str
             offered_decline = answer.source == 'survey decline' and value == pronouns_decline_text(field)
             private_eeo = (allow_private_eeo and answer.source == 'profile.eeo.hispanic_or_latino'
                            and required_hispanic_disclosure(field))
-            reviewed = allow_private_eeo and form.ats == 'ashby' and answer.source == 'review draft'
+            reviewed = allow_private_eeo and form.ats == 'ashby' and answer.source in ('review draft', 'standing rule')
             if not (offered_decline or private_eeo or reviewed):
                 continue
         try:
