@@ -118,3 +118,19 @@ def test_eligibility_goes_to_neither_model(label):
     assert not model_question(field, JOB, {})
     assert not model_question(field, JOB, {}, from_notes=True)
     assert not factual(field, JOB)
+
+
+def test_documented_outcome_reaches_review_without_a_writer_call():
+    from types import SimpleNamespace
+    from career_agent.deck_written import written_drafts
+    from test_deck_written import profile
+
+    candidate = profile('Built a scheduler and reduced delivery delays.', 'Engineer')
+    form = SimpleNamespace(fields=[prompt('What exceptional work have you done?')])
+    card = dict(job=JOB, answers={'q': Answer().model_dump()})
+    assert not draft_questions(form, card, candidate)
+    answer = written_drafts(form, JOB, card['answers'], candidate)['q']
+    assert answer['value'] == 'I built a scheduler and reduced delivery delays.'
+    assert answer['needs_review'] and answer['evidence']
+    form.fields = [prompt('What exceptional work have you done in oncology?')]
+    assert draft_questions(form, card, candidate) == form.fields
