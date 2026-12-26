@@ -18,6 +18,7 @@ from .employment_history import NEVER
 from .finder.salary import AMOUNT, amount
 from .intake_claims import linkedin_question
 from .profile_import import STATE_ABBREVIATIONS, is_linkedin_profile
+from .profile_projection import country_name
 
 
 @dataclass(frozen=True)
@@ -127,6 +128,9 @@ def category(field):
         return 'age'
     if linkedin_question(field) or re.fullmatch(r'(?:please )?(?:insert|enter|provide) (?:your )?linkedin(?: profile)?(?: link| url)?', question):
         return 'linkedin_url'
+    if (question == 'from where do you intend to work' and field.type in ('text', 'textarea')
+            and re.match(r'(?:please )?(?:list |provide )?(?:your )?city and state\b', question_context(field))):
+        return 'future_workplace'
     if question == 'i identify as' and any(normalize(o.label) == 'transgender' for o in field.options):
         return 'transgender'
     if field.options and all(re.match(r'^(?:i (?:have read and )?)?(?:acknowledge|agree|consent|confirm|accept)\b',
@@ -391,6 +395,36 @@ def reusable_edit(field, value, job):
 CRIMINAL = r'(?:do you have (?:a |any )?)?criminal (?:history|record)|have you ever been convicted of a crime'
 
 
+CONTACT_FIELDS = {
+    'first name (given name)': 'first_name', 'last name (family name)': 'last_name',
+    'primary phone': 'phone', 'mobile phone': 'phone',
+    'address 1': 'street_address', 'address1': 'street_address', 'county': 'county', 'region/state': 'state',
+}
+
+
+def contact_detail(field, question, profile):
+    if field.survey or field.description or field.type not in ('text', 'phone', 'single_select'):
+        return None
+    value = None
+    if key := CONTACT_FIELDS.get(question):
+        if profile.get(key) and not residence_conflict((key,), profile):
+            value = _choice(field, profile[key])
+    elif field.type == 'single_select':
+        if question == 'country' and profile.get('country') and not residence_conflict(('country',), profile):
+            value = _choice(field, profile['country'], country_options=True)
+        elif question == 'phone device type' and profile.get('phone'):
+            if value := unique_option(field, lambda label: label == 'mobile'):
+                return Answer(value=value, source='review draft', reason='Check whether the saved number is a mobile phone.')
+        elif question in ('country phone code', 'phone country code'):
+            country, code = profile.get('phone_country'), profile.get('phone_country_code')
+            if country and code:
+                suffix = f' ({code})'
+                value = unique_option(field, lambda label: label.endswith(suffix) and
+                                      country_name(label.removesuffix(suffix)).casefold() == country_name(country).casefold())
+    if value:
+        return Answer(value=value, source='review draft', reason='Check the contact details from your profile.')
+
+
 def applicant_detail(field, question, profile, today, company):
     if field.type not in ('text', 'textarea', 'url', 'date'):
         return
@@ -547,6 +581,8 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None, co
             return answer
         if key not in ('criminal_history', 'noncompete', 'age'):
             return work_status_answer(field, question, profile, job, country, cfg, interview)
+    if prefs.get(DRAFT, True) and (detail := contact_detail(field, question, profile)):
+        return detail
     if detail := applicant_detail(field, question, profile, today, job.get('company', '')):
         return detail
     if key == 'travel' and (match := re.fullmatch(
@@ -694,6 +730,8 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None, co
         source, reason = 'review draft', 'Used your default for prior employment. Check for related employers.'
         value = negative_choice(field)
     elif key == 'future_workplace':
+        if residence_conflict(('city', 'state'), profile):
+            return None
         source, reason = 'review draft', 'Your current location may differ from where you plan to work.'
         location = ', '.join(filter(None, (profile.get('city'), profile.get('state'))))
         if location:

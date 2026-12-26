@@ -376,3 +376,28 @@ def test_needing_authorization_is_the_inverse_of_having_it(label):
 def test_no_eligibility_answer_without_matching_facts(label):
     assert not answer(control(label, ['Yes', 'No']), work_authorization={'United States': True},
                       visa_sponsorship={'United States': False})
+
+
+def test_planned_work_location_uses_the_requested_city_and_state_as_a_draft():
+    field = control('From where do you intend to work?', description='<p>Please list city and state. (e.g. Denver, CO)</p>')
+    result = answer(field, city='Chicago', state='IL')
+    assert result.needs_review and result.value == 'Chicago, IL'
+    field.description = 'List the address of your worksite.'
+    assert not answer(field, city='Chicago', state='IL')
+
+
+def test_country_and_phone_code_are_bound_to_different_profile_facts():
+    profile = dict(country='Canada', phone_country='United States', phone_country_code='+1')
+    country = control('Country', ['Canada', 'United States of America'])
+    phone = control('Country Phone Code', ['Canada (+1)', 'United States of America (+1)'])
+    assert answer(country, **profile).value == 'opt0'
+    result = answer(phone, **profile)
+    assert result.value == 'opt1' and result.needs_review
+    assert not answer(phone, country='Canada', phone_country_code='+1')
+    assert not answer(control('Phone Country Code', ['United States (+1)', 'USA (+1)']), **profile)
+
+
+def test_contact_aliases_never_reuse_a_phone_for_a_reference():
+    profile = dict(phone='3125550142')
+    assert answer(control('Mobile Phone'), **profile).value == profile['phone']
+    assert not answer(control('Primary Phone', section='Reference'), **profile)
