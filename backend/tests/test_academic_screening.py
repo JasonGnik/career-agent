@@ -49,3 +49,23 @@ def test_prior_school_does_not_establish_current_eligibility_or_advisor_support(
     saved = Answer(value='No', source='job_answer')
     card = prepare(store, URL, question, answers={question.id: saved})
     assert card['answers'][question.id]['value'] == 'No'
+
+
+@pytest.mark.parametrize('separator', [' - ', '–', ' — ', ' to '])
+def test_education_period_answers_use_the_end_and_keep_the_original_evidence(separator):
+    period = fact('education.one.dates', 'September 2016' + separator + 'May 2020')
+    rows = [BACHELOR[0], period]
+    menu = field('Graduation year', 'single_select',
+                 options=[dict(value='a', label='2016'), dict(value='b', label='2020')])
+    answer = graduation(rows, menu)
+    assert answer.value == 'b'
+    assert period['quote'] in [item['quote'] for item in answer.evidence]
+    assert graduation(rows, field('Graduation date')).value == 'May 2020'
+    assert graduation(rows).value == 'N/A'
+
+
+@pytest.mark.parametrize('period', ['May 2020 - Present', 'May 2020 - June 2019', 'May 2020 - May 2099'])
+def test_unfinished_or_inconsistent_period_does_not_establish_graduation(period):
+    rows = [BACHELOR[0], fact('education.one.dates', period)]
+    assert graduation(rows, field('Graduation year')) is None
+    assert graduation(rows) is None
