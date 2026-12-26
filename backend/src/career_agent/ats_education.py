@@ -181,16 +181,43 @@ def prepare_education(posting, fields, answers, transport=None):
                 answer.reason = 'Choose an employer education option. A matching label could not be verified.'
 
 
-def select_education(page, control, value):
-    # Server-rendered inputs can be visible before the React click handler is attached.
-    for _ in range(2):
-        if control.get_attribute('aria-expanded') == 'true':
-            break
+def open_dropdown(control):
+    if not control.evaluate("e=>e.matches('input.select__input[role=combobox]')"):
         control.click(timeout=5000)
+        return
+    # React Select can render before its listeners are installed. Require an
+    # actual response before typing, without waiting for stable mouse coordinates.
+    for _ in range(10):
+        if control.get_attribute('aria-expanded') == 'true':
+            return
+        control.press('ArrowDown', timeout=5000)
         try:
-            control.locator('xpath=self::*[@aria-expanded="true"]').wait_for(timeout=1500)
+            control.locator('xpath=self::*[@aria-expanded="true"]').wait_for(state='attached', timeout=1000)
+            return
         except PlaywrightTimeout:
             continue
+    raise ValueError('Dropdown did not open.')
+
+
+def activate_option(option):
+    option.wait_for(state='visible', timeout=5000)
+    action = option.evaluate("""e=>{
+        if(e.type==='submit' || e.closest('button:not([type=button]),[aria-disabled=true],[inert]'))
+            return 'blocked';
+        if(!e.matches('div.select__option[role=option]') || !e.closest('[role=listbox]'))return 'pointer';
+        if(e.closest('label,a[href]') || getComputedStyle(e).pointerEvents==='none' ||
+                !e.checkVisibility({visibilityProperty:true,opacityProperty:true}))return 'blocked';
+        e.click();
+        return 'selected';
+    }""")
+    if action == 'blocked':
+        raise ValueError('The dropdown option cannot be selected safely.')
+    if action == 'pointer':
+        option.click(timeout=5000)
+
+
+def select_education(page, control, value):
+    open_dropdown(control)
     for term in search_terms(value):
         if term == 'Other' and value != 'Other':
             continue
@@ -204,8 +231,8 @@ def select_education(page, control, value):
                 label = education_match(value, labels)
                 if label:
                     item = options.get_by_role('option', name=label, exact=True)
-                    if item.count() == 1 and not item.evaluate("e=>e.type==='submit'"):
-                        item.click(timeout=5000)
+                    if item.count() == 1:
+                        activate_option(item)
                         return label
             page.wait_for_timeout(100)
     raise ValueError('No matching employer education option.')
