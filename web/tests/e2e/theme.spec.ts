@@ -16,11 +16,11 @@ test('primary navigation stays in place and uses mint only during interaction', 
   for (const width of [900, 1024, 1440]) {
     await page.setViewportSize({width, height: 900});
     await page.goto('/interview');
-    await expect(tabs).toHaveCount(6);
+    await expect(tabs).toHaveCount(7);
     await page.evaluate(() => document.fonts.ready);
     const positions = () => tabs.evaluateAll(links => links.map(a => a.getBoundingClientRect().toJSON()));
     const initial = await positions();
-    for (const name of ['Find jobs', 'Review', 'Tracker', 'Costs', 'Settings', 'Interview']) {
+    for (const name of ['Find jobs', 'Review', 'Tracker', 'Costs', 'Settings', 'Profile', 'Today']) {
       const link = nav.getByRole('link', {name, exact: true});
       await link.hover();
       await expect(link).toHaveCSS('color', mint);
@@ -47,10 +47,38 @@ test('compact navigation keeps the header on one line and preserves the selected
     await menu.focus();
     await page.keyboard.press('Enter');
     const links = page.getByRole('navigation', {name:'Navigation'}).getByRole('link');
-    await expect(links).toHaveCount(6);
+    await expect(links).toHaveCount(7);
     await expect(links.filter({hasText:'Find jobs'})).toHaveAttribute('href', '/finder?view=applications&search_id=design');
     await page.keyboard.press('Escape');
     await expect(menu).toBeFocused();
     expect(await page.locator('.command-bar').evaluate(el => el.getBoundingClientRect().height)).toBeLessThan(60);
   }
+});
+
+test('commands respect search context and keyboard focus', async ({page}) => {
+  await page.route('**/api/**', route => route.abort());
+  await page.goto('/apply?search_id=design');
+  await expect(page).toHaveTitle('Review · Career Agent');
+  const trigger = page.getByRole('button', {name: 'Commands'});
+  await trigger.click();
+  const input = page.getByRole('combobox', {name: 'Search commands'});
+  await expect(input).toBeFocused();
+  await input.fill('no such command');
+  await expect(page.getByText('No matching commands')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  await page.keyboard.press('?');
+  await expect(page.getByRole('dialog', {name:'Keyboard shortcuts'})).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+k');
+  await expect(input).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(input).toHaveAttribute('aria-activedescendant', 'command-1');
+  await input.fill('find jobs');
+  await input.press('Enter');
+  await expect(page).toHaveURL(/finder\?view=applications&search_id=design/);
+  await expect(page).toHaveTitle('Find jobs · Career Agent');
+  await page.goto('/unknown');
+  await page.getByRole('link', {name:'Back to Today'}).click();
+  await expect(page).toHaveTitle('Today · Career Agent');
 });

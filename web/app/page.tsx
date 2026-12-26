@@ -24,7 +24,7 @@ export default function LandingPage() {
     return () => controller.abort();
   }, []);
   if (!progress) return <>
-    <CommandBar />
+    <CommandBar current="Today" />
     <main className="landing"><LoadState subject="your progress" error={failed} /></main>
   </>;
   const resume = progress?.resume_step;
@@ -35,7 +35,7 @@ export default function LandingPage() {
   if (setup && settings) {
     const connected = hasProvider(settings);
     return <>
-      <CommandBar />
+      <CommandBar current="Today" />
       <main className="landing">
         <div className="provider-setup">
           <ProviderForm setup settings={settings} onSettings={setSettings} />
@@ -52,7 +52,7 @@ export default function LandingPage() {
   const review = resume === 'review';
   return (
     <>
-      <CommandBar />
+      <CommandBar current="Today" />
       <main className="landing">
         <div className="hero-copy">
           <h1>{ready ? 'Find your next role.' : review ? 'Your profile is ready to review.' : resume ? 'Continue your interview.' : 'Create your job search profile.'}</h1>

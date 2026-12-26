@@ -4,7 +4,7 @@ import { LoadState } from '../../load-state';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
-import { TopBar } from '../../shell';
+import { CommandBar } from '../../shell';
 import type { FinderJob } from '../../types';
 import { JobCard, type Decision } from '../job-card';
 import '../../job-card.css';
@@ -56,17 +56,17 @@ export default function LabelPage() {
   const counter = remaining ? `${labeled + 1} of ${total}` : `${labeled} of ${total}`;
 
   return <>
-    <TopBar context={<><span>Label jobs{total ? ' · ' + counter : ''}</span>
-      <nav className="home-nav"><Link href="/finder?view=applications">Back to search plan</Link></nav></>} />
+    <CommandBar current="Find jobs" />
     <main className="rv-stage">
       {!batch && <LoadState subject="jobs to label" error={error} retry={() => {setError(''); setRetry(v => v + 1);}} />}
       {batch && job && <JobCard job={job} counter={counter} busy={busy} error={error} mode="label" onDecide={decide} />}
       {batch && !job && <article className="rv-card">
         <p className="rv-kicker">Label jobs</p>
-        <h1>{total ? 'All caught up.' : 'No labeling batch is loaded.'}</h1>
+        <h1>{total ? 'All caught up.' : 'No jobs to label.'}</h1>
         <p>{total
-          ? `${labeled} jobs labeled. These answers are eval labels only — they did not queue an application.`
-          : 'Load a batch with python -m career_agent.finder label-load, then refresh this page.'}</p>
+          ? `${labeled} jobs labeled. Labeling won’t queue applications.`
+          : 'Return to your search to find more roles.'}</p>
+        <Link href="/finder?view=applications">Find jobs</Link>
         {error && <p className="rv-message" role="alert">{error}</p>}
       </article>}
     </main>
