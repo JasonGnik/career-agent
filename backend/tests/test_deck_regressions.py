@@ -190,15 +190,24 @@ def test_react_select_scopes_identical_options_and_reads_each_label():
     options = [Option(label='Yes',value='1'),Option(label='No',value='0')]
     form.fields = [FormField(id=k,name=k,label=k,type='single_select',raw_type='multi_value_single_select',
                              options=options,required=True) for k in ['travel','sponsorship']]
-    markup = ''.join(f"""<div class="select__control"><span class="select__single-value"></span>
-        <input id="{k}" readonly role="combobox" aria-controls="{k}-options">
-        <div id="{k}-options" role="listbox" hidden><div role="option">Yes</div>
+    markup = '''<style>
+       @keyframes slide { to { transform: translateX(100px) } }
+       .select__option, .select__input { animation: slide 10s infinite linear }
+    </style>''' + ''.join(f"""<div class="select__control"><span class="select__single-value"></span>
+        <input id="{k}" class="select__input" readonly role="combobox" aria-expanded="false" aria-controls="{k}-options">
+        <div id="{k}-options" role="listbox" hidden><div role="option" class="select__option">Yes</div>
         <div role="option">No</div></div></div>""" for k in ('travel','sponsorship'))
     markup += """<script>document.querySelectorAll('.select__control').forEach(group=>{
         const menu=group.querySelector('[role=listbox]');
-        group.querySelector('input').onclick=()=>menu.hidden=false;
+        const input=group.querySelector('input');
+        let ready=input.id!=='travel';
+        input.onkeydown=e=>{
+            if(!ready){ready=true;return}
+            if(e.key==='ArrowDown'){menu.hidden=false;input.setAttribute('aria-expanded','true')}
+        };
         menu.onclick=e=>{
             menu.hidden=true;
+            input.setAttribute('aria-expanded','false');
             setTimeout(()=>group.querySelector('span').textContent=e.target.textContent,150);
         };
     })</script>"""
@@ -211,6 +220,10 @@ def test_react_select_scopes_identical_options_and_reads_each_label():
                       answered_required=2,field_coverage=1)
         assert fill_fields(page,form,draft,{})['missing_required'] == []
         assert [r['raw_value'] for r in readback(page,form)] == ['Yes','No']
+        page.locator('#travel-options .select__option').evaluate("e=>e.setAttribute('aria-disabled','true')")
+        page.locator('#travel').evaluate("input=>input.parentElement.querySelector('span').textContent=''")
+        assert 'travel' in fill_fields(page,form,draft,{})['failures']
+        assert [r['raw_value'] for r in readback(page,form)] == ['', 'No']
         page.locator('#travel').evaluate('''input=>{
             input.readOnly=false;
             input.parentElement.querySelector('span').remove();

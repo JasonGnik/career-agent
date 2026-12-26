@@ -14,7 +14,7 @@ from . import greenhouse_guard
 from .application_judgment import eligibility_question, normalize
 from .ats_consent import pronouns_decline_text
 from .ats_drafting import Draft, required_hispanic_disclosure
-from .ats_education import ASHBY_EDUCATION, ashby_education_part, education_list, select_ashby_school, select_education
+from .ats_education import ASHBY_EDUCATION, activate_option, ashby_education_part, education_list, open_dropdown, select_ashby_school, select_education
 from .ats_schema import GREENHOUSE, GREENHOUSE_DATA_CONSENT, GREENHOUSE_DEMOGRAPHIC_CONSENT, ApplicationForm, FormField, coverage, required_groups, uses_dom
 from .profile_import import STATE_ABBREVIATIONS, US_CODES
 from .profile_projection import country_name
@@ -505,7 +505,7 @@ def _set(page: Page, controls: Locator, kind: str, field: FormField, value: str 
                 if controls.get_attribute('aria-expanded') != 'true':
                     controls.press('Alt+ArrowDown')
             else:
-                controls.click(timeout=5000)
+                open_dropdown(controls)
             if kind != 'combobox' and controls.is_editable():
                 controls.fill(label, timeout=5000)
             controlled = controls.get_attribute('aria-controls')
@@ -516,10 +516,7 @@ def _set(page: Page, controls: Locator, kind: str, field: FormField, value: str 
             scope = page.locator(_attr('id', controlled)) if controlled else page
             option_label = re.compile(r'^' + re.escape(label) + r'\s*\+\d+$') if field.raw_type == 'phone_country' else label
             option = scope.get_by_role('option', name=option_label, exact=True)
-            option.wait_for(state='visible', timeout=5000)
-            if option.evaluate("e=>e.type==='submit'"):
-                raise ValueError('Dropdown option would submit the form.')
-            option.click(timeout=5000)
+            activate_option(option)
     elif kind in ('text', 'textarea', 'email', 'tel', 'number', 'date', 'url', 'search') and isinstance(value, str):
         if field.type in ('single_select','multi_select','file','boolean'):
             raise ValueError('Control type differs from the schema.')
