@@ -47,6 +47,10 @@ class EvalLabel(StrictModel):
     reason: str | None = Field(default='', max_length=2000)
 
 
+def selection_view(settings: Selections):
+    return {**settings.model_dump(), 'rule_profile': engine_criteria(settings).profile,
+            'search_titles': settings.search_titles}
+
 def run_view(store, scope, row):
     search_id = row.get('search_id', DEFAULT_SEARCH)
     message = {'interrupted': 'The worker stopped before the run finished', 'running': 'Searching'}.get(
@@ -79,7 +83,10 @@ def run_view(store, scope, row):
                         message = message.replace(' Available matches were kept.', '')
         if outcome and (notice := feed_warning(outcome)) and notice not in message:
             message = notice if row['status'] == 'completed' else ' '.join(filter(None, (message, notice)))
-    return {'id': row['id'], 'search_id': search_id, 'status': row['status'], 'message': message, 'outcome': outcome,
+    selections = None
+    if row['status'] in ('queued', 'running') and row.get('selections'):
+        selections = selection_view(Selections.model_validate(row['selections']))
+    return {'id': row['id'], 'selections': selections, 'search_id': search_id, 'status': row['status'], 'message': message, 'outcome': outcome,
             'preview': preview, 'preparation': row.get('preparation'),
             'pool_count': progress_count(pool, row['status']), 'target_count': target,
             'target_roles': row['criteria']['target_roles'],
@@ -152,10 +159,6 @@ def finder_router(store, scope):
     @router.get('/options')
     def selection_options():
         return options()
-
-    def selection_view(settings: Selections):
-        return {**settings.model_dump(), 'rule_profile': engine_criteria(settings).profile,
-                'search_titles': settings.search_titles}
 
     @router.get('/criteria')
     def criteria(search_id: SearchId, view: Literal['engine', 'selections'] = 'engine'):
