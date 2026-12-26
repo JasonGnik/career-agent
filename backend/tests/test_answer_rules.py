@@ -53,6 +53,24 @@ def test_disclosure_date_uses_the_requested_format(kind, placeholder, expected):
     assert draft.value == expected and draft.needs_review
 
 
+@pytest.mark.parametrize('types, expected', [
+    (['full_time'], 'opt0'), (['contract'], 'opt1'), (['full_time', 'contract'], 'opt2'),
+])
+def test_employment_arrangement_is_a_reviewable_preference(types, expected):
+    field = control('Which type of employment arrangement are you open to for this role?',
+                    ['W-2 Employee', '1099 Contractor', 'Open to either W2 or 1099'])
+    result = rule_answer(field, {}, {}, [], date.today(), interview={'employment_types': types})
+    assert result.value == expected and result.needs_review
+    assert not answer(field)
+
+
+def test_preferred_employment_type_does_not_require_posting_metadata():
+    field = control('Preferred Employment Type', ['Full-time', 'Part-time', 'Contract'], 'multi_select',
+                    section='Work Authorization & Preferences')
+    result = rule_answer(field, {}, {}, [], date.today(), interview={'employment_types': ['part_time', 'full_time']})
+    assert result.value == ['opt0', 'opt1']
+    assert not answer(field)
+
 def test_disclosure_requires_matching_explicit_choice():
     field = control('Gender identity', ['Man', 'Woman', "I don't wish to answer"], 'multi_select')
     assert not answer(field)
