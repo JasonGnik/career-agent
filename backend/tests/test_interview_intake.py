@@ -312,3 +312,77 @@ def test_fixed_history_filters_are_not_editable(client, key, value):
     assert 'posting_age' in state['fields']
     assert client.post(URL, json={'edits': {'city': 'Denver', key: value}}).status_code == 422
     assert client.get(URL).json()['values'] == state['values']
+
+
+def test_drafting_allows_unrelated_writers(client, monkeypatch):
+    import sqlite3
+    from career_agent import onboarding
+
+    store = client.app.state.store
+    original = onboarding.interview_facts
+
+    def read(*args):
+        with sqlite3.connect(store.app_path, timeout=.1) as db:
+            db.execute('BEGIN IMMEDIATE')
+        return original(*args)
+
+    monkeypatch.setattr(onboarding, 'interview_facts', read)
+    assert edit(client, city='Denver')['values']['city'] == 'Denver'
+
+
+def test_one_extraction_per_concurrent_round(client, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from career_agent import interview_model, interview_rounds
+
+    calls = []
+    entered, release = Event(), Event()
+
+    def extract(*args):
+        calls.append(1)
+        entered.set()
+        assert release.wait(20)
+        return dict(values={}, skipped=[], issues={})
+
+    monkeypatch.setattr(interview_model, 'extract', extract)
+    monkeypatch.setattr(interview_rounds, 'opening', lambda _: [dict(keys=['city'], prompt='City?')])
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(client.post, URL, json={'answer': 'Denver'})
+        assert entered.wait(15)
+        second = pool.submit(client.post, URL, json={'answer': 'Denver'})
+        try:
+            second.result(timeout=5)
+        except TimeoutError:
+            pass
+        finally:
+            release.set()
+        assert sorted([first.result().status_code, second.result().status_code]) == [200, 422]
+    assert calls == [1]
+
+
+def test_confirmation_tolerates_unrelated_writes(client, monkeypatch):
+    from career_agent import onboarding
+
+    store = client.app.state.store
+    original = onboarding.interview_facts
+
+    def read(*args):
+        store.event(LOCAL_SCOPE, 'other', 'progress', {})
+        return original(*args)
+
+    monkeypatch.setattr(onboarding, 'interview_facts', read)
+    response = client.post(URL, json={'confirm': True})
+    assert response.status_code == 422
+    assert 'Finish the missing answers' in response.text
+
+
+def test_failed_round_can_be_retried(client, monkeypatch):
+    from career_agent import interview_model, interview_rounds
+
+    monkeypatch.setattr(interview_rounds, 'opening', lambda _: [dict(keys=['city'], prompt='City?')])
+    def fail(*args):
+        raise ValueError('Extraction unavailable')
+
+    monkeypatch.setattr(interview_model, 'extract', fail)
+    assert client.post(URL, json={'answer': 'Denver'}).status_code == 422
+    assert edit(client, city='Denver')['values']['city'] == 'Denver'
