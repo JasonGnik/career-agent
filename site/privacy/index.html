@@ -3,6 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; font-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
   <title>Privacy Policy | Career Agent</title>
   <meta name="description" content="How Career Agent stores your profile, backs it up, uses Google and Gmail, and shares information with AI providers and employers.">
   <link rel="icon" href="/favicon-16.png" type="image/png" sizes="16x16">
@@ -14,12 +16,12 @@
   <header>
     <div class="bar">
       <a class="brand" href="/"><img src="/wordmark-white.svg" alt="Career Agent" width="72" height="34"></a>
-      <nav aria-label="Main"><a href="/privacy">Privacy</a> <span aria-hidden="true">·</span> <a href="/terms">Terms</a></nav>
+      <nav aria-label="Main"><a href="/changelog">Changelog</a> <span aria-hidden="true">·</span> <a href="/privacy">Privacy</a> <span aria-hidden="true">·</span> <a href="/terms">Terms</a></nav>
     </div>
   </header>
   <main class="legal">
     <h1>Privacy Policy</h1>
-    <p class="date">Effective December 21, 2026</p>
+    <p class="date">Updated December 26, 2026</p>
     <h2>Overview</h2>
     <p>Jason King operates Career Agent. The desktop app keeps your workspace on your computer and backs it up to your account. Job searches, AI tools, and applications share information as described below.</p>
     <h2>Data on your computer</h2>
@@ -27,7 +29,7 @@
     <p>The app also keeps local files for connected accounts, browser sessions, and form screenshots. Anyone with access to your computer account may be able to read them.</p>
     <h2>Backup to your account</h2>
     <p>While you’re signed in, the app checks for changes every two minutes and tries to save changes when you sign out. It can restore the backup when you sign in on a new computer.</p>
-    <p>Supabase stores a private archive of both workspace databases, including activity records and Tracker updates, along with your profile, documents, preferences, job labels, and letter template. The app leaves out browser sessions, form screenshots, provider settings files, and Google token files.</p>
+    <p>Supabase stores a private archive of both workspace databases, including activity records and Tracker updates, along with your profile, documents, preferences, job labels, and letter template. The app leaves out browser sessions, form screenshots, provider settings files, Google token files, and the employer password vault.</p>
     <p>Supabase records your account ID, the time of the backup, a checksum, and record counts. Access rules restrict users to their own backups. The app transfers the archive over HTTPS without adding end-to-end encryption. After saving a replacement, it requests deletion of the previous archive.</p>
     <h2>Sign-in</h2>
     <p>Supabase handles email and password sign-in. If you choose Google, Supabase receives your Google account ID, email address, and basic profile, including your name. Career Agent uses your ID and email to open your workspace. Signing in with Google gives the app no access to Gmail.</p>
@@ -40,11 +42,12 @@
     <h2>Google data and Limited Use</h2>
     <p>Career Agent’s use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements. Career Agent doesn’t sell Google data or use it for ads or to train general AI models.</p>
     <h2>AI providers</h2>
-    <p>When you enable AI features, the model you select determines who receives the request. OpenAI, Anthropic, or Google (Gemini) can process résumé and document text, interview answers, preferences, and job postings to build your profile, assess matches, and draft or check application materials. Separate local installations can also use OpenAI through Codex or Anthropic through Claude Code.</p>
+    <p>When you enable AI features, the model you select determines who receives the request. OpenAI, Anthropic, or Google (Gemini) can process résumé and document text, interview answers, preferences, and job postings to build your profile, assess matches, and draft or check application materials. Local setups can also use OpenAI through Codex or Anthropic through Claude Code.</p>
     <p>Form answers use a separate setting. Anthropic or Meta can receive candidate facts, form questions, and answer options. Drafting can run in the background before you review a job. Check your provider’s terms for how it handles requests.</p>
     <h2>Job boards and employers</h2>
     <p>Freehire and employer job boards receive requests for listings and may receive search criteria such as role and location. Employer sites can receive information as forms are filled or files are uploaded, even before final submission. Once you apply, the employer handles the application under its own policy.</p>
-    <p>Separate local installations can use Monid to find recruiters. Requests include company names, job titles, and profile links. Shared background searches can include a school or former employer. Results can be stored in your workspace and backup.</p>
+    <p>In the desktop app, you can connect Monid in Settings. Turn on <strong>Find recruiter</strong> for a job in Review or Tracker to send the company name, job title, and profile links to Monid. If you enable shared background searches, Monid can also receive a school or former employer.</p>
+    <p>Results can appear in your workspace and backup. You choose whether to save verified work email addresses. Turning off lookup for a job pauses further searches and leaves saved results in place. Career Agent does not message recruiters.</p>
     <h2>Website and updates</h2>
     <p>This website sets no cookies. Neither the website nor the desktop app includes usage analytics or advertising trackers. The desktop app uses a session cookie for sign-in and keeps local activity logs.</p>
     <p>The app checks GitHub for updates at startup and daily. It downloads available updates and can install them when you restart or quit. It also downloads browser components for employer forms. Like any web request, these connections reveal your IP address to the host.</p>
@@ -52,7 +55,8 @@
     <p>You can edit your profile in the app. To stop Gmail access, remove the connection in your <a href="https://myaccount.google.com/connections">Google Account</a>. If you use Composio, remove the connected account there too. Revoking access leaves past Tracker records in place.</p>
     <p>To request deletion of your account and cloud backup, email Jason King from your account address. Signing out or uninstalling alone leaves the backup in place.</p>
     <p>To erase local data, quit Career Agent and remove its accounts folder on each computer. On Mac, look in ~/Library/Application Support/Career Agent/accounts. On Windows, look in %APPDATA%&#92;Career Agent&#92;accounts. This removes all local profiles in that folder. Delete any separate exports yourself. Employers and other services keep their own copies.</p>
-    <h2>Contact</h2>
+    <h2 id="contact">Contact</h2>
+    <p>For support, describe what happened and include your app version. Leave out passwords, sign-in codes, résumés, and private messages.</p>
     <p>Write to Jason King at <a href="mailto:kingjay2002@gmail.com">kingjay2002@gmail.com</a>.</p>
   </main>
   <footer>

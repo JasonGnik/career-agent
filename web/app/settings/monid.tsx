@@ -89,7 +89,7 @@ export function Monid() {
         {connection.connected ? 'Connected' : 'Not connected'}
       </strong>}
     </header>
-    <p>Turn on <strong>Find recruiter</strong> for individual jobs in Review or Tracker. Nothing is sent.</p>
+    <p>Turn on <strong>Find recruiter</strong> for a job in Review or Tracker to share the company and job title with Monid. No one is contacted.</p>
     {connection?.managed && <p>Your installation manages this connection.</p>}
     {connection && !connection.managed && <>
       {!!connection.workspaces.length && <form className="settings-fields" onSubmit={event => {
