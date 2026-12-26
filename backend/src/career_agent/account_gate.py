@@ -94,11 +94,13 @@ def protect(context, gate, posting, email):
                 if not records or not all(public_address(record[4][0]) for record in records):
                     return route.abort()
                 trusted.add(url.hostname)
+            widget = (request.method == 'POST' and url.hostname in (posting.host, 'challenges.cloudflare.com')
+                      and url.path.startswith('/cdn-cgi/challenge-platform/') and not request.is_navigation_request())
             if request.method in ('GET', 'HEAD', 'OPTIONS'):
                 return route.continue_()
             args = (email,) if posting.ats in ('oracle', 'taleo', 'successfactors') else ()
             methods = ('POST', 'PATCH', 'PUT') if posting.ats == 'successfactors' else ('POST',)
-            if request.method not in methods or not gate.allowed_write(request, posting, *args):
+            if not widget and (request.method not in methods or not gate.allowed_write(request, posting, *args)):
                 return route.abort()
             options = {'headers': {'accept-encoding': 'identity'}} if posting.ats == 'taleo' else {}
             try:
@@ -145,12 +147,13 @@ class Wizard:
         raise Handoff(reason)
 
     def challenge(self):
-        if self.page.evaluate(challenge.CAPTCHA):
-            challenge.show_challenge(self.page)
-            self.event('needs_captcha', reason=challenge.INSTRUCTIONS)
+        if challenge.challenged(self.page):
             if not challenge.desktop_browser():
+                self.event('needs_captcha', reason=challenge.HEADLESS_CHALLENGE)
                 self.stop(challenge.HEADLESS_CHALLENGE)
-            challenge.wait_for_clearance(self.page, challenge.DESKTOP_WAIT_MS)
+            challenge.show_challenge(self.page)
+            self.event('needs_captcha', reason=challenge.INSTRUCTIONS, can_focus=True)
+            challenge.wait_for_clearance(self.page, challenge.DESKTOP_WAIT_MS, event=self.event)
             self.event('captcha_cleared')
 
     def draft(self, fields, title, *, prepare=None):
@@ -330,7 +333,7 @@ def run(store, scope, card, form, shot, event, *, account_for=local_account, mai
                 result['reason'] = 'Employer rate limit (HTTP 429). Wait before retrying sign-in.'
             try:
                 page.wait_for_timeout(350)
-                page.screenshot(path=shot, full_page=True, timeout=5000, mask=[page.locator(MASK)])
+                page.screenshot(path=shot, full_page=True, timeout=5000, mask=[frame.locator(MASK) for frame in page.frames])
             except Error:
                 pass
     return result

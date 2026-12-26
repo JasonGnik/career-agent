@@ -1,6 +1,7 @@
 """Show a human check in the browser that already holds the approved form."""
 import os
 import sys
+from time import monotonic
 
 from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout
 
@@ -44,9 +45,28 @@ def show_challenge(page):
         raise ValueError('We couldn’t open the security check. Check for a receipt before trying again.') from None
 
 
-def wait_for_clearance(page, timeout):
+def challenged(page):
+    for attempt in range(3):
+        try:
+            return any(frame.evaluate(CAPTCHA) for frame in page.frames
+                       if frame == page.main_frame or not frame.is_detached() and frame.frame_element().is_visible())
+        except PlaywrightError as exc:
+            if attempt == 2 or not any(msg in str(exc) for msg in ('Execution context was destroyed', 'Frame was detached')):
+                raise
+            page.wait_for_load_state('domcontentloaded')
+
+
+def wait_for_clearance(page, timeout, *, event=None):
+    deadline = monotonic() + timeout / 1000
     try:
-        page.wait_for_function(f'() => !({CAPTCHA})()', polling=200, timeout=timeout)
+        while challenged(page):
+            if monotonic() >= deadline:
+                raise PlaywrightTimeout('challenge')
+            if event and event('focus_requested'):
+                show_challenge(page)
+            page.wait_for_timeout(350)
+        if page.is_closed():
+            raise PlaywrightError('closed')
     except PlaywrightTimeout:
         raise ValueError('Time ran out for the security check (CAPTCHA). Check for a receipt before trying again.') from None
     except PlaywrightError:
@@ -63,6 +83,6 @@ CAPTCHA = r"""() => {
         .some(input => input.value)) return false;
     return [...document.querySelectorAll('iframe[title*="recaptcha" i]:not(.grecaptcha-badge iframe,[src*="size=invisible"]),'
         + 'iframe[src*="hcaptcha.com"][title*="checkbox" i],iframe[src*="challenges.cloudflare.com"]')].some(visible)
-        || /^security check$/im.test(document.body?.innerText || '')
+        || /^(?:security check|checking your browser|just a moment\.\.\.)$/im.test(document.body?.innerText || '')
         || /verify (?:that )?(?:you are|you.re) human|complete the captcha|captcha required/i.test(document.body?.innerText || '');
 }"""

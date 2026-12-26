@@ -83,7 +83,8 @@ def auth_state(page, *, after='', timeout=18000):
 
 def wait_for_captcha(page, event):
     if page.evaluate(CAPTCHA):
-        wait_for_clearance(page, event('needs_captcha') or DESKTOP_WAIT_MS)
+        wait_for_clearance(page, event('needs_captcha') or DESKTOP_WAIT_MS,
+                           event=event if desktop_browser() else None)
         event('captcha_cleared')
 
 
@@ -141,7 +142,9 @@ def authenticate(page, guard, account, event, *, draft_only=False, inbox=None):
                     stamp = account.registration_requested_at()
                     requested_at = datetime.fromisoformat(stamp) if stamp else datetime.now(timezone.utc)
                     link_file = os.getenv('CAREER_WORKDAY_LINK_FILE')
-                    link, reason = inbox.workday(guard.origin, requested_at, link_file=link_file)
+                    link, reason = inbox.workday(
+                        guard.origin, requested_at, link_file=link_file,
+                        pending=lambda: page.evaluate(AUTH_STATE) in ('', 'verify', 'login'))
                     if link:
                         # Visiting the link can replace this tab. Resume the same approved posting
                         # in the same context, and confirm verification by signing in successfully.
@@ -419,7 +422,9 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
                 nonlocal screenshots_available
                 if screenshots_available and not approved_workday_link(page.url, guard.origin):
                     try:
-                        page.screenshot(path=str(path), full_page=True, timeout=7000 if draft_only else 2000)
+                        page.screenshot(path=str(path), full_page=True,
+                                        mask=[page.locator('input[type=password],input[autocomplete=one-time-code]')],
+                                        timeout=7000 if draft_only else 2000)
                         return True
                     except PlaywrightError:
                         # Some virtual displays render the form but cannot capture the surface.
@@ -427,6 +432,8 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
                 return False
 
             def report(note, *, reason=''):
+                if note == 'focus_requested':
+                    return event(note)
                 if draft_only and note in ('needs_captcha', 'needs_email_verification'):
                     capture(screenshot)
                 if note == 'captcha_cleared':
@@ -441,6 +448,8 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
                         return CHALLENGE_WAIT_S * 1000
                     else:
                         show_challenge(page)
+                        if desktop_browser():
+                            return event(note, reason=INSTRUCTIONS, can_focus=True)
                         reason = INSTRUCTIONS
                 event(note, reason=reason)
 
