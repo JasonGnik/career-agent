@@ -64,6 +64,7 @@ class Login:
     refresh: str | None
     backup: Backup | None = field(default=None, repr=False)
     backup_locked: bool = False
+    erase_pending: bool = False
 
 
 def account_email(value):
@@ -204,7 +205,7 @@ class Supabase:
         if (data / 'application.db').is_file():
             return True
         saved = await self.latest(owner, token)
-        if not saved:
+        if not saved or saved['counts'].get('deleted'):
             return False
         checksum = saved['sha256']
         encrypted = saved.get('counts', {}).get('encrypted')
@@ -256,16 +257,10 @@ class Supabase:
                 await self.download(owner, token, checksum)
             saved = {'user_id': owner, 'sha256': checksum, 'counts': counts,
                      'saved_at': datetime.now(timezone.utc).isoformat()}
-            if previous:
-                updated = await self.request('PATCH', MANIFESTS, token, json=saved,
-                                             params={'user_id': 'eq.' + owner, 'sha256': 'eq.' + previous['sha256']},
-                                             headers={'Prefer': 'return=representation'})
-            elif backup:
-                updated = await self.request('POST', MANIFESTS, token, json=saved,
-                                             headers={'Prefer': 'resolution=ignore-duplicates,return=representation'})
-            else:
+            if not previous and not backup:
                 await self.request('POST', MANIFESTS, token, json=saved)
                 return saved
+            updated = await self.publish(owner, token, previous, saved)
             if not updated.json():
                 if backup:
                     await self.request('DELETE', OBJECTS, token, json={'prefixes': [object_name]})
@@ -276,7 +271,41 @@ class Supabase:
                     raise ValueError('Could not verify the saved backup.')
                 backup.checksum = checksum
                 login.backup = backup
-            if previous:
+            if previous and not previous['counts'].get('deleted'):
                 await self.request('DELETE', OBJECTS, token,
                                    json={'prefixes': [f"{owner}/{previous['sha256']}.careerprofile"]})
             return saved
+
+    async def publish(self, owner, token, previous, saved):
+        if previous:
+            return await self.request('PATCH', MANIFESTS, token, json=saved,
+                                      params={'user_id': 'eq.' + owner, 'sha256': 'eq.' + previous['sha256']},
+                                      headers={'Prefer': 'return=representation'})
+        return await self.request('POST', MANIFESTS, token, json=saved,
+                                  headers={'Prefer': 'resolution=ignore-duplicates,return=representation'})
+
+    async def delete_backup(self, owner, token):
+        previous = await self.latest(owner, token)
+        listing = '/storage/v1/object/list/career-profiles'
+        query = {'prefix': owner + '/', 'limit': 1000}
+        paths = []
+        while True:
+            page = dict(query, offset=len(paths))
+            rows = (await self.request('POST', listing, token, json=page)).json()
+            for row in rows:
+                if not re.fullmatch(r'[0-9a-f]{64}\.careerprofile', row['name']):
+                    raise HTTPException(409, 'Unexpected backup contents. Contact support.')
+                paths.append(owner + '/' + row['name'])
+            if len(rows) < query['limit']:
+                break
+            if len(paths) != len(set(paths)):
+                raise HTTPException(409, 'Backup list changed. Retry deletion.')
+        # The deployed table permits owner updates but no deletes. Retain only a deletion marker.
+        marker = dict(user_id=owner, sha256=secrets.token_hex(32), counts={'deleted': True},
+                      saved_at=datetime.now(timezone.utc).isoformat())
+        if not (await self.publish(owner, token, previous, marker)).json():
+            raise HTTPException(409, 'Backup changed on another device. Review and retry.')
+        for index in range(0, len(paths), 1000):
+            await self.request('DELETE', OBJECTS, token, json={'prefixes': paths[index:index + 1000]})
+        if (await self.request('POST', listing, token, json=query)).json():
+            raise HTTPException(409, 'Cloud files remain. Retry deletion.')

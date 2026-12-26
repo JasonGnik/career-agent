@@ -1,12 +1,13 @@
 import json
 from io import BytesIO
 from uuid import UUID
-from zipfile import is_zipfile
+from zipfile import ZipFile, is_zipfile
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from career_agent import credentials
 from career_agent.accounts import verify
 from career_agent.cloud import MANIFESTS, OBJECTS, Supabase
 from career_agent.hosted import create_hosted
@@ -28,6 +29,7 @@ def test_desktop_signup_migration_backup_and_fresh_install(tmp_path, monkeypatch
     (local / 'data/provider.json').write_text('{"GEMINI_API_KEY":"fixture"}')
     owner = str(UUID(int=1))
     manifests, objects = [], {}
+    fail_delete = False
     backup = {'passphrase': 'synthetic backup phrase'}
     wrong = {'passphrase': 'wrong backup phrase'}
 
@@ -54,10 +56,18 @@ def test_desktop_signup_migration_backup_and_fresh_install(tmp_path, monkeypatch
                 assert request.method == 'POST'
             manifests[:] = [record]
             return httpx.Response(201, json=manifests)
+        if path == '/storage/v1/object/list/career-profiles':
+            assert json.loads(request.content)['prefix'] == owner + '/'
+            query = json.loads(request.content)
+            offset = query.get('offset', 0)
+            names = sorted(objects)[offset:offset + query['limit']]
+            return httpx.Response(200, json=[dict(name=name) for name in names])
         if path == OBJECTS and request.method == 'DELETE':
-            old, = json.loads(request.content)['prefixes']
-            assert old.startswith(owner + '/')
-            objects.pop(old.split('/')[-1])
+            if fail_delete:
+                return httpx.Response(503)
+            for old in json.loads(request.content)['prefixes']:
+                assert old.startswith(owner + '/')
+                objects.pop(old.split('/')[-1])
             return httpx.Response(200)
         assert f'/career-profiles/{owner}/' in path
         key = path.split('/')[-1]
@@ -109,7 +119,38 @@ def test_desktop_signup_migration_backup_and_fresh_install(tmp_path, monkeypatch
                 (data / 'letter-template.md').write_text('Changed before sign out')
             else:
                 assert (data / 'letter-template.md').read_text() == 'Changed before sign out'
-            assert client.post('/account/logout').is_success
+                download = client.post('/account/export')
+                assert download.headers['Cache-Control'] == 'no-store'
+                with ZipFile(BytesIO(download.content)) as archive:
+                    assert 'application.db' in archive.namelist()
+                    assert 'provider.json' not in archive.namelist()
+                for action in ('erase', 'delete-backup'):
+                    assert client.post('/account/' + action, json={'confirm': 'other@example.test'}).status_code == 400
+                assert data.exists() and objects
+                confirm = {'confirm': body['name']}
+                objects.update({f'{index:064x}.careerprofile': b'orphan' for index in range(1001)})
+                fail_delete = True
+                incomplete = client.post('/account/delete-backup', json=confirm)
+                assert incomplete.status_code == 409 and 'Automatic backup is off' in incomplete.json()['detail']
+                assert objects and not client.get('/account').json()['backup_enabled']
+                fail_delete = False
+                assert client.post('/account/delete-backup', json=confirm).is_success
+                assert not objects and data.exists()
+                assert manifests[0]['counts'] == {'deleted': True}
+
+                def locked(data):
+                    raise OSError
+
+                with monkeypatch.context() as patch:
+                    patch.setattr(credentials, 'erase', locked)
+                    assert client.post('/account/erase', json=confirm).status_code == 409
+                    assert client.get('/account').json()['erase_pending']
+                    assert client.get('/profile').status_code == 409
+                assert client.post('/account/erase', json=confirm).is_success
+                assert not objects and not data.exists()
+                assert (local / 'data/application.db').exists()
+            if machine == 'original':
+                assert client.post('/account/logout').is_success
             assert client.get('/settings').status_code == 401
 
 
