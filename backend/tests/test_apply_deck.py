@@ -1496,7 +1496,7 @@ def test_saved_ashby_education_requires_school_and_worker_reads_the_selected_sch
 
     fixture = f"""
       <div data-field-path="{ASHBY_EDUCATION}">
-        <div class="ashby-application-form-input-education-entry">
+        <div>
           <input role="combobox" aria-controls="schools" aria-expanded="false">
           <input id="{ASHBY_EDUCATION}-degree">
           <input id="{ASHBY_EDUCATION}-major">
@@ -1547,6 +1547,8 @@ def test_saved_ashby_education_requires_school_and_worker_reads_the_selected_sch
         assert result[ASHBY_EDUCATION + '-startDate-year'] == ['2018']
         page.get_by_role('combobox').and_(page.locator('input')).fill('Example University — Other Campus')
         assert readback(page, form)[0]['raw_value'] == ''
+        page.locator('[data-field-path]').evaluate("e=>e.append(e.firstElementChild.cloneNode(true))")
+        assert fill_fields(page, form, draft, {})['missing_required'] == [[ASHBY_EDUCATION]]
         browser.close()
 
 
