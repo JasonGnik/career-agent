@@ -17,6 +17,7 @@ from fastapi import HTTPException
 
 from .backup import Backup
 from .portable import DATABASES, export_profile, import_profile
+from .workday_accounts import WorkdayVault
 
 MAX_UPLOAD = 50_000_000
 MANIFESTS = '/rest/v1/profile_snapshots'
@@ -45,10 +46,15 @@ def validate_workspace(stage):
                 raise ValueError('Unsupported database schema. Export with the current version.')
 
 
-def restore(archive, data):
+def restore(archive, data, accounts=None):
     if archive.stat().st_size > MAX_UPLOAD:
         raise ValueError('Profile exceeds the hosted 50 MB limit.')
-    return import_profile(archive, data, validate=validate_workspace, max_bytes=1024**3)
+
+    def install(stage):
+        if accounts:
+            WorkdayVault(stage).install(accounts, data)
+
+    return import_profile(archive, data, validate=validate_workspace, max_bytes=1024**3, before_install=install)
 
 
 UNAVAILABLE = 'Account service unavailable. Check your connection or ask the project owner to resume Supabase, then retry.'
@@ -213,12 +219,13 @@ class Supabase:
         if passphrase and not encrypted:
             raise ValueError('Backup changed. Sign in again.')
         payload = await self.download(owner, token, checksum)
+        accounts = None
         if encrypted:
-            payload = await asyncio.to_thread(Backup.open, owner, passphrase, payload)
+            payload, accounts = await asyncio.to_thread(Backup.open, owner, passphrase, payload)
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / 'copy.careerprofile'
             archive.write_bytes(payload)
-            await asyncio.to_thread(restore, archive, data)
+            await asyncio.to_thread(restore, archive, data, accounts)
         return True
 
     async def save(self, login, data, passphrase=None):
@@ -228,11 +235,12 @@ class Supabase:
         previous = await self.latest(owner, token)
         if checkpoint and (not previous or previous['sha256'] != checkpoint):
             raise ValueError('Backup changed on another device. Automatic backup paused.')
+        prior_accounts = {}
         if previous and previous.get('counts', {}).get('encrypted') and not checkpoint:
             if not passphrase:
                 raise ValueError('Use the desktop app to access this encrypted backup.')
             payload = await self.download(owner, token, previous['sha256'])
-            await asyncio.to_thread(Backup.open, owner, passphrase, payload)
+            _, prior_accounts = await asyncio.to_thread(Backup.open, owner, passphrase, payload)
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / 'copy.careerprofile'
             counts = await asyncio.to_thread(export_profile, data, archive, include_receipts=False)
@@ -242,7 +250,11 @@ class Supabase:
             if passphrase:
                 backup = await asyncio.to_thread(Backup, owner, passphrase)
             if backup:
-                payload = await asyncio.to_thread(backup.seal, payload)
+                accounts = await asyncio.to_thread(WorkdayVault(data).snapshot)
+                for host, record in prior_accounts.items():
+                    if any(accounts.get(host, {}).get(k) != record[k] for k in ('email', 'password')):
+                        raise HTTPException(409, 'The backup has different Workday passwords. Keep the original backup.')
+                payload = await asyncio.to_thread(backup.seal, payload, accounts)
                 counts = {'encrypted': True}
                 if len(payload) > MAX_UPLOAD:
                     raise ValueError('Encrypted backup exceeds the 50 MB limit.')
@@ -275,6 +287,7 @@ class Supabase:
                 if not current or current['sha256'] != checksum:
                     raise ValueError('Could not verify the saved backup.')
                 backup.checksum = checksum
+                backup.hosts = set(accounts)
                 login.backup = backup
             if previous:
                 await self.request('DELETE', OBJECTS, token,

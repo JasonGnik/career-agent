@@ -52,7 +52,7 @@ class Tenant:
         version = []
         for name in (
             'application.db', 'application.db-wal', 'episodic.db', 'episodic.db-wal',
-            'apply-profile.json', 'letter-template.md', 'finder-preferences.json'
+            'apply-profile.json', 'letter-template.md', 'finder-preferences.json', 'private/workday-accounts.json'
         ):
             try:
                 version.append((name, (self.data / name).stat().st_mtime_ns))

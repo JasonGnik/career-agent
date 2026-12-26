@@ -198,7 +198,7 @@ def export_profile(root, archive, *, include_receipts=True):
     return report['counts']
 
 
-def import_profile(archive, root, replace=False, *, validate=None, max_bytes=LIMIT):
+def import_profile(archive, root, replace=False, *, validate=None, max_bytes=LIMIT, before_install=None):
     if root.is_symlink() or archive.resolve().is_relative_to(root.resolve()):
         raise ValueError('Use a separate data directory.')
     root = root.resolve()
@@ -241,6 +241,8 @@ def import_profile(archive, root, replace=False, *, validate=None, max_bytes=LIM
         if report != {key: manifest[key] for key in report}:
             raise ValueError('Restored profile differs from manifest.')
         (stage / receipt).write_text(fingerprint, encoding='utf-8')
+        if before_install:
+            before_install(stage)
         backup = None
         if root.exists() and replace:
             backup = root.with_name(root.name + '.backup-' + uuid.uuid4().hex)
