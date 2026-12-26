@@ -167,9 +167,8 @@ JOB_LOCATIONS = {
 }
 
 SPONSORSHIP_WHEN = (
-    r'will you now or (?:(?:will you|at any time) )?in the future|'
-    r'do you now or (?:will you )?(?:(?:at any time|ever) )?in the future|'
-    r'do you currently or will you in the future|do you now or will you ever|do you now or in the future|'
+    r'(?:will|do) you now or (?:will you )?(?:ever )?in the future|'
+    r'do you currently or will you in the future|do you now or will you ever|'
     r'do you now or will you within the next \d+ months|will you now|will you in the future|'
     r'in the future will you|do you|will you|would you'
 )
@@ -198,7 +197,7 @@ def sponsorship_scope(question, employer, country):
     question = question.replace('e.g..', 'e.g.').replace('you’re', "you're")
     question = re.sub(r'\bh1-b\b', 'h-1b', question)
     question = question.replace('opt-ead', 'opt').replace('h-1b visa work permit', 'h-1b visa')
-    question = question.replace('or at a future date', 'or in the future').replace('at any point in the future', 'in the future')
+    question = question.replace('or at a future date', 'or in the future')
     question = question.replace('anticipate needing', 'require').replace('do you or will you ', 'do you now or in the future ')
     question = question.replace(' to legally work ', ' to work ')
     question = question.replace('or visa transfer', 'or transfer').replace('in order to work in', 'to work in')
@@ -207,11 +206,11 @@ def sponsorship_scope(question, employer, country):
     question = re.sub(r'^do you (?P<action>(?:require|need) (?:visa )?sponsorship) or will you (?P=action) in the future\b',
                       r'do you now or will you in the future \g<action>', question)
     question = question.replace('either now or in the future', 'now or in the future')
-    question = question.replace('now or at any point in the future', 'now or in the future')
+    question = re.sub(r'\b(?:at )?any (?:point|time) in the future\b', 'in the future', question)
     question = re.sub(r'\? note: responding "yes" to this question will not preclude you from consideration for employment$', '', question)
     question = question.replace(' (including transfers)', '')
     question = re.sub(r'\? (?=\((?:e\.g|i\.e)\.)', ' ', question)
-    if re.fullmatch(r'will you now or at any time in the future require our company to sponsor file for or support '
+    if re.fullmatch(r'will you now or in the future require our company to sponsor file for or support '
                     r'an immigration-related employment benefit so that you may begin or continue working for us'
                     r'(?:\? examples may include [^?]+)?', question):
         return 'both', country, False
