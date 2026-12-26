@@ -359,8 +359,9 @@ def test_finished_search_explains_scans_rejections_and_failed_feeds(workspace, m
     run = client.get('/finder/runs/latest').json()
     assert batch['run'] == run
     assert run['outcome'] == {'scanned': 3, 'judged': 0, 'saved': 0, 'cost_usd': 0,
-                              'feeds': 3, 'failed_feeds': 2, 'title_matched': 3,
-                              'reason_counts': {'locations': 3}, 'top_reasons': ['locations']}
+                              'feeds': 3, 'failed_feeds': 2, 'title_matched': 1,
+                              'reason_counts': {'title outside selected roles': 2, 'locations': 1},
+                              'top_reasons': ['title outside selected roles', 'locations']}
     assert run['message'] == '2 of 3 employer feeds could not be read.'
     failures = [e for e in batch['events'] if e['kind'] == 'feed_error']
     assert [(e['route'], e['board_token'], e['http_status'], e['error_type']) for e in failures] == [

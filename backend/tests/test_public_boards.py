@@ -18,7 +18,7 @@ def search(seeds, handler, *, automatic=False):
     return list(source.search(('Sales Engineer',), criteria, budget))
 
 
-def test_all_public_titles_get_details_and_only_active_matching_ids_survive():
+def test_only_matching_active_public_titles_survive():
     calls = []
     listing = dict(name='Sales Engineer', company={'name': 'Acme', 'identifier': 'Acme'},
                    location={'city': 'Chicago', 'region': 'IL', 'country': 'us', 'hybrid': True},
@@ -36,9 +36,8 @@ def test_all_public_titles_get_details_and_only_active_matching_ids_survive():
                       jobAd={'sections': {'requirements': {'text': 'Two years of experience.'}}})
         return httpx.Response(200, json=detail)
 
-    other, job = search([('smartrecruiters', 'Acme')], handler)
-    assert other.title == 'Accountant'
-    assert calls == ['postings', '1', '3', '4', '5']
+    job, = search([('smartrecruiters', 'Acme')], handler)
+    assert calls == ['postings', '3', '4', '5']
     assert job.url == 'https://jobs.smartrecruiters.com/Acme/5'
     assert job.description == 'Two years of experience.'
     assert job.salary == 'USD 80000–105000 YEARLY'
@@ -47,13 +46,14 @@ def test_all_public_titles_get_details_and_only_active_matching_ids_survive():
 
 
 def test_workable_published_dates_locations_and_safe_links():
-    row = dict(shortcode='AB12345678', title='Sales Engineer', published_on='2026-02-12',
+    row = dict(shortcode='AB12345678', title='Sales Engineer', state='Illinois', published_on='2026-02-12',
                url='https://apply.workable.com/j/AB12345678', description='Build demos.',
-               requirements='Know SQL.', locations=[{'city': 'Chicago'}])
-    body = {'name': 'Acme', 'jobs': [row, dict(row, locations=[{'city': 'Oakland'}]),
+               requirements='Know SQL.', locations=[{'city': 'Chicago', 'region': 'Illinois'}])
+    body = {'name': 'Acme', 'jobs': [row, dict(row, state='California', locations=[{'city': 'Oakland', 'region': 'California'}]),
+                                    dict(row, state='inactive', locations=[{'city': 'Boston'}]),
                                     dict(row, url='https://example.test/j/AB12345678')]}
     job, = search([('workable', 'acme')], lambda _: httpx.Response(200, json=body))
-    assert job.location == 'Chicago; Oakland'
+    assert job.location == 'Chicago, Illinois; Oakland, California'
     assert 'Know SQL.' in job.description
     assert job.posted_at == row['published_on']
     assert job.url == row['url']
