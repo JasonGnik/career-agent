@@ -88,9 +88,9 @@ if __name__ == '__main__':
                READINESS_PROVIDER=str(data / 'provider.json'), READINESS_BUDGET=str(budget),
                PYTHONPATH=str(target / 'backend/src'))
     if args.candidate_accounts:
-        if (not args.only or not args.accounts or not (args.accounts / 'ledger.jsonl').is_file()
+        if (not args.only or not args.accounts or not args.accounts.is_dir()
                 or any(args.accounts.resolve().is_relative_to(repo) for repo in (target, here.parents[1]))):
-            parser.error('Choose --only and a private --accounts vault with a ledger')
+            parser.error('Choose --only and a private --accounts directory')
         env.update(CAREER_CANDIDATE_DRAFT_ONLY='1', READINESS_MAIL=str(data))
     if args.accounts:
         env['READINESS_ACCOUNTS'] = str(args.accounts.resolve())
