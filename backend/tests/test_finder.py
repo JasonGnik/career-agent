@@ -1137,3 +1137,16 @@ def test_role_words_are_distinct_from_skill_evidence(tmp_path):
     score, details = grade(posting, candidate)
     assert score < grade(dict(posting, title='Implementation Engineer'), candidate)[0]
     assert details['required_skills'][0]['status'] == 'gap'
+
+
+def test_eligible_copy_can_recover_after_bad_location_or_inconclusive_link(tmp_path):
+    checks = iter([None, True])
+    rows, _ = graph(tmp_path, [job(location='Miami'), job(), job(), job()], verify=lambda _: next(checks)).run()
+    assert [row['url'] for row in rows] == [job().url]
+
+
+def test_refresh_retains_only_previously_verified_unknowns_until_rechecked(tmp_path):
+    original, _ = graph(tmp_path, [job()], verify=lambda _: True).run()
+    pending, _ = graph(tmp_path, [job(2)], verify=lambda _: None).run()
+    assert len(original) == 1 and [row['id'] for row in pending] == [original[0]['id']]
+    assert not graph(tmp_path, [], verify=lambda _: False).run()[0]
