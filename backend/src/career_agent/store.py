@@ -307,6 +307,7 @@ class Store:
 
     def finish(self, scope, id, status, updates):
         with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT payload FROM runs WHERE scope=? AND id=?", (scope, id)).fetchone()
             if not row:
                 raise ValueError("Run not found")
