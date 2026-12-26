@@ -17,7 +17,7 @@ from career_agent.finder.criteria import Criteria, JobRecord, rejection, rule_ch
 from career_agent.finder.demo import Demo
 from career_agent.finder.freehire import Freehire
 from career_agent.finder.graph import Finder
-from career_agent.finder.model import Judgment, judge
+from career_agent.finder.model import judge
 from career_agent.finder.options import Selections, derive
 from career_agent.finder.sources import BranchBudget, MyGreenhouse, link_ok
 from career_agent.finder.seed_boards import SeedBoards

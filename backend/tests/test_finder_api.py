@@ -13,7 +13,7 @@ from career_agent.finder.backlog import Backlog
 from career_agent.finder.criteria import Criteria
 from career_agent.finder.demo import Demo
 from career_agent.finder import runtime
-from career_agent.providers import AnthropicProvider, BudgetStop
+from career_agent.providers import AnthropicProvider
 from career_agent.worker import tick
 
 

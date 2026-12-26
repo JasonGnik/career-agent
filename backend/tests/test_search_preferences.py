@@ -1,5 +1,4 @@
 """Preference/dealbreaker contracts. Scripted tools only; no live accounts or credit."""
-from urllib.parse import urlsplit, parse_qs
 import pytest
 from pydantic import ValidationError
 from career_agent.models import Preferences

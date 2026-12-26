@@ -1,4 +1,3 @@
-import json
 import pytest
 from career_agent.store import Store
 from career_agent.providers import ModelReply, BudgetStop
