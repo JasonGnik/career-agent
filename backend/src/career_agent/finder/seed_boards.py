@@ -5,6 +5,7 @@ from pathlib import Path
 from time import sleep
 
 from .. import employer_boards
+from .titles import role_matcher
 from .criteria import JobRecord
 from .freehire import field_list, field_text, minimum_years, workplace
 from .job_key import readable_company
@@ -52,6 +53,7 @@ class SeedBoards:
         self.history = history
 
     def search(self, query, criteria, budget):
+        relevant = role_matcher(criteria, query)
         seeds = self.seeds if self.seeds is not None else load_seeds(
             criteria, known=self.history() if self.history else ())
         paused = set()
@@ -71,10 +73,11 @@ class SeedBoards:
                 budget.event('feed_error', board=f'{ats}:{token}', board_token=token, reason=reason,
                              http_status=int(status) if reason.startswith('HTTP ') and status.isdigit() else None,
                              error_type=error.get('error_type'))
-            matches = [row for row in rows if isinstance(row, dict)
+            listings = [row for row in rows if isinstance(row, dict)
                        and all(field_text(row.get(key)) for key in ('url', 'title', 'company'))]
+            matches = [row for row in listings if relevant(row['title'], field_text(row.get('description')))]
             budget.event('feed_fetch', board=f'{ats}:{token}', listed=len(rows), scanned=len(rows),
-                         title_matches=len(matches), errors=errors)
+                         title_matches=len(matches), off_title=len(listings) - len(matches), errors=errors)
             jobs = []
             for row in matches:
                 if budget.stopped():

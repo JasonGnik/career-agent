@@ -17,11 +17,11 @@ def read_public(url, params=None, *, transport=None):
     return bytes(data)
 
 
-def feed_result(budget, board, scanned, matched, error=None):
+def feed_result(budget, board, scanned, matched, error=None, *, off_title=0):
     errors = []
     if error is not None:
         status = error.response.status_code if isinstance(error, httpx.HTTPStatusError) else None
         reason = f'HTTP {status}' if status else 'Source unavailable or returned unreadable listings'
         errors.append(dict(reason=reason, http_status=status, error_type=type(error).__name__))
         budget.event('feed_error', board=board, board_token=board, **errors[0])
-    budget.event('feed_fetch', board=board, scanned=scanned, title_matches=matched, errors=errors)
+    budget.event('feed_fetch', board=board, scanned=scanned, title_matches=matched, off_title=off_title, errors=errors)
