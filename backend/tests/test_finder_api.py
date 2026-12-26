@@ -823,8 +823,11 @@ def test_search_discovers_fresh_jobs_daily_even_with_full_pool(workspace, config
         assert client.post('/finder/runs').is_success
     first = latest()
     assert first['status'] == 'queued' and first['target_count'] == pace
+    assert client.get('/apply-deck/attention').json() == {'waiting': 0, 'runs': []}
     assert tick(store) == (True, True)
     assert latest()['outcome']['saved'] == latest()['pool_count'] == pace
+    expected = [dict(id=first['id'], search_id='default', matches=pace)] if interviewed else []
+    assert client.get('/apply-deck/attention').json()['runs'] == expected
     maintain_pools(store, at=instant)
     assert latest()['id'] == first['id']
 

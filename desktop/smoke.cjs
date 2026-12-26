@@ -222,7 +222,22 @@ if len(sys.argv) > 3:
         console.log('Original intact, migrated locally, backed up', backup.length, 'bytes')
       } else console.log('Restored on a new install without private settings')
     }
-    await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
+    const items = await electron.evaluate(({ Menu }) =>
+      Menu.getApplicationMenu().items.flatMap(group => group.submenu?.items.map(item => item.label) || []))
+    for (const label of ['Review', 'Settings…', 'Quit on Close', 'Check for Updates…']) assert(items.includes(label))
+    if (process.platform !== 'linux') assert(items.includes('Open at Login'))
+    const notices = await electron.evaluate(({ BrowserWindow, dialog }) => {
+      const messages = []
+      const original = dialog.showMessageBox
+      dialog.showMessageBox = async options => { messages.push(options.message); return { response: 0 } }
+      const window = BrowserWindow.getAllWindows()[0]
+      window.close()
+      window.show()
+      window.close()
+      dialog.showMessageBox = original
+      return messages
+    })
+    assert.deepEqual(notices, ['Career Agent is still running'])
     assert(await electron.evaluate(({ app, BrowserWindow }) =>
       !app.careerTray.isDestroyed() && !BrowserWindow.getAllWindows()[0].isVisible()))
     assert.equal(await health(), 'ok')

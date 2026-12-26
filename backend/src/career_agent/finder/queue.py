@@ -91,6 +91,8 @@ def enqueue(store, scope, submitted=None, *, search_id=DEFAULT_SEARCH, scheduled
                    'summary': 'Waiting for the local worker'}
         if not already_ran:
             payload['discovery_day'] = day
+            if scheduled_at is not None:
+                payload['scheduled'] = True
         if isinstance(settings, Selections):
             payload['selections'] = settings.model_dump()
         db.execute('INSERT INTO runs VALUES (?,?,?,?,?)', (run_id, scope, 'queued', json.dumps(payload), now()))
