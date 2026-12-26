@@ -516,6 +516,9 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None, co
     if rule.policy == 'draft' and not prefs.get(DRAFT, True):
         return None
     question = normalize(field.label).rstrip('?.: ')
+    if 'highest' in question and field.type == 'single_select':
+        if answer := confirmed_interview_answer(field, question, interview, prefs):
+            return answer
     if prefs.get(DRAFT, True) and (proposal := profile_menu(field, question, profile, interview or {}, rows, job, cfg)):
         return proposal
     if value := policy_choice(field, question, prefs):

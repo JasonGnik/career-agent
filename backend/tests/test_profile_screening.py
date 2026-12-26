@@ -119,3 +119,29 @@ def test_market_data_experience_is_distinct_from_a_license():
     assert answer.value == 'no' and answer.needs_review
     field.description = 'Do you also hold a securities license?'
     assert not review_draft(field, profile, rows, date.today(), 'experience')
+
+
+@pytest.mark.parametrize('prompt, degree, choice', [
+    ('What is the highest level of education that you have completed?', 'bachelor', "Bachelor's degree"),
+    ('Which of the following best describes your highest level of completed education?', 'master', 'Masters degree'),
+    ('Highest level of education achieved?', 'associate', 'Associate’s'),
+    ('What is your highest degree?', 'doctorate', 'Doctoral degree'),
+    ('What is your highest degree?', 'none', 'No degree'),
+])
+def test_highest_education_matches_only_the_interview_level(prompt, degree, choice):
+    result = propose(prompt, ['Some college', choice], interview={'degree.held': degree},
+                     description=f'<p>{prompt[:-1]}.&nbsp;</p>')
+    assert result.value == 'opt1' and not result.needs_review
+    assert result.source == 'profile.interview.degree.held'
+
+
+def test_highest_education_requires_an_unambiguous_choice_and_scope():
+    interview = {'degree.held': 'bachelor'}
+    prompt = 'Highest level of education'
+    choices = ["Bachelor's degree", 'No degree']
+    assert not propose(prompt, choices)
+    assert not propose(prompt, [*choices, 'Bachelors'], interview=interview)
+    assert not propose(prompt, ['Bachelor of Arts', 'Master of Arts'], interview=interview)
+    assert not propose(prompt, choices, interview=interview, description='Include degrees in progress.')
+    assert not propose(prompt + ' in engineering?', choices, interview=interview)
+    assert not propose(prompt, choices, interview=interview, survey=True)
