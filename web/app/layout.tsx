@@ -14,7 +14,6 @@ import './globals.css';
 import './interview/facts.css';
 
 export const metadata: Metadata = {
-  title: 'Career Agent',
   description: 'Your career interview, application review queue, and tracker.',
   icons: {
     icon: [

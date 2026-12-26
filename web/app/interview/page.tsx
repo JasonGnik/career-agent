@@ -42,10 +42,10 @@ export default function InterviewPage() {
     window.addEventListener('hashchange', readTopic);
     return () => window.removeEventListener('hashchange', readTopic);
   }, []);
-  if (topic === undefined) return <CommandBar current="Interview" />;
+  if (topic === undefined) return <CommandBar current="Profile" />;
   if (topic === 'provider') return <SettingsPage />;
   return <>
-    <CommandBar current="Interview" />
+    <CommandBar current="Profile" />
     {topic === 'automation' ? <ApplicationControls />
       : topic === 'missing' || topic === 'individual' ? <JobQuestions key={topic} individual={topic === 'individual'} />
       : <IntakePage review={['review', 'target', 'contact', 'search', 'eligibility', 'remaining'].includes(topic)} />}
