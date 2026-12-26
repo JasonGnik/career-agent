@@ -265,3 +265,19 @@ def test_spain_facts_match_full_option_text_without_inventing_sponsorship_timing
     profile['visa_sponsorship']['Spain'] = True
     ambiguous = draft_form(form, profile, {}, job=job).answers[sponsor.id]
     assert ambiguous.value is None and ambiguous.needs_review
+
+
+def test_salary_and_notice_require_both_saved_facts():
+    target = {'amount': 125000, 'currency': 'USD'}
+    profile = dict(salary_expectation=target, notice_period='two weeks')
+
+    def answer(label, facts=profile, kind='text'):
+        return draft_form(single_field(label, kind), facts, {}).answers['response'].value
+
+    combined = 'What are your salary expectations and notice period?'
+    assert answer(combined) == '125000 USD. My notice period is two weeks.'
+    assert answer('What are your salary expectations for this position?') == '125000 USD'
+    assert not answer(combined, dict(salary_expectation=target))
+    assert not answer(combined, kind='number')
+    assert not answer('Expected salary in GBP and notice period')
+    assert not answer('Current salary and notice period')
