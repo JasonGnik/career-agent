@@ -1,14 +1,15 @@
 """Candidate-scoped Apply deck. API, CLI and worker share queue transitions."""
 import argparse
 from .receipts import save_receipt
-from .file_io import lock_exclusive
+from .file_io import atomic_write, lock_exclusive, private_fd
 import hashlib
 import json
 import os
 import re
 from time import sleep
+from urllib.parse import urlsplit
 from collections import Counter
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
 from functools import cache
@@ -63,6 +64,7 @@ from .deck_writing import letter_pdf, narrative_issue, write_materials
 from .ats_locations import label_country
 from .deck_workday import fill_workday, workday_draft_only_enabled
 from .workday_accounts import WorkdayAccount
+from .verification_inbox import approved_workday_link
 from .workday_guard import RETRY_DELAYS, TRANSIENT_HTTP
 from .posting_guard import clean_posting
 from .grounded_writing import grounded_run
@@ -184,6 +186,8 @@ def search_cards(db, scope, search_id):
 
 def transition(db, scope, card, status, **changes):
     stamp = now()
+    card.pop('handoff', None)
+    card.pop('focus_requested', None)
     card.update(status=status, updated_at=stamp, version=card.get('version', 0) + 1, **changes)
     key = app_id(card['finder_id'])
     _write(db, scope, KIND, key, card, stamp)
@@ -854,10 +858,72 @@ def record_questions(db, scope, finder_id, prepared):
 
 
 
+def answer_handoff(store, scope, job_id, prompt_id, value):
+    """Deliver one reply to the owning worker without saving email content in the card or history."""
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        card = _card(db, scope, job_id)
+        prompt = card.get('handoff') or {}
+        if not card.get('apply_run_id') or prompt.get('id') != prompt_id:
+            raise ValueError('This verification request is no longer active.')
+        if prompt['kind'] == 'focus' and card['status'] == 'captcha_pending' and not value:
+            card['focus_requested'] = True
+            _write(db, scope, KIND, app_id(job_id), card, now())
+            return
+        if card['status'] != 'awaiting_verification' or prompt['kind'] not in ('code', 'link'):
+            raise ValueError('This verification request is no longer active.')
+        form = card['form']
+        if prompt['kind'] == 'link':
+            if not approved_workday_link(value, urlsplit(form['apply_url'])):
+                raise ValueError('Paste the Workday activation link for this employer.')
+        elif not re.fullmatch(r'[0-9]{6}' if form['ats'] == 'oracle' else r'[a-zA-Z0-9]{4,12}', value):
+            raise ValueError('Check the verification code in your email.')
+        path = private_apply_path(store, 'private', 'verify-' + prompt_id, 'reply')
+        if path.exists() or not path.parent.is_dir() or path.parent.is_junction() or path.parent.parent.is_junction():
+            raise ValueError('This verification request is no longer active.')
+        atomic_write(path, value)
+
+
 def browser_events(store, scope, card, form):
     blockers = {}
 
+    @contextmanager
+    def verification_prompt(kind, reason):
+        prompt = dict(id=ident(), kind=kind)
+        folder = private_apply_path(store, 'private', 'verify-' + prompt['id'])
+        folder.parent.mkdir(mode=0o700, exist_ok=True)
+        if folder.parent.is_junction():
+            raise ValueError('Invalid private application path.')
+        folder.mkdir(mode=0o700)
+        path = folder / 'reply'
+
+        def read(validate):
+            current = store.get(scope, KIND, app_id(card['finder_id']))
+            if (not current or current.get('apply_run_id') != card['apply_run_id']
+                    or current['status'] != 'awaiting_verification' or current.get('handoff') != prompt):
+                raise ValueError('The application is no longer active.')
+            try:
+                with os.fdopen(private_fd(path), encoding='utf-8') as reply:
+                    value = validate(reply.read())
+                if not value:
+                    path.unlink(missing_ok=True)
+                return value
+            except FileNotFoundError:
+                return None
+
+        try:
+            report('needs_email_verification', reason=reason, handoff=prompt)
+            yield read
+        finally:
+            try:
+                report('verification_closed')
+            finally:
+                path.unlink(missing_ok=True)
+                folder.rmdir()
+
     def report(note, *, reason='', **metrics):
+        if note == 'verification_prompt':
+            return verification_prompt(metrics['prompt_kind'], reason)
         if note == 'verification_poll':
             store.event(scope, card['apply_run_id'], note, dict(ats=form.ats, **metrics))
             return
@@ -867,6 +933,11 @@ def browser_events(store, scope, card, form):
             if current.get('apply_run_id') != card['apply_run_id'] or current['status'] not in (
                     'filling', 'awaiting_verification', 'captcha_pending'):
                 raise ValueError('The application is no longer active.')
+            if note == 'focus_requested':
+                if current['status'] != 'captcha_pending' or not current.pop('focus_requested', False):
+                    return False
+                _write(db, scope, KIND, app_id(card['finder_id']), current, now())
+                return True
             if note == 'preview_open':
                 transition(db, scope, current, 'filling', reason=reason)
                 return
@@ -875,20 +946,23 @@ def browser_events(store, scope, card, form):
                            reason=f"Workday account created ({parse_deck_posting(form.apply_url).host}).")
                 return
             if note == 'needs_email_verification':
-                blockers['email'] = (f'{reason} ' if reason else '') + (
-                    'Open the Workday verification email. This application will continue after you verify.')
+                if not metrics.get('handoff'):
+                    reason = (f'{reason} ' if reason else '') + (
+                        'Open the Workday verification email. This application will continue after you verify.')
+                blockers['email'] = dict(reason=reason, handoff=metrics.get('handoff'))
             elif note == 'needs_captcha':
                 browser = 'Workday' if form.ats == 'workday' else 'employer'
-                blockers['captcha'] = reason or (
-                    f'Complete the CAPTCHA in the open {browser} browser. This application resumes automatically.')
-            elif note == 'email_verified':
+                reason = reason or f'Complete the CAPTCHA in the open {browser} browser. This application resumes automatically.'
+                prompt = dict(id=ident(), kind='focus') if metrics.get('can_focus') else None
+                blockers['captcha'] = dict(reason=reason, handoff=prompt)
+            elif note in ('email_verified', 'verification_closed'):
                 blockers.pop('email', None)
             elif note == 'captcha_cleared':
                 blockers.pop('captcha', None)
             if 'captcha' in blockers:
-                transition(db, scope, current, 'captcha_pending', reason=blockers['captcha'])
+                transition(db, scope, current, 'captcha_pending', **blockers['captcha'])
             elif 'email' in blockers:
-                transition(db, scope, current, 'awaiting_verification', reason=blockers['email'])
+                transition(db, scope, current, 'awaiting_verification', **blockers['email'])
             else:
                 transition(db, scope, current, 'filling', reason='')
 
@@ -2189,6 +2263,8 @@ def deck(store, scope, search_id=DEFAULT_SEARCH):
         item = {key: card.get(key) for key in ('id', 'finder_id', 'status', 'reason',
                                                'missing_labels', 'screenshot', 'accepted_at', 'readback',
                                                'can_prepare_workday', 'captcha', 'retry_at')}
+        if card.get('handoff') and card['status'] in ('captcha_pending', 'awaiting_verification'):
+            item['handoff'] = card['handoff']
         if card['id'] not in attempts and retryable_card(card, record):
             item['can_retry_preparation'] = True
             if card['status'] == 'unsupported':

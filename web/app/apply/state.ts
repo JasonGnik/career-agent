@@ -61,6 +61,7 @@ export function sourceLabel(a: Answer) {
 }
 
 export type PipelineItem = Pick<Card, 'draft_pending' | 'status' | 'missing_labels' | 'screenshot' | 'readback' | 'accepted_at' | 'captcha'> & {
+  handoff?: {id:string; kind:'focus' | 'code' | 'link'};
   has_readback?: boolean; id?: string; finder_id?: number; reason?: string; can_prepare_workday?: boolean;
   can_retry_preparation?: boolean; retry_at?: string | null; search_id?: string;
   job: {title?: string; company?: string; url?: string; employer_url?: string; ats?: string; web_fill_supported?: boolean};

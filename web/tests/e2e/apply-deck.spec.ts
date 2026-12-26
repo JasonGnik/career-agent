@@ -1231,3 +1231,33 @@ test('one press fills known answers and returns only the unresolved questions', 
   await page.getByRole('button', {name:'Application answers',exact:true}).click();
   await expect(page.getByLabel('Why this role?')).toHaveValue('I build tools.');
 });
+
+test('a paused application accepts a code, link or focus request only for its current prompt', async ({page}) => {
+  const job = {company:'Example', title:'Engineer'};
+  const prompts = [
+    {id:'first', kind:'code', value:'045678', label:'Verification code', action:'Use code'},
+    {id:'second', kind:'link', value:'https://example.invalid/verifyEmail?ticket=test', label:'Activation link', action:'Use link'},
+    {id:'third', kind:'focus', action:'Show security check'},
+  ];
+  let step = 0;
+  await page.route('**/api/apply-deck/version', route => route.fulfill({json:{version:String(step)}}));
+  await page.route('**/api/apply-deck', route => {
+    const prompt = prompts[step];
+    const status = prompt?.kind === 'focus' ? 'captcha_pending' : prompt ? 'awaiting_verification' : 'filling';
+    return route.fulfill({json:{version:String(step), counts:{}, cards:[], submit_enabled:false, pipeline:[
+      {finder_id:2, job, status, handoff:prompt && {id:prompt.id, kind:prompt.kind}},
+    ]}});
+  });
+  await page.route('**/api/apply-deck/2/handoff', route => {
+    const {id, value} = prompts[step++];
+    expect(route.request().postDataJSON()).toEqual(value ? {id, value} : {id});
+    return route.fulfill({json:{accepted:true}});
+  });
+  await page.goto('/apply');
+  for (const {label, value, action} of prompts) {
+    if (label) await page.getByLabel(label).fill(value);
+    await page.getByRole('button', {name:action}).click();
+  }
+  await expect(page.getByRole('alert').filter({hasText:job.company})).toHaveCount(0);
+  expect(step).toBe(3);
+});

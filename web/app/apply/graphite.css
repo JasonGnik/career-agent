@@ -23,6 +23,11 @@
 .retry-notices summary { cursor: pointer; }
 .retry-notices details[open] summary { margin-bottom: 10px; }
 .graphite-pauses p + p { margin-top: 8px; }
+.verification-action { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.verification-action input {
+  font: inherit; padding: 6px 9px; border: 1px solid var(--color-border); border-radius: 6px;
+  max-width: 100%; -webkit-text-security: disc;
+}
 .graphite-spec-head { display: flex; align-items: center; justify-content: space-between; }
 .graphite-spec-head h2 { font: inherit; }
 .graphite-spec { margin: 10px 0 0; border-top: 1px solid var(--color-border); }

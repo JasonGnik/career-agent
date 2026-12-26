@@ -96,7 +96,8 @@ def authenticate(flow, started):
         flow.stop('Oracle needs an email verification code. Continue in the employer portal.')
     code, reason = flow.inbox.wait(
         started, 'from:noreply@oracle.com subject:"Your Oracle Identity Verification"',
-        oracle_code, None, None, {'tenant_host': CAREERS}, lambda _: None, 0)
+        oracle_code, None, None, {'tenant_host': CAREERS},
+        lambda value: value if re.fullmatch(r'[0-9]{6}', value) else None, 300, prompt='code')
     if not code:
         flow.stop(reason)
     flow.challenge()

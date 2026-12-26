@@ -193,6 +193,7 @@ REVIEW = """
     ('rejected-code', 'code .*HTTP 403'),
     ('new', 'ready'),
     ('existing', 'ready'),
+    ('manual', 'ready'),
 ])
 def test_email_gate_then_wizard_without_final_click(browser, monkeypatch, tmp_path, case, expected):
     monkeypatch.setenv('READINESS_EMAIL', EMAIL)
@@ -231,7 +232,7 @@ def test_email_gate_then_wizard_without_final_click(browser, monkeypatch, tmp_pa
                 return route.fulfill(status=403, body='Forbidden')
             if case == 'throttled':
                 return route.fulfill(status=400, body='Too Many Attempts. Try Again Later. Try again in 30 minutes.')
-            destination = {'existing': 'code', 'rejected-code': 'code', 'redirect': '/different'}.get(case, 'contact')
+            destination = {'existing': 'code', 'manual': 'code', 'rejected-code': 'code', 'redirect': '/different'}.get(case, 'contact')
             return route.fulfill(status=201, json={'next': destination})
         return route.abort()
 
@@ -263,6 +264,29 @@ def test_email_gate_then_wizard_without_final_click(browser, monkeypatch, tmp_pa
         flow.page = page
         flow.account = SimpleNamespace(email='other@example.test' if case == 'wrong-email' else EMAIL)
         flow.inbox = inbox
+        if case == 'manual':
+            from fastapi.testclient import TestClient
+            from career_agent import apply_deck, verification_inbox
+            from career_agent.api import create_app
+
+            client = TestClient(create_app(store.app_path.parent))
+            card.update(finder_id=1, status='filling', apply_run_id='attempt', form=flow.form.model_dump())
+            store.put(scope, 'apply_card', 'finder-1', card)
+            flow.inbox = VerificationInbox(store.app_path.parent, event=apply_deck.browser_events(store, scope, card, flow.form))
+
+            def paste(_):
+                paused = store.get(scope, 'apply_card', 'finder-1')
+                assert paused['status'] == 'awaiting_verification'
+                assert 'Gmail is not connected' in paused['reason']
+                assert paused['handoff']['kind'] == 'code'
+                route = '/apply-deck/1/handoff'
+                reply = dict(id=paused['handoff']['id'], value='012345')
+                assert client.post(route, json=dict(reply, id='0'*32)).status_code == 409
+                assert client.post(route, json=dict(reply, value='12345')).status_code == 409
+                assert client.post(route, json=reply).status_code == 200
+                assert client.post(route, json=reply).status_code == 409
+
+            monkeypatch.setattr(verification_inbox, 'sleep', paste)
         flow.cfg.confirm_policy_reading = case != 'disabled'
         if expected == 'ready':
             with pytest.raises(account_gate.Handoff, match='Review the drafted answers'):
@@ -289,10 +313,14 @@ def test_email_gate_then_wizard_without_final_click(browser, monkeypatch, tmp_pa
                 gate_oracle.run(flow)
             assert not flow.rows and not flow.finished
         assert ('needs_captcha' in actions) == (case == 'human')
-        used_code = case in ('existing', 'rejected-code')
+        if case == 'manual':
+            assert not list(store.app_path.parent.glob('private/verify-*'))
+            assert store.get(scope, 'apply_card', 'finder-1')['status'] == 'filling'
+            assert '012345' not in str(store.all(scope, 'application')) + str(store.events(scope, 'attempt'))
+        used_code = case in ('existing', 'rejected-code', 'manual')
         writes = 2 if used_code else int(case in ('blocked', 'redirect', 'new', 'throttled'))
         assert [r for r in requests if r[0] != 'GET'] == [('POST', LOOKUP)] * writes
         assert [event['guard'] for event in events] == ['candidate_step'] * writes
         assert page not in gate_oracle._pending_pin
-        assert [poll['outcome'] for poll in polls] == (['matched'] if used_code else [])
+        assert [poll['outcome'] for poll in polls] == (['matched'] if used_code and case != 'manual' else [])
         assert '012345' not in str(polls)

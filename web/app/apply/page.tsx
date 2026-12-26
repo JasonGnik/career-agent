@@ -24,6 +24,47 @@ export default function ApplyPage() {
   return <Suspense><ApplyWorkspace /></Suspense>;
 }
 
+function VerificationAction({item}: {item: PipelineItem}) {
+  const [working, setWorking] = useState(false);
+  const [message, setMessage] = useState('');
+  const input = useRef<HTMLInputElement>(null);
+  const prompt = item.handoff;
+  if (!prompt || !item.finder_id) return null;
+  const focus = prompt.kind === 'focus';
+  const link = prompt.kind === 'link';
+  async function respond() {
+    if (!prompt || working) return;
+    const value = input.current?.value.trim();
+    if (!focus && !value) {
+      input.current?.focus();
+      return;
+    }
+    setMessage('');
+    setWorking(true);
+    try {
+      await api('/apply-deck/' + item.finder_id + '/handoff', {
+        method: 'POST', body: JSON.stringify({id: prompt.id, value}),
+      });
+      if (input.current) input.current.value = '';
+      setMessage(focus ? 'Opening the employer window…' : 'Checking with the employer…');
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : 'Could not continue verification.');
+    } finally {
+      setWorking(false);
+    }
+  }
+  const label = link ? 'Activation link' : 'Verification code';
+  return <span className="verification-action">
+    {!focus && <input ref={input} autoComplete="off" spellCheck={false} aria-label={label}
+      placeholder={label} maxLength={link ? 4096 : 12} disabled={working}
+      onKeyDown={e => {if (e.key === 'Enter') {e.preventDefault(); void respond();}}}/>}
+    <button type="button" className="finder-new" disabled={working} onClick={() => void respond()}>
+      {focus ? 'Show security check' : link ? 'Use link' : 'Use code'}
+    </button>
+    {message && <span role="status">{message}</span>}
+  </span>;
+}
+
 function ApplyWorkspace() {
   const params = useSearchParams();
   const searchId = params.get('search_id') || defaultSearch;
@@ -64,7 +105,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
   const refresh = useCallback(() => load(), [load]);
   const awaitingWork = !!((detail?.finder_id === selectedId && detail?.draft_pending) || data?.counts.preparing || data?.counts.filling ||
     ['queued', 'running'].includes(data?.finder_run?.status ?? '') ||
-    data?.pipeline?.some(item => ['preparing', 'filling'].includes(item.status)));
+    data?.pipeline?.some(item => ['preparing', 'filling', 'captcha_pending', 'awaiting_verification'].includes(item.status)));
   useEffect(() => {
     setSelectedId(Number(new URLSearchParams(location.search).get('card')) || undefined);
     const initial = setTimeout(() => void refresh(), 0);
@@ -93,7 +134,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
   const lastApproved = lastYes ? pipeline.find(item => String(item.finder_id) === lastYes) : undefined;
   const approval = lastApproved && pipelineStage(lastApproved);
   const [dismissed, setDismissed] = useState<string[]>([]);
-  const noticeKey = (item: PipelineItem) => JSON.stringify([item.id ?? item.finder_id, item.status, item.reason, item.accepted_at]);
+  const noticeKey = (item: PipelineItem) => JSON.stringify([item.id ?? item.finder_id, item.status, item.reason, item.accepted_at, item.handoff?.id]);
   const notices = pipeline.filter(item => !dismissed.includes(noticeKey(item)));
   const dismiss = (item: PipelineItem) => <button className="finder-new"
     aria-label={`Dismiss notice for ${item.job.company} · ${item.job.title}`}
@@ -220,7 +261,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
         {pauses.map(item => <p key={item.id ?? item.finder_id} role="alert">
           <strong>{item.status === 'captcha_pending' ? 'Security check needed' : 'Verification required'} · {item.job.company} · {item.job.title}</strong>
           <span>{followUpStep(item)}</span>
-          {dismiss(item)}
+          {item.handoff ? <VerificationAction key={item.handoff.id} item={item}/> : dismiss(item)}
         </p>)}
       </div>}
       {error && <p role="alert">{error} <button className="finder-new" onClick={() => setError('')}>Dismiss</button></p>}

@@ -2,6 +2,7 @@
 import base64
 import logging
 import re
+from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from email.utils import parseaddr
 from html.parser import HTMLParser
@@ -160,7 +161,7 @@ class VerificationInbox:
                          extract, path, waiting_path(path) if path else None, {'employer': employer},
                          lambda v: v if re.fullmatch(r'[A-Za-z0-9]{8}', v) else None, 300)
 
-    def workday(self, origin, requested_at, *, link_file=None):
+    def workday(self, origin, requested_at, *, link_file=None, pending=None):
         def validate(value):
             return approved_workday_link(value, origin)
 
@@ -182,9 +183,11 @@ class VerificationInbox:
         path = Path(link_file) if link_file else None
         return self.wait(requested_at, '{from:myworkday.com from:myworkdayjobs.com from:workday.com from:otp.workday.com}',
                          extract, path, path.with_suffix('.waiting') if path else None,
-                         {'tenant_host': origin.hostname}, validate, 1200, max_age=timedelta(hours=1))
+                         {'tenant_host': origin.hostname}, validate, 1200, max_age=timedelta(hours=1),
+                         prompt='link', pending=pending)
 
-    def wait(self, requested_at, query, extract, path, marker, details, validate, handoff_timeout, *, max_age=MAIL_MAX_AGE):
+    def wait(self, requested_at, query, extract, path, marker, details, validate, handoff_timeout, *,
+             max_age=MAIL_MAX_AGE, prompt=None, pending=None):
         """Poll both sources; return (value, fixed reason). File-only waits can outlast Gmail."""
         since = max(requested_at, datetime.now(timezone.utc) - max_age)
         start = monotonic()
@@ -202,9 +205,10 @@ class VerificationInbox:
             if self.event:
                 self.event('verification_poll', **summary)
 
-        with waiting_file(path, marker, {**details, 'requested_at': requested_at.isoformat()}) as read:
+        with ExitStack() as stack:
+            read = stack.enter_context(waiting_file(path, marker, {**details, 'requested_at': requested_at.isoformat()}))
             while (read and monotonic() < file_deadline) or monotonic() < gmail_deadline:
-                if self.active and not self.active():
+                if (self.active and not self.active()) or (read and pending and not pending()):
                     record('stopped')
                     return None, 'The verification challenge is no longer active.'
                 if read and (value := read(validate)):
@@ -231,6 +235,13 @@ class VerificationInbox:
                         if value:
                             return value, ''
                         reason = ('The Gmail verification lookup failed.' if counts['errors'] else expired)
+                    if prompt and self.event and not path and not read:
+                        label = 'activation link from the Workday verification email' if prompt == 'link' else 'verification code from your email'
+                        status = 'Checking Gmail. You can also' if reason == expired else reason + ' Please'
+                        manual = self.event('verification_prompt', prompt_kind=prompt, reason=f'{status} paste the {label} here.')
+                        if manual:
+                            read = stack.enter_context(manual)
+                            file_deadline = start + MAIL_TIMEOUT
                     next_gmail = monotonic() + (POLL_INTERVAL if monotonic() - start < MAIL_TIMEOUT else 15)
                 sleep(0.5)
         if path:
