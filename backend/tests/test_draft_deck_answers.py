@@ -23,11 +23,12 @@ DRAFT = 'I built a reporting tool.'
 
 
 @pytest.fixture
-def workspace(tmp_path, monkeypatch):
+def workspace(tmp_path, monkeypatch, checked_writing_only):
     root = tmp_path / 'deck-offline'
     store = Store(root)
     Backlog(store, SCOPE)
     seed(store, SCOPE)
+    checked_writing_only(store)
     monkeypatch.setenv('CAREER_DATA_DIR', str(root))
     job = dict(company='Example Studio', title='Engineer', url='https://job-boards.greenhouse.io/example/jobs/1',
                description='Build reporting software.')

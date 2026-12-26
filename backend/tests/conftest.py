@@ -129,3 +129,17 @@ def simulate_submit(monkeypatch):
             monkeypatch.setattr(module, 'submit_enabled', lambda: enabled)
 
     return configure
+
+
+@pytest.fixture
+def checked_writing_only():
+    """Use the citation-checked writer with unverified suggestions disabled."""
+    import json
+
+    def configure(store):
+        path = store.app_path.parent / 'apply-profile.json'
+        profile = json.loads(path.read_text())
+        profile['answer_preferences'] = {'draft_unverified': False}
+        path.write_text(json.dumps(profile))
+
+    return configure

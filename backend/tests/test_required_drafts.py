@@ -144,3 +144,21 @@ def test_credential_menus_distinguish_job_titles_from_designations(fact):
         assert value == ['None'] and answer['needs_review']
     else:
         assert value != ['None']
+
+
+def test_batch_only_receives_questions_unresolved_by_the_review_rules():
+    from career_agent.apply_deck import draft_questions
+
+    tools = question('Which tools have you used?', 'Snowflake', 'Tableau', 'None of the above', kind='multi_select')
+    story = question('Why this team?', kind='textarea').model_copy(update={'id': 'story'})
+    form = ApplicationForm(ats='greenhouse', board='sample', job_id='1', title='Analyst',
+                           apply_url='', source_url='', fields=[tools, story])
+    card = dict(job=dict(company='Example', title='Analyst'),
+                answers={field.id: Answer().model_dump() for field in form.fields})
+    facts = dict(draft_required=True, interview=INTERVIEWED, disclosures={},
+                 rule_rows=[dict(key='experience.a.bullet.1', value='Wrote SQL queries.')])
+    candidate = dict(answer_preferences={}), ApplyProfile(), facts
+    assert draft_questions(form, card, candidate) == [story]
+    complete_review(form, card, card['job'], candidate, False)
+    assert card['answers'][tools.id]['value'] == [tools.options[-1].value]
+    assert card['answers'][tools.id]['needs_review']

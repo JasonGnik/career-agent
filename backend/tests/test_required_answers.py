@@ -1,0 +1,69 @@
+from datetime import date
+
+from career_agent.ats_schema import FormField
+from career_agent.required_answers import draft_required
+
+
+def field(label, kind='text', **kwargs):
+    return FormField(id=label, name=label, label=label, type=kind, raw_type=kind, required=True, **kwargs)
+
+
+def test_drafts_one_form_for_review_with_resume_and_posting_context():
+    fields = [field('School'), field('Tools', 'multi_select', options=[
+        dict(value='1', label='SQL'), dict(value='2', label='Python')]),
+        field('Relocate?', 'single_select', options=[dict(value='0', label='Yes')]),
+        field('Why?', 'textarea'), field('GPA', 'number')]
+    calls = []
+
+    def propose(step, context):
+        calls.append(context)
+        return dict(answers=[dict(field_id=f.id, answer=text, ask='') for f, text in zip(fields, [
+            context['resume']['education.school'], 'Python\nSQL', 'Yes', 'I like building tools.', '3.5'])])
+
+    answers = draft_required(propose, fields, {'company': 'Example'}, {'location': 'Boston', 'answers': {'private': 'secret'}},
+                             {'rule_rows': [dict(key='education.school', value='Sample University')]}, date.today())
+    assert len(calls) == 1
+    assert calls[0]['job']['company'] == 'Example'
+    assert calls[0]['profile'] == {'location': 'Boston'}
+    assert [a.value for a in answers.values()] == ['Sample University', ['2', '1'], '0', 'I like building tools.', '3.5']
+    assert all(a.needs_review and a.source == 'required draft' for a in answers.values())
+
+
+def test_unsafe_invalid_and_missing_answers_prompt_the_applicant_individually():
+    fields = [field('Consent?', 'boolean', description='Biometric identity verification'),
+              field('Have clearance?', 'boolean'), field('Level', 'single_select', options=[dict(value='a', label='Basic')]),
+              field('GPA', 'number'), field('Recording'), field('Omitted'), field('Available?', 'boolean')]
+
+    def propose(step, context):
+        return dict(answers=[dict(field_id=f.id, answer=text, ask='' if text else 'Provide your recording.')
+                             for f, text in zip(fields, ['Yes', 'Yes', 'Advanced', 'abc', '', None, 'No']) if text is not None])
+
+    answers = draft_required(propose, fields, {}, {}, {}, date.today())
+    assert answers.pop('Available?').value == 'No'
+    assert all(not a.value and a.needs_review and a.reason for a in answers.values())
+    assert 'biometric' in answers['Consent?'].reason
+    assert answers['Recording'].reason == 'Provide your recording.'
+
+
+def test_clearance_requires_support_from_the_interview():
+    def propose(step, context):
+        return dict(answers=[dict(field_id='Current clearance?', answer='No', ask='')])
+
+    fields = [field('Current clearance?', 'boolean')]
+    for interview, expected in [({}, None), ({'clearance.held': 'none'}, 'No'), ({'clearance.held': 'secret'}, None)]:
+        answers = draft_required(propose, fields, {}, {}, dict(interview=interview), date.today())
+        assert answers['Current clearance?'].value == expected
+
+
+def test_greenhouse_text_fits_without_cutting_off_a_sentence():
+    first = 'I built SQL checks to catch missing package scans.'
+    long = first + ' I also worked on' + ' tracking' * 30 + '.'
+
+    def propose(step, context):
+        return dict(answers=[dict(field_id=q['id'], answer=long, ask='') for q in context['questions']])
+
+    short = field('Briefly describe your work.').model_copy(update={'raw_type': 'input_text'})
+    essay = field('Tell us about your work.', 'textarea')
+    answers = draft_required(propose, [short, essay], {}, {}, {}, date.today())
+    assert answers[short.id].value == first
+    assert answers[essay.id].value == long

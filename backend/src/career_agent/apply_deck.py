@@ -21,9 +21,11 @@ from pydantic import ValidationError
 
 from .answer_fill import factual, fill, revalidate_answers
 from .finder.preferences import CLEARANCE_REQUIRED, mandatory
-from .ats_consent import policy_read_confirmation
+from .ats_consent import biometric, policy_read_confirmation
+from .deck_writing import prohibits_writing
+from .required_answers import draft_required
 from .deck_written import ACCOMPLISHMENT, work_sample, written_drafts, writing_sample
-from .answer_rules import CATALOG, category, disclosure_fallback, rule_answer, reusable_edit
+from .answer_rules import CATALOG, biometric_review, category, disclosure_fallback, rule_answer, reusable_edit
 from .review_drafts import required_draft, review_draft, unanswered_prompt
 from .profile_projection import project_application, usable
 from .answer_sheet import fact_sheet, form_questions
@@ -667,7 +669,10 @@ def review_profile(store, scope):
     blocked = {r['key'] for r in rows if r['status'] == 'conflict'}
     facts['rule_rows'] = [r for r in rows if r['key'] not in blocked and usable(r)
                           and r['key'].startswith(('experience.', 'skills.', 'education.'))]
-    if provider := answer_provider(settings(store.app_path.parent)):
+    config = settings(store.app_path.parent)
+    facts['draft_required'] = (profile['answer_preferences'].get('draft_unverified', True)
+                               and readiness(values=config, model_key='CAREER_COVER_MODEL')['ready'])
+    if provider := answer_provider(config):
         facts['provider'] = provider
         facts['sheet'] = fact_sheet(store, scope)
     return profile, cfg, facts
@@ -753,7 +758,7 @@ def draft_attachment(field, card, candidate):
     elif re.fullmatch(r'(?:your |upload )?(?:resume|résumé|cv)', label) and 'resume' in card.get('files', {}):
         answer = Answer(value='resume', source='document', reason='Your saved resume.', needs_review=False)
     else:
-        answer = Answer(reason=f'Attach your {field.label or "document"} as a PDF.')
+        answer = Answer(reason=f'Attach a PDF for “{field.label or "Document"}”.')
     card['answers'][field.id] = answer.model_dump()
 
 
@@ -768,7 +773,7 @@ def clearance_warning(form, job):
             return 'Possible dealbreaker. This job appears to require an active security clearance.'
 
 
-def complete_review(form, card, job, candidate, applied):
+def complete_review(form, card, job, candidate, applied, *, drafting=False):
     answers = card['answers']
     apply_answer_rules(form, job, answers, candidate, applied)
     if warning := clearance_warning(form, job):
@@ -784,6 +789,9 @@ def complete_review(form, card, job, candidate, applied):
     for field in form.fields:
         answer = answers[field.id]
         source = answer['source']
+        if source != 'job_answer' and biometric(field):
+            answers[field.id] = biometric_review(field).model_dump()
+            continue
         citations = answer.get('evidence') or evidence.get(source, [])
         imported = any(row.get('source_kind') in ('resume', 'linkedin') for row in citations)
         if field.required and not answer.get('value') and field.type != 'hidden' and field.alternative_group not in filled:
@@ -797,6 +805,8 @@ def complete_review(form, card, job, candidate, applied):
             answer['needs_review'] = True
         if field.alternative_group in filled:
             continue
+        if source == 'required draft':
+            continue
         if (not answer.get('value') and field.type in CHOICE_TYPES and eligibility_question(field)
                 and source != 'job_answer' and not field.survey):
             answer['needs_review'] = True
@@ -804,7 +814,7 @@ def complete_review(form, card, job, candidate, applied):
             continue
         if answer.get('value') or source in ('job_answer', 'letter preference') or outside_applicant_section(field):
             continue
-        if field.file_upload:
+        if field.file_upload or field.type == 'file':
             draft_attachment(field, card, candidate)
             if field.alternative_group and answers[field.id]['value']:
                 filled.add(field.alternative_group)
@@ -822,7 +832,7 @@ def complete_review(form, card, job, candidate, applied):
                 filled.add(field.alternative_group)
     if form.ats != 'workday':
         resolve_follow_ups(form, answers, job=job, cfg=candidate[1] if candidate else None)
-    if candidate:
+    if candidate and not drafting:
         answers.update(written_drafts(form, job, answers, candidate))
     for field in form.fields:
         answer = answers[field.id]
@@ -1233,15 +1243,32 @@ def attachment(store, job_id, field_id, content):
     return digest
 
 
-ANSWER_DRAFT_VERSION = 6
+ANSWER_DRAFT_VERSION = 7
 
 
 def draft_questions(form, card, candidate=None):
     answers, job = card['answers'], card['job']
     version = card.get('answer_draft_version')
+    general = (candidate and candidate[2].get('draft_required') and not card.get('offline')
+               and not job.get('posting_flag'))
+    pending = set()
+    if general:
+        preview = dict(card, answers={k: dict(v) for k, v in answers.items()}, flags=[], letter_field_ids=[])
+        complete_review(form, preview, job, candidate, False, drafting=True)
+        pending = {key for group in missing(form, preview['answers']) for key in group}
     questions = []
     for index, field in enumerate(form.fields):
         answer = answers[field.id]
+        if general and field.required:
+            if (field.id in pending and not field.file_upload and field.type not in ('unsupported', 'file')
+                    and field.control_id != 'account-gate' and not outside_applicant_section(field)
+                    and answer['source'] not in ('job_answer', 'letter preference', 'required draft')
+                    and not (version == ANSWER_DRAFT_VERSION and answer['source'] == 'draft unavailable')
+                    and candidate[0]['answer_preferences'].get(CATALOG[category(field)].setting) is not False
+                    and not biometric(field) and not clean_posting(field.label + ' ' + field.description)[1]
+                    and not prohibits_writing(job.get('description') or '', [field.label, field.description])):
+                questions.append(field)
+            continue
         if version != ANSWER_DRAFT_VERSION:
             if answer['source'] in ('profile draft', 'review draft', 'draft unavailable'):
                 answer = {}
@@ -1255,7 +1282,7 @@ def draft_questions(form, card, candidate=None):
             if project_outcome_parent(form, index) not in questions:
                 continue
         questions.append(field)
-    if candidate and len(questions) == 1:
+    if candidate and not general and len(questions) == 1:
         field = questions[0]
         if field.required and ACCOMPLISHMENT.search(field.label):
             proposal = written_drafts(form, job, answers, candidate).get(field.id)
@@ -1287,7 +1314,8 @@ def answer_fact_inputs(form, card, candidate):
         answered = answered_fields(form, card, candidate)
         for field in form.fields:
             answer = card['answers'][field.id]
-            if (field.id not in answered and answer['source'] in ('', 'draft unavailable')
+            if (not (field.required and evidence.get('draft_required')) and field.id not in answered
+                    and answer['source'] in ('', 'draft unavailable')
                     and factual(field, job)):
                 targets[field.id] = field
     pending = []
@@ -1423,6 +1451,11 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
                               result_type='answer_draft', summary='Drafted application answers for review') as call:
                 proposals = {}
                 citations = []
+                if candidate and candidate[2].get('draft_required'):
+                    required = [f for f in questions if f.required]
+                    if required:
+                        proposals = draft_required(call, required, job, candidate[0], candidate[2], chicago_today())
+                        questions = [f for f in questions if not f.required]
                 if questions and (not fingerprint or readiness(model_key='CAREER_COVER_MODEL')['ready']):
                     _, drafts, citations, _ = write_materials(
                         call, job, profile_summary(store, scope, interview_examples=True)['facts'], questions,
@@ -1448,7 +1481,8 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
             proposals, citations = {}, []
             unavailable = Answer(source='draft unavailable', reason=DRAFT_ERROR)
         for index, field in enumerate(form.fields):
-            if field.id in proposals and (parent := project_outcome_parent(form, index)):
+            if (field.id in proposals and proposals[field.id].source == 'model draft'
+                    and (parent := project_outcome_parent(form, index))):
                 outcome_facts = {fact['id'] for fact in proposals[field.id].evidence}
                 project = proposals.get(parent.id)
                 if not project or not outcome_facts.intersection(fact['id'] for fact in project.evidence):

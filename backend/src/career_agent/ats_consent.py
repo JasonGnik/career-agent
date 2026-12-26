@@ -51,6 +51,11 @@ _PERSONAL_DECISION = re.compile(
 )
 
 
+def biometric(field: FormField) -> bool:
+    text = _field_text(field) + ' ' + _plain(field.name + ' ' + field.id)
+    return bool(re.search(r'bio ?metric|fac(?:e|ial) (?:scan|recognition|verification)|fingerprint|voiceprint', text))
+
+
 def human_only(field: FormField) -> bool:
     """Check the entire control before consulting any saved answer or model."""
     label = _plain(field.label)
