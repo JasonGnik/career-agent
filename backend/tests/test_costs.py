@@ -124,3 +124,69 @@ def test_all_time_counts_distinct_milestones_and_scopes_legacy_records(client):
     assert historical['submitted'] == historical['interviews'] == 2
     today = client.get('/costs?period=day').json()
     assert today['submitted'] == 1 and today['interviews'] == 2
+
+
+def test_invalid_paid_answers_still_count_tokens(client, monkeypatch):
+    from career_agent import answer_fill
+
+    def invalid(*args, **kwargs):
+        raise answer_fill.InvalidAnswers(dict(input_tokens=11, output_tokens=3))
+
+    provider = ('meta', 'medium')
+    monkeypatch.setattr(answer_fill, 'settings', lambda _: dict(
+        CAREER_TOTAL_CAP_USD=5, CAREER_RUN_CAP_USD=1, META_MODEL_API_KEY=''))
+    monkeypatch.setattr(answer_fill, 'answer_provider', lambda _: provider)
+    monkeypatch.setattr(answer_fill, 'request_answers', invalid)
+    with pytest.raises(answer_fill.InvalidAnswers):
+        answer_fill.fill(client.app.state.store, SCOPE, 'run', provider, [], [], {}, date.today())
+    row, = client.get('/costs').json()['rows']
+    assert row['calls'] == 1 and row['settled_usd'] > 0
+    assert (row['input_tokens'], row['output_tokens']) == (11, 3)
+
+
+def test_overlapping_answer_usage_matches_charge(client):
+    from career_agent.costs import calls
+
+    store = client.app.state.store
+    charges = [store.reserve(SCOPE, 'run', 1, 5, 5) for _ in range(2)]
+    for charge, amount in zip(charges, [.1, .2]):
+        store.event(SCOPE, 'run', 'request_started', dict(charge_id=charge, tool='fill_answers'))
+        store.settle(SCOPE, charge, amount)
+    for charge, tokens in zip(charges, [11, 22]):
+        store.event(SCOPE, 'run', 'answer_usage', dict(charge_id=charge, provider='meta',
+                                                      usage=dict(input_tokens=tokens)))
+    with store.db() as db:
+        result = {amount: meta.get('input_tokens') for _, _, amount, meta in calls(db, SCOPE, '', 'z')}
+    assert result == {.1: 11, .2: 22}
+
+
+def test_answer_settlement_is_atomic_and_idempotent(client):
+    import sqlite3
+
+    store = client.app.state.store
+    charge = store.reserve(SCOPE, 'run', 1, 5, 5)
+    usage = dict(provider='meta', usage=dict(input_tokens=11))
+    with store.db() as db:
+        db.execute("""CREATE TRIGGER interrupt BEFORE INSERT ON events
+                      BEGIN SELECT RAISE(ABORT, 'interrupted'); END""")
+    with pytest.raises(sqlite3.IntegrityError):
+        store.settle(SCOPE, charge, .1, answer_usage=usage)
+    assert store.usage(SCOPE) == {'held': 1, 'actual': 0}
+    with store.db() as db:
+        db.execute('DROP TRIGGER interrupt')
+    for _ in range(2):
+        store.settle(SCOPE, charge, .1, answer_usage=usage)
+    event, = store.events(SCOPE, 'run')
+    assert event['payload'] == dict(usage, charge_id=charge)
+
+
+@pytest.mark.parametrize('count', [1, 2])
+def test_legacy_answer_usage_requires_unambiguous_charge(client, count):
+    store = client.app.state.store
+    for _ in range(count):
+        charge = store.reserve(SCOPE, 'run', 1, 5, 5)
+        store.event(SCOPE, 'run', 'request_started', dict(charge_id=charge, tool='fill_answers'))
+        store.settle(SCOPE, charge, .1)
+    store.event(SCOPE, 'run', 'answer_usage', dict(provider='meta', usage=dict(input_tokens=11)))
+    rows = client.get('/costs').json()['rows']
+    assert sum(row['input_tokens'] or 0 for row in rows) == (11 if count == 1 else 0)
