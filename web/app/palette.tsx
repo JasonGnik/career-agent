@@ -12,6 +12,7 @@ type Command = { name: string; run: () => void };
 export function Palette({ routes }: { routes: Record<string, string> }) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
+  const [visible, setVisible] = useState(false);
   const [help, setHelp] = useState(false);
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
@@ -26,6 +27,7 @@ export function Palette({ routes }: { routes: Record<string, string> }) {
     setActions(Array.from(buttons).filter(button => button.checkVisibility()).map(button => ({
       name: button.dataset.command!, run: () => button.click(),
     })));
+    setVisible(true);
     dialog.current?.showModal();
     requestAnimationFrame(() => dialog.current?.querySelector<HTMLElement>(showHelp ? 'button' : 'input')?.focus());
   }
@@ -55,9 +57,9 @@ export function Palette({ routes }: { routes: Record<string, string> }) {
     <button className="command-trigger" aria-label="Commands" aria-keyshortcuts="Meta+k Control+k" onClick={() => open(false)}>
       <Search size={16}/><kbd>⌘K</kbd>
     </button>
-    <dialog className="palette" ref={dialog} aria-label={help ? 'Keyboard shortcuts' : 'Commands'}
+    <dialog className="palette" ref={dialog} onClose={() => setVisible(false)} aria-label={help ? 'Keyboard shortcuts' : 'Commands'}
       onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
-      <div>
+      {visible && <div>
         <header>
           {help ? <h2>Keyboard shortcuts</h2> :
             <input type="text" aria-label="Search commands" placeholder="Search commands or go to…"
@@ -81,7 +83,7 @@ export function Palette({ routes }: { routes: Record<string, string> }) {
               aria-selected={i === index} onClick={() => choose(item)}>{item.name}</button>)}
           </div>}
         {!help && !matches.length && <p role="status">No matching commands</p>}
-      </div>
+      </div>}
     </dialog>
   </>;
 }
