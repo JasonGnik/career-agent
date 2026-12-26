@@ -265,3 +265,17 @@ def test_owned_listbox_reads_closed_label(employer, tmp_path):
     result = deck_browser.fill_approved(form, draft, {}, {}, 'Test', tmp_path / 'page.png')
     assert result['status'] == 'dry_run_filled', result
     assert result['readback'][0]['value'] == 'Night'
+
+
+def test_approved_single_checkbox_is_verified_by_checked_state(employer, tmp_path):
+    employer['html'] = """<form id=application>
+        <label>I acknowledge<input type=checkbox required></label>
+        <button>Submit application</button>
+    </form>"""
+    form = read_deck_form(parse_deck_posting(URL))
+    key = form.fields[0].id
+    draft = Draft(answers={key: dict(value='Yes')}, **coverage(form.fields, {key}))
+    result = deck_browser.fill_approved(form, draft, {}, {}, 'Test', tmp_path / 'page.png')
+    assert result['status'] == 'dry_run_filled', result
+    assert result['readback'][0]['status'] == 'filled'
+    assert not result['submit_clicked']

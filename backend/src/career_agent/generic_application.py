@@ -198,8 +198,7 @@ def _answer(draft, key, raw_id):
 
 
 def _readback(form, draft, walked, hashes):
-    from .ats_filler import equivalent
-    from .generic_walk import card_id
+    from .generic_walk import card_id, matches_answer
 
     rows = []
     namespaced = any(':' in field.id for field in form.fields)
@@ -214,7 +213,7 @@ def _readback(form, draft, walked, hashes):
                 if field.file_upload:
                     good = bool(row.get('sha256') and row['sha256'] == hashes.get(answer.value))
                 else:
-                    good = equivalent(field, row.get('raw_value'), answer.value)
+                    good = matches_answer(field, row.get('raw_value'), answer.value)
             rows.append(dict(id=key, label=row['label'], value=row.get('raw_value'),
                              sha256=row.get('sha256'), status='filled' if good else 'unverified'))
     return rows

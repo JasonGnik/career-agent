@@ -150,10 +150,18 @@ def _bindings(visible, complete):
     return result
 
 
+def matches_answer(field, observed, answer):
+    from .ats_filler import equivalent
+
+    if field.type == 'boolean' and field.raw_type == 'checkbox':
+        return isinstance(observed, list) and (len(observed), answer) in ((1, 'Yes'), (0, 'No'))
+    return equivalent(field, observed, answer)
+
+
 def walk(page, posting, profile, files, job, rows=(), *, today=None, model=None,
          approved=None, expected=None, collect=False, interview=None):
     """Fill each page and advance until review. Submission stays blocked."""
-    from .ats_filler import equivalent, fill_fields, readback
+    from .ats_filler import fill_fields, readback
 
     skill = load_skill(posting.ats)
     pages, collected, proposals = [], [], {}
@@ -240,7 +248,7 @@ def walk(page, posting, profile, files, job, rows=(), *, today=None, model=None,
         values = {row['id']: row['raw_value'] for row in observed}
         for field in fields:
             value = known[field.id].value
-            if value and not field.file_upload and not equivalent(field, values.get(field.id), value):
+            if value and not field.file_upload and not matches_answer(field, values.get(field.id), value):
                 return done('needs_manual', f'Could not verify {field.label}. Open the posting to check it.', text)
         if _visible_invalid(frame):
             return done('needs_manual', 'The employer flagged an answer.', text)
