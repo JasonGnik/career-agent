@@ -1,5 +1,5 @@
 """Failure-derived offline planner tests. Never open a browser or call a provider."""
-from career_agent.planner import decide, progress, fresh_candidates
+from career_agent.planner import decide, fresh_candidates
 from career_agent.journeys import create, run, SCOPE
 from test_workflow_batch import setup
 
