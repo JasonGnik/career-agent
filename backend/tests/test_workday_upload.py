@@ -30,3 +30,44 @@ def test_shared_resume_and_optional_letter_slot_keeps_its_identity_after_upload(
         assert by_id['resumeUpload']['label'] == 'Resume/CV'
         assert by_id['coverLetterUpload']['label'] == 'Cover letter'
         browser.close()
+
+
+def test_checkbox_distinguishes_no_from_missing():
+    from career_agent.ats_schema import FormField
+    from career_agent.workday_fields import observed
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.set_content('<input type=checkbox><input type=file><p>Successfully uploaded</p>')
+        checkbox = page.locator('[type=checkbox]')
+        field = FormField(**page.evaluate(SCAN)[0])
+        assert observed(checkbox, field) == 'No'
+        checkbox.check()
+        assert observed(checkbox, field) == 'Yes'
+        checkbox.evaluate('e=>e.remove()')
+        assert observed(checkbox, field) is None
+        browser.close()
+
+
+def test_local_selection_is_not_upload_confirmation(tmp_path):
+    import hashlib
+
+    from career_agent.ats_drafting import Answer
+    from career_agent.ats_schema import FormField
+    from career_agent.workday_fields import observed, write_control
+
+    path = tmp_path / 'resume.pdf'
+    path.write_bytes(b'pdf')
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.set_content("""<section><h3>Resume/CV</h3><input type=file></section>
+            <p>Successfully uploaded</p>""")
+        upload = page.locator('input')
+        field = FormField(**page.evaluate(SCAN)[0])
+        with pytest.raises(ValueError, match='confirm'):
+            write_control(upload, field, Answer(value='resume'), {'resume': path},
+                          {'resume': hashlib.sha256(b'pdf').hexdigest()}, originals=False)
+        assert not observed(upload, field)
+        browser.close()
