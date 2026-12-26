@@ -447,7 +447,9 @@ def applicant_detail(field, question, profile, today, company):
         return
     disclosure_form = field.survey and re.search(r'self.identification|veteran|disability', section)
     if disclosure_form and question == 'date':
-        return Answer(value=today.isoformat(), source='review draft', reason='Used today’s date for the disclosure.')
+        pattern = {'mm/dd/yyyy': '%m/%d/%Y', 'dd/mm/yyyy': '%d/%m/%Y'}.get(normalize(field.placeholder))
+        value = today.strftime(pattern) if field.type == 'text' and pattern else today.isoformat()
+        return Answer(value=value, source='review draft', reason='Used today’s date for the disclosure.')
     first, last = profile.get('first_name'), profile.get('last_name')
     if first and last and (disclosure_form and question == 'name' or re.fullmatch(
             r'(?:what is your |your )?(?:legal first and last|full legal|legal full) name', question)):
