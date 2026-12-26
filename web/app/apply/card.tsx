@@ -256,7 +256,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     function key(e:KeyboardEvent) {
       const target = e.target;
       const bounds = article.current?.getBoundingClientRect();
-      if (e.repeat || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || e.isComposing || factBusy ||
+      if (article.current?.closest('[inert]') || e.repeat || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || e.isComposing || factBusy ||
           document.querySelector('dialog[open]') ||
           (target instanceof HTMLElement && target.closest('input,textarea,select,[contenteditable=true]'))) return;
       if (e.key === 'Escape') {
