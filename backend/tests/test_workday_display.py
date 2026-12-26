@@ -14,7 +14,8 @@ from career_agent.workday_offline import URL, local_wizard
 
 @pytest.mark.parametrize('hidden', [True, False])
 @pytest.mark.timeout(30)
-def test_workday_captcha_without_desktop(tmp_path, monkeypatch, hidden):
+def test_workday_captcha_without_desktop(tmp_path_factory, monkeypatch, hidden):
+    tmp_path = tmp_path_factory.mktemp("xvfb")  # Keep Chromium socket paths under the Unix limit.
     if hidden and not shutil.which('xvfb-run'):
         pytest.skip('Needs xvfb-run')
     scope = 'local-candidate'
