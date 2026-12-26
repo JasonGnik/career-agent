@@ -19,6 +19,7 @@ dependencies = [
     "phonenumberslite>=9,<10",
     "jsonschema>=4.23,<5",
     "tzdata>=2026.6",
+    "cryptography>=44,<51",
 ]
 
 [dependency-groups]

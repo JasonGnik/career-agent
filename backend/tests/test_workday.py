@@ -617,18 +617,19 @@ def test_workday_account_reads_utf8(tmp_path):
 
 
 def test_unique_secrets_and_redacted_exception(tmp_path):
+    digests = set()
+
     class BrokenControl:
         def get_attribute(self, _):
             return 'password'
         def fill(self, value):
+            digests.add(hashlib.sha256(value.encode()).digest())
             raise RuntimeError(value)
     for host in (HOST, 'example2.wd5.myworkdayjobs.com'):
         account = WorkdayAccount(tmp_path, host, 'fixture@example.invalid')
         with pytest.raises(ValueError, match='^Workday password control unavailable.$'):
             account.fill_password([BrokenControl()], creating=True)
-    records = json.loads(account.path.read_text()).values()
-    unique = len({v['password'] for v in records}) == 2
-    assert unique
+    assert len(digests) == 2
 
 
 def test_captcha_pauses_same_run_and_preserves_email_step(store, monkeypatch):

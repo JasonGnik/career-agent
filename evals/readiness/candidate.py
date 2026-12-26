@@ -16,12 +16,13 @@ from career_agent.workday_accounts import WorkdayAccount
 @contextmanager
 def account_for(vault: Path, posting, email):
     """Serialize account creation and reserve the password before sending the registration."""
-    if posting.ats == 'icims':
-        yield None
-        return
     vault = vault.resolve()
     host = posting.host
     ledger = vault / 'ledger.jsonl'
+    if not ledger.exists():
+        with account_gate.local_account(vault, posting, email) as account:
+            yield account
+        return
     with (vault / 'lock').open('a') as lock:
         def lookup():
             entries = [json.loads(line) for line in ledger.read_text().splitlines() if line.strip()]

@@ -21,6 +21,7 @@ dom = Path(__file__).with_name('dom.js').read_text()
 configure(data, Path(os.environ['READINESS_BUDGET']))
 
 from career_agent import apply_deck as deck, deck_browser, deck_workday
+from career_agent.workday_accounts import WorkdayAccount
 from pipeline import prepare
 
 
@@ -93,34 +94,32 @@ def visit(url=None):
             capture(page)
 
 
-def reuse_account(host):
-    ledger = os.environ.get('READINESS_ACCOUNTS')
-    if not ledger:
-        return
-    vault = Path(ledger)
-    with (vault / 'lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_SH)
-        entries = map(json.loads, (vault / 'ledger.jsonl').read_text().splitlines())
-        account = next((d for d in entries if d['site'] == host), None)
-        if not account:
-            return
-        source = Path(account['password_file']).resolve()
-        if not source.is_relative_to(vault.resolve()):
-            raise ValueError('Account outside vault')
-        record = json.loads(source.read_text())[host]
-        if record['status'] != 'signed_in' or record['email'] != account['email']:
-            return
-        target = data / 'private' / 'workday-accounts.json'
-        target.parent.mkdir(exist_ok=True)
-        target.write_text(json.dumps({host: record}))
+def reuse_account(root, host, email):
+    directory = os.environ.get('READINESS_ACCOUNTS')
+    if not directory:
+        return WorkdayAccount(root, host, email)
+    vault = Path(directory).resolve()
+    account = WorkdayAccount(vault, host, email)
+    ledger = vault / 'ledger.jsonl'
+    if ledger.exists():
+        with (vault / 'lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            entries = map(json.loads, ledger.read_text().splitlines())
+            record = next((d for d in entries if d['site'] == host), None)
+            if record:
+                source = Path(record['password_file']).resolve()
+                if not source.is_relative_to(vault) or record['email'] != email:
+                    raise ValueError('Account outside vault or email mismatch')
+                account.path = source
+    if account.status() == 'signed_in':
         log({'event': 'existing_account'})
+    return account
 
 
 def wizard(card, form):
     store = deck.Store(data)
     with store.db() as db:
         [(scope,)] = db.execute("SELECT DISTINCT scope FROM records WHERE kind='apply_card'").fetchall()
-    reuse_account(urlsplit(form.apply_url).hostname)
     create = Browser.new_context
     fill_step = deck_workday.fill_step
     steps = []
@@ -155,7 +154,8 @@ def wizard(card, form):
     tenant_lock = Path(os.environ['READINESS_BUDGET']) / (host + '.lock')
     with tenant_lock.open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        with patch.object(Browser, 'new_context', context), patch.object(deck_workday, 'fill_step', step):
+        with (patch.object(Browser, 'new_context', context), patch.object(deck_workday, 'fill_step', step),
+              patch.object(deck_workday, 'WorkdayAccount', reuse_account)):
             result = deck_workday.fill_workday(store, scope, card, form, folder / 'product.png', event, gap)
     result.pop('workday_draft_id', None)
     return result

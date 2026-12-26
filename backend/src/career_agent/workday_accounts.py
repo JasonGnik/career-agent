@@ -1,5 +1,5 @@
 """Tenant-bound candidate credentials. Only masked browser controls receive the secret."""
-from .file_io import lock_exclusive, private_fd
+import hashlib
 import json
 import os
 import secrets
@@ -8,56 +8,97 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from cryptography.fernet import Fernet, InvalidToken
+
+from .file_io import lock_exclusive, private_fd
 from .store import now
+
+
+def private_folder(folder):
+    folder.mkdir(mode=0o700, exist_ok=True)
+    if folder.is_symlink() or folder.is_junction():
+        raise ValueError('Candidate account vault directory is unavailable.')
+    folder.chmod(0o700)
+    return folder
+
+
+def replace_private(path, payload):
+    with NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+        try:
+            temp.write(payload)
+            temp.flush()
+            os.fsync(temp.fileno())
+            temp.close()
+            os.replace(temp.name, path)
+        finally:
+            Path(temp.name).unlink(missing_ok=True)
 
 
 class WorkdayAccount:
     def __init__(self, root: Path, host: str, email: str):
         if not email:
             raise ValueError('Workday sign-in needs a profile email.')
-        self.host = host
+        self.host = host.lower()
         self.email = email
-        folder = root / 'private'
-        folder.mkdir(mode=0o700, exist_ok=True)
-        if folder.is_symlink():
-            raise ValueError('Workday private directory is unavailable.')
-        folder.chmod(0o700)
-        self.path = folder / 'workday-accounts.json'
+        self.path = private_folder(root / 'private') / 'workday-accounts.json'
+        self.key = root / '.secrets' / 'candidate-accounts.key'
 
     @contextmanager
     def signing_in(self):
         # Concurrent applications at one employer share the same candidate account.
-        path = self.path.parent / (self.host + '.signin.lock')
+        tenant = hashlib.sha256(self.host.encode()).hexdigest()
+        path = self.path.parent / (tenant + '.signin.lock')
         fd = private_fd(path, os.O_RDWR | os.O_CREAT)
         with os.fdopen(fd, 'r+', encoding='utf-8') as lock:
             lock_exclusive(lock)
             yield
 
+    def _cipher(self, *, create=False):
+        private_folder(self.key.parent)
+        try:
+            with os.fdopen(private_fd(self.key), 'rb') as key:
+                return Fernet(key.read())
+        except FileNotFoundError:
+            if not create:
+                raise
+            key = Fernet.generate_key()
+            replace_private(self.key, key)
+            return Fernet(key)
+
+    def _load(self):
+        try:
+            with os.fdopen(private_fd(self.path), 'rb') as vault:
+                raw = vault.read()
+        except FileNotFoundError:
+            return {}
+        try:
+            payload = json.loads(raw)
+            if isinstance(payload, dict) and 'version' not in payload:
+                # Upgrade the previous plaintext host map in place under the same file lock.
+                if not payload or not all(isinstance(row, dict) and 'email' in row and 'status' in row
+                                          for row in payload.values()):
+                    raise ValueError
+                self._save(payload)
+                return payload
+            if not isinstance(payload, dict) or payload.get('version') != 1 or not isinstance(payload.get('token'), str):
+                raise ValueError
+            return json.loads(self._cipher().decrypt(payload['token']))
+        except (InvalidToken, OSError, ValueError):
+            raise ValueError('Cannot open the candidate account vault. Restore the vault and its original key.') from None
+
     @contextmanager
     def _locked(self):
-        path = self.path
-        fd = private_fd(path.with_suffix('.lock'), os.O_RDWR | os.O_CREAT)
+        fd = private_fd(self.path.with_suffix('.lock'), os.O_RDWR | os.O_CREAT)
         with os.fdopen(fd, 'r+', encoding='utf-8') as lock:
             lock_exclusive(lock)
-            try:
-                with os.fdopen(private_fd(path), encoding='utf-8') as vault:
-                    accounts = json.load(vault)
-            except FileNotFoundError:
-                accounts = {}
+            accounts = self._load()
             if self.host in accounts and accounts[self.host]['email'].casefold() != self.email.casefold():
-                raise ValueError('Workday tenant account belongs to a different profile email.')
+                raise ValueError('Candidate account belongs to a different profile email.')
             yield accounts
 
     def _save(self, accounts):
-        with NamedTemporaryFile(mode='w', dir=self.path.parent, delete=False, encoding='utf-8') as temp:
-            try:
-                json.dump(accounts, temp)
-                temp.flush()
-                os.fsync(temp.fileno())
-                temp.close()
-                os.replace(temp.name, self.path)
-            finally:
-                Path(temp.name).unlink(missing_ok=True)
+        token = self._cipher(create=True).encrypt(json.dumps(accounts).encode())
+        replace_private(self.path, json.dumps(dict(version=1, token=token.decode())).encode())
 
     def status(self):
         with self._locked() as accounts:
