@@ -310,7 +310,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     {employerDraft && <p className="review-note">Yes opens the employer site and may create a candidate account or save a draft. You review the application before submission.</p>}
     {publicWorkday && !employerDraft && <p className="review-note">{requiresLive ? 'This Workday form requires a live application.' : 'Workday questions open after Yes'}</p>}
     <div className="dossier-body">
-      <div aria-hidden={!!panel} inert={!!panel}>
+      <div className="job-overview">
         <Dossier job={card.job}/>
       </div>
       {panel && <div className="dossier-panel" key={panel}>
@@ -318,7 +318,6 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
           <Button autoFocus disabled={factBusy} onClick={() => {toggle(panel); article.current?.focus();}}>
             ← Back to job <kbd>Esc</kbd>
           </Button>
-          {panel !== 'posting' && card.cost_usd != null && <span>Job cost ${card.cost_usd.toFixed(4)}</span>}
           <span className={panel === 'review' ? 'missing-facts' : undefined}>{panel === 'answers' ? 'Application answers' :
             panel === 'review' ? `Needs review · ${reviewCount}` : 'Job posting'}</span>
         </header>
@@ -390,17 +389,17 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
       </div>}
     </div>
     <div className="dossier-util">
-      <Button aria-pressed={panel === 'answers'} onClick={() => toggle('answers')}>
+      <Button data-command="Application answers" aria-pressed={panel === 'answers'} onClick={() => toggle('answers')}>
         Application answers <kbd aria-hidden="true">A</kbd>
       </Button>
-      <Button className={reviewCount ? 'missing-facts' : undefined} aria-pressed={panel === 'review'}
+      <Button className={reviewCount ? 'missing-facts' : undefined} data-command="Needs review" aria-pressed={panel === 'review'}
         disabled={!reviewCount && panel !== 'review'} onClick={() => toggle('review')}>
         Needs review · {reviewCount} <kbd aria-hidden="true">M</kbd>
       </Button>
-      <Button aria-pressed={panel === 'posting'} onClick={() => toggle('posting')}>Job posting <kbd aria-hidden="true">J</kbd></Button>
-      {recruiterControls({id: 'finder-' + card.finder_id, job: card.job})}
+      <Button data-command="Job posting" aria-pressed={panel === 'posting'} onClick={() => toggle('posting')}>Job posting <kbd aria-hidden="true">J</kbd></Button>
     </div>
     <footer className="graphite-decision">
+      {recruiterControls({id: 'finder-' + card.finder_id, job: card.job})}
       {error && <p role="alert">{error}</p>}
       <div className="graphite-buttons">
         <Button disabled={busy} aria-expanded={skipping}

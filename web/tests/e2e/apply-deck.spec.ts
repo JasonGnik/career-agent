@@ -545,7 +545,9 @@ test('a prepared Greenhouse card shows every review question and the decision in
   const cardBox = await page.locator('.graphite-card').boundingBox();
   const footer = await page.locator('.graphite-decision').boundingBox();
   expect(footer!.y + footer!.height).toBeLessThanOrEqual(page.viewportSize()!.height);
-  expect(cardBox!.width).toBe(760);
+  expect(cardBox!.width).toBe(1200);
+  const heading = await page.locator(".dossier-heading").boundingBox();
+  expect((await proposal.boundingBox())!.x).toBeGreaterThanOrEqual(heading!.x + heading!.width);
   expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(900);
 });
 
