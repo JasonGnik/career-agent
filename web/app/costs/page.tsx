@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { api } from '../api';
+import { LoadState } from '../load-state';
 import { CommandBar } from '../shell';
 import { DailyCap, dollars } from './budget';
 import './costs.css';
@@ -24,8 +25,8 @@ type Usage = {
   pending: number;
 };
 
-type Report = {start: string; end: string; submitted: number; rows: Usage[]};
-type Period = 'day' | 'week';
+type Report = {start: string; end: string; today: string; submitted: number; interviews: number; rows: Usage[]};
+type Period = 'all' | 'day' | 'week';
 
 const count = (n: number) => n.toLocaleString('en-US');
 const providers: Record<string, string> = {
@@ -70,15 +71,17 @@ function totals(rows: Usage[]) {
 
 function Summary({report}: {report: Report}) {
   const t = totals(report.rows);
+  const settled = t.usd ?? (t.subscriptions === t.calls ? 0 : null);
+  const per = (n: number) => n && settled !== null ? dollars(settled / n) : '—';
   const codex = totals(report.rows.filter(row => row.provider === 'codex'));
   return <>
     <dl className="cost-summary">
-      <div><dt>Settled API cost</dt><dd>{t.usd === null ? '—' : dollars(t.usd)}</dd>
+      <div><dt>Settled API cost</dt><dd>{settled === null ? '—' : dollars(settled)}</dd>
         <dd>{t.pending ? `${count(t.pending)} pending` : 'No pending charges'}</dd></div>
-      <div><dt>Per submission</dt><dd>{report.submitted && t.usd !== null ? dollars(t.usd / report.submitted) : '—'}</dd>
-        <dd>{count(report.submitted)} submitted</dd></div>
+      <div><dt>Per application</dt><dd>{per(report.submitted)}</dd><dd>{count(report.submitted)} submitted</dd></div>
+      <div><dt>Per interview</dt><dd>{per(report.interviews)}</dd>
+        <dd>{count(report.interviews)} {report.interviews === 1 ? 'interview' : 'interviews'}</dd></div>
       <div><dt>Model calls</dt><dd>{count(t.calls)}</dd><dd>{count(t.subscriptions)} on subscription</dd></div>
-      <div><dt>Tokens</dt><dd>{t.tokens}</dd><dd>{t.input} in · {t.output} out</dd></div>
     </dl>
     {codex.calls > 0 && <section className="cost-codex" aria-label="Codex usage in this app">
       <div><h2>Codex in this app</h2><small>Subscription · Plan share unavailable</small></div>
@@ -86,8 +89,8 @@ function Summary({report}: {report: Report}) {
       <div>{codex.input} input<small>{codex.cached} cached</small></div>
       <div>{codex.output} output<small>{codex.reasoning} reasoning</small></div>
     </section>}
-    <p className="cost-note">API settlements use recorded usage and configured rates. Per submission divides settled API cost by submissions in this period.
-      {' '}A + marks partial counts. A dash means unavailable.</p>
+    <p className="cost-note">Averages divide settled API costs by applications sent or first interviews in this period. Subscription fees are excluded.</p>
+    {t.calls > 0 && <p className="cost-note">{t.tokens} tokens · {t.input} in · {t.output} out. A + marks partial counts. A dash means unavailable.</p>}
   </>;
 }
 
@@ -158,7 +161,7 @@ function Breakdown({report}: {report?: Report}) {
 }
 
 export default function CostsPage() {
-  const [period, select] = useState<Period>('day');
+  const [period, select] = useState<Period>('all');
   const [date, choose] = useState('');
   const [report, setReport] = useState<Report>();
   const [error, setError] = useState('');
@@ -175,7 +178,7 @@ export default function CostsPage() {
         const result = await api<Report>(`/costs?period=${period}${date ? '&date=' + date : ''}`, {signal});
         if (signal.aborted) return;
         setReport(result);
-        timer = setTimeout(load, 15_000);
+        if (period === 'day' && (!date || result.start === result.today)) timer = setTimeout(load, 15_000);
       } catch (cause) {
         if (!signal.aborted) setError(cause instanceof Error ? cause.message : 'Couldn’t load model usage.');
       }
@@ -195,24 +198,25 @@ export default function CostsPage() {
     <CommandBar current="Costs" />
     <main className="costs" id="main-content">
       <div className="cost-header">
-        <h1>Cost monitor</h1>
+        <h1>Costs</h1>
         <div className="cost-controls">
           <div role="group" aria-label="Period">
+            <button aria-pressed={period === 'all'} onClick={() => {select('all'); choose('');}}>All time</button>
             <button aria-pressed={period === 'day'} onClick={() => select('day')}>Day</button>
             <button aria-pressed={period === 'week'} onClick={() => select('week')}>Week</button>
           </div>
-          <div role="group" aria-label="Date">
+          {period !== 'all' && <><div role="group" aria-label="Date">
             <button aria-label={`Previous ${period}`} disabled={!report} onClick={() => step(-1)}><ChevronLeft size={16} /></button>
             <input type="date" aria-label="Report date" value={date || report?.start || ''} onChange={e => choose(e.target.value)} />
             <button aria-label={`Next ${period}`} disabled={!report} onClick={() => step(1)}><ChevronRight size={16} /></button>
           </div>
-          <button onClick={() => choose('')}>Today</button>
+          <button onClick={() => choose('')}>Today</button></>}
         </div>
       </div>
       {report && period === 'week' && <p className="cost-week">{report.start} through {report.end}</p>}
-      {error ? <p role="alert">{error} <button onClick={() => refresh(v => v + 1)}>Try again</button></p> :
-        report ? <Summary report={report} /> : <p role="status">Loading model usage…</p>}
-      <DailyCap />
+      {error || !report ? <LoadState subject="costs" error={error} retry={() => refresh(v => v + 1)} />
+        : <Summary report={report} />}
+      <DailyCap reportFailed={!!error} />
       {!error && <Breakdown report={report} />}
     </main>
   </>;

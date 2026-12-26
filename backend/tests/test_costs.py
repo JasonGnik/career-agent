@@ -110,3 +110,17 @@ def test_zero_cap_stops_cli_before_login_and_resets_daily(client, monkeypatch):
     with store.db() as db:
         db.execute('UPDATE charges SET created_at=?', (midnight(date.today() - timedelta(days=1)),))
     assert not client.get('/costs/budget').json()['paused']
+
+
+def test_all_time_counts_distinct_milestones_and_scopes_legacy_records(client):
+    store = client.app.state.store
+    prior = (date.today() - timedelta(days=2)).isoformat() + 'T12:00:00+00:00'
+    events = [dict(status='submitted', occurred_at=prior), dict(status='interview', occurred_at=now())]
+    store.put(SCOPE, 'application', 'one', dict(status='offer', events=events + events))
+    store.put(SCOPE, 'application', 'legacy', dict(status='interview'))
+    store.put(SCOPE, 'application', 'practice', dict(status='dry_run_filled'))
+    store.put('other', 'application', 'private', dict(status='interview'))
+    historical = client.get('/costs?period=all').json()
+    assert historical['submitted'] == historical['interviews'] == 2
+    today = client.get('/costs?period=day').json()
+    assert today['submitted'] == 1 and today['interviews'] == 2
