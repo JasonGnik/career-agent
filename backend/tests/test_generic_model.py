@@ -53,14 +53,15 @@ def test_codex_drafts_only_leftovers_reuses_current_evidence_and_never_charges(m
     monkeypatch.setattr(codex_provider.CodexProvider, 'login', lambda *a, **kw: True)
     calls = []
 
-    def invoke(self, prompt, schema, options):
+    def invoke(self, prompt, schema, options, stage):
+        assert stage == "application_answer_judgment"
         payload = json.loads(json.loads(prompt.split('\n', 1)[1])['messages'][0]['content'])
         calls.append(payload['questions'])
         editor, unknown = payload['questions']
         fact, = payload['facts']
         answers = [dict(field_id=editor['id'], answer=fact['value']['answer'], fact_ids=[fact['id']], derived=False),
                    dict(field_id=unknown['id'], answer='Unsupported', fact_ids=[fact['id']], derived=False)]
-        return dict(tool='fill_answers', content=json.dumps(dict(answers=answers))), dict(input_tokens=40, output_tokens=8)
+        return dict(tool='fill_answers', content=json.dumps(dict(answers=answers))), dict(input_tokens=40, output_tokens=8), self.model
 
     monkeypatch.setattr(codex_provider.CodexProvider, 'invoke', invoke)
     email = FIELD.model_copy(update=dict(id='email', label='Email'))
@@ -90,7 +91,7 @@ def test_codex_drafts_only_leftovers_reuses_current_evidence_and_never_charges(m
         assert cached.source == 'model cache' and cached.needs_review and cached.value == editor
     assert [[q['id'] for q in questions] for questions in calls] == [[FIELD.id, 'extra']] * 2
     usage = [e['payload'] for e in store.events('local', 'run') if e['kind'] == 'usage']
-    assert len(usage) == 2 and all(u['estimated_usd'] == 0 and u['provider'] == 'codex' for u in usage)
+    assert len(usage) == 2 and all(u['billing'] == 'chatgpt_subscription' and u['provider'] == 'codex' for u in usage)
     with store.db() as db:
         assert db.execute('SELECT count(*) FROM charges').fetchone()[0] == 0
     monkeypatch.setenv('CAREER_ALLOW_LIVE', '0')
