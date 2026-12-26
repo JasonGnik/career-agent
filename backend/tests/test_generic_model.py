@@ -42,6 +42,8 @@ def test_field_signature_changes_when_the_options_change():
 
 def test_codex_drafts_only_leftovers_reuses_current_evidence_and_never_charges(monkeypatch, tmp_path):
     import json
+    from pathlib import Path
+    from subprocess import CompletedProcess
     from career_agent import codex_provider
     from career_agent.deck_answers import label_key
     from career_agent.generic_model import live_model
@@ -53,17 +55,21 @@ def test_codex_drafts_only_leftovers_reuses_current_evidence_and_never_charges(m
     monkeypatch.setattr(codex_provider.CodexProvider, 'login', lambda *a, **kw: True)
     calls = []
 
-    def invoke(self, prompt, schema, options, stage):
-        assert stage == "application_answer_judgment"
+    def run(command, **options):
+        assert command[1] == 'exec'
+        prompt = options['input']
         payload = json.loads(json.loads(prompt.split('\n', 1)[1])['messages'][0]['content'])
         calls.append(payload['questions'])
         editor, unknown = payload['questions']
         fact, = payload['facts']
         answers = [dict(field_id=editor['id'], answer=fact['value']['answer'], fact_ids=[fact['id']], derived=False),
                    dict(field_id=unknown['id'], answer='Unsupported', fact_ids=[fact['id']], derived=False)]
-        return dict(tool='fill_answers', content=json.dumps(dict(answers=answers))), dict(input_tokens=40, output_tokens=8), self.model
+        reply = dict(tool='fill_answers', content=json.dumps(dict(answers=answers)))
+        Path(command[command.index('-o') + 1]).write_text(json.dumps(reply))
+        usage = dict(input_tokens=40, output_tokens=8)
+        return CompletedProcess(command, 0, json.dumps(dict(type='turn.completed', usage=usage)))
 
-    monkeypatch.setattr(codex_provider.CodexProvider, 'invoke', invoke)
+    monkeypatch.setattr(codex_provider.subprocess, 'run', run)
     email = FIELD.model_copy(update=dict(id='email', label='Email'))
     optional = FIELD.model_copy(update=dict(id='optional', label='Portfolio', required=False))
     unknown = FIELD.model_copy(update=dict(id='extra', label='Where were you born?'))
