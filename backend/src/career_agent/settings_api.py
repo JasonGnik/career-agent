@@ -28,6 +28,7 @@ FIELDS = {
     'answer_effort': 'CAREER_ANSWER_EFFORT',
     'meta_model_api_key': 'META_MODEL_API_KEY',
     'model_provider': 'CAREER_MODEL_PROVIDER',
+    'codex_model': 'CAREER_CODEX_MODEL',
     'anthropic_api_key': 'ANTHROPIC_API_KEY',
     'openai_api_key': 'OPENAI_API_KEY',
     'gemini_api_key': 'GEMINI_API_KEY',
@@ -43,6 +44,7 @@ class Changes(StrictModel):
     answer_effort: Literal['low', 'medium'] | None = None
     meta_model_api_key: SecretStr | None = None
     model_provider: Provider | None = None
+    codex_model: str | None = Field(default=None, pattern=r'^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$')
     anthropic_api_key: SecretStr | None = None
     openai_api_key: SecretStr | None = None
     gemini_api_key: SecretStr | None = None
@@ -58,6 +60,7 @@ class PublicSettings(StrictModel):
     meta_model_key_set: bool
     model_provider: Provider | None
     codex_available: bool
+    codex_model: str
     model: str
     openai_model: str
     anthropic_key_set: bool
@@ -116,7 +119,7 @@ async def parse_changes(request):
     try:
         changes = Changes.model_validate_json(await request.body() or b'{}')
     except ValidationError:
-        raise HTTPException(422, 'Check the provider, API keys and positive dollar amounts.') from None
+        raise HTTPException(422, 'Check the provider, model ID, API keys and positive dollar amounts.') from None
     if os.getenv('CAREER_ISOLATED_PROFILE') == '1' and changes.model_provider in ('codex', 'claude'):
         raise HTTPException(422, 'Use an account-specific API provider.')
     locked = locked_fields()
@@ -159,6 +162,7 @@ def settings_router(store):
             meta_model_key_set=bool(values['META_MODEL_API_KEY'].strip()),
             model_provider=provider if provider in get_args(Provider) else None,
             codex_available=bool(shutil.which('codex')),
+            codex_model=values['CAREER_CODEX_MODEL'],
             model=values['CAREER_OPPORTUNITY_MODEL'],
             openai_model=values['CAREER_OPENAI_MODEL'],
             anthropic_key_set=bool(values['ANTHROPIC_API_KEY'].strip()),

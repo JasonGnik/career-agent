@@ -55,6 +55,7 @@ def test_write_only_settings_survive_reload_and_reach_provider(tmp_path, client)
     {'model_provider': 'unsupported'}, {'CAREER_ALLOW_LIVE': '1'}, {'run_cap_usd': -1},
     {'total_cap_usd': 2, 'run_cap_usd': 3}, {'openai_api_key': ['synthetic-private']},
     {'input_rate': True}, {'output_rate': 'inf'}, {'anthropic_api_key': 'synthetic-private\ninvalid'},
+    {'codex_model': '--unsafe'}, {'codex_model': 'two names'}, {'codex_model': ''},
 ])
 def test_settings_validation_never_reflects_request(client, tmp_path, invalid):
     response = client.patch('/settings', json={'anthropic_api_key': 'synthetic-private', **invalid})
@@ -222,9 +223,25 @@ def test_codex_detection_authentication_and_switching(client, monkeypatch):
         pass
     state = client.get('/state').json()
     assert state['provider']['model_ready'] and state['runs'][0]['mode'] == 'codex'
-    assert state['model'] == 'Codex CLI'
+    assert state['model'] == 'gpt-6.3-astra'
     assert client.patch('/settings', json={'model_provider': 'anthropic', 'anthropic_api_key': 'test'}).status_code == 200
     assert client.get('/state').json()['model'] == 'claude-haiku-5-5'
+
+
+def test_codex_model_persists_and_environment_takes_precedence(client, tmp_path, monkeypatch):
+    from career_agent.providers import BudgetStop, create_provider
+    monkeypatch.setattr(config.shutil, 'which', lambda _: '/fake/codex')
+    assert client.get('/settings').json()['codex_model'] == 'gpt-6.3-astra'
+    choice = {'model_provider': 'codex', 'codex_model': 'gpt-test-2'}
+    assert client.patch('/settings', json=choice).status_code == 200
+    assert TestClient(create_app(tmp_path)).get('/settings').json()['codex_model'] == 'gpt-test-2'
+    provider = create_provider(client.app.state.store, 'one', 'run')
+    assert provider.model == 'gpt-test-2'
+    monkeypatch.setenv('CAREER_CODEX_MODEL', 'gpt-test-3')
+    assert 'codex_model' in client.get('/settings').json()['locked']
+    assert client.patch('/settings', json=choice).status_code == 409
+    with pytest.raises(BudgetStop, match='Model changed'):
+        provider.generate([], [], 'Draft.')
 
 
 def test_rotating_key_and_reducing_limits_stop_stale_calls(client, monkeypatch):
