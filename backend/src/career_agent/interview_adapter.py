@@ -1,6 +1,6 @@
 """Publish a validated interview to Finder and the review deck in the same transaction."""
 from .applications import _write
-from .apply_deck import weekly_target
+from .review_capacity import weekly_target
 from .finder.options import ROLES, Selections, migrate, unique
 from .finder.queue import parse_settings, stored_settings
 from .finder.rule_profile import Profile

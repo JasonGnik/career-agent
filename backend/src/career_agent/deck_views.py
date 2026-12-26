@@ -6,7 +6,8 @@ from threading import Lock
 from .config import answer_provider
 from .deck_answers import profile_filename
 from .deck_intake import template_path
-from .apply_deck import (can_draft, chicago_today, deck, digest, dry_run_placeholder_files, submit_enabled,
+from .review_capacity import chicago_today
+from .apply_deck import (can_draft, deck, digest, dry_run_placeholder_files, submit_enabled,
                          workday_draft_only_enabled)
 from .finder.fit import evidence, refresh_fit
 from .finder.queue import engine_criteria, saved_settings

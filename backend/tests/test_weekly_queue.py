@@ -122,14 +122,13 @@ def test_finder_and_deck_share_capacity_and_require_open_backlog(store, monkeypa
     from career_agent.api import create_app
     from career_agent.finder import queue
     from career_agent.finder.criteria import Criteria
-    from career_agent import apply_deck
 
     class ChicagoSunday(datetime):
         @classmethod
         def now(cls, tz=None):
             return cls(2026, 12, 14, 2, tzinfo=timezone.utc).astimezone(tz)
 
-    monkeypatch.setattr(apply_deck, 'datetime', ChicagoSunday)
+    monkeypatch.setattr('career_agent.review_capacity.datetime', ChicagoSunday)
     monkeypatch.setenv('CAREER_ALLOW_LIVE', '1')
     with store.db() as db:
         for i in range(1, 102):
@@ -612,7 +611,8 @@ def test_review_releases_intermediary_picks_and_only_marks_prior_applications(st
 def test_clear_found_jobs_releases_slots_and_allows_rediscovery(store):
     from fastapi.testclient import TestClient
     from career_agent.api import create_app
-    from career_agent.apply_deck import chicago_today, execute_deck
+    from career_agent.apply_deck import execute_deck
+    from career_agent.review_capacity import chicago_today
     from career_agent.finder.criteria import JobRecord
 
     today = chicago_today()
