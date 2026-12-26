@@ -116,29 +116,6 @@ def card_id(index, field_id):
     return f'{index}:{field_id}'
 
 
-def _saved(approved, index, field):
-    if approved is None:
-        return None
-    for key in (card_id(index, field.id), field.id):
-        if key in approved:
-            value = approved[key]
-            return value if isinstance(value, Answer) else Answer.model_validate(value)
-    return False
-
-
-def _approved_draft(form, approved, index):
-    answers, unknown = {}, []
-    for field in form.fields:
-        saved = _saved(approved, index, field)
-        if saved is False:
-            unknown.append(field)
-            answers[field.id] = Answer()
-        else:
-            answers[field.id] = saved
-    filled = {key for key, answer in answers.items() if answer.value}
-    return Draft(answers=answers, **coverage(form.fields, filled)), unknown
-
-
 def _expected(expected, index):
     if not expected:
         return None
@@ -151,32 +128,47 @@ def _expected(expected, index):
     return []
 
 
-def _same_page(expected, fields, index):
-    wanted = _expected(expected, index)
-    if wanted is None:
-        return True
-    if len(wanted) != len(fields):
-        return False
-    return all(saved.label == live.label and saved.type == live.type
-               for saved, live in zip(wanted, fields, strict=True))
+def _bindings(visible, complete):
+    """Match an ordered subset without relying on positions that move as questions appear."""
+    def identity(field):
+        name = '' if field.name == field.id.split(':')[-1] else field.name
+        return field.model_copy(update={'id': '', 'name': name})
+
+    if len(visible) == len(complete):
+        if all(identity(a) == identity(b) for a, b in zip(visible, complete, strict=True)):
+            return {a.id: b.id for a, b in zip(visible, complete, strict=True)}
+        return None
+    targets = [identity(field) for field in complete]
+    result = {}
+    previous = -1
+    for field in visible:
+        key = identity(field)
+        if targets.count(key) != 1 or (position := targets.index(key)) <= previous:
+            return None
+        result[field.id] = complete[position].id
+        previous = position
+    return result
 
 
 def walk(page, posting, profile, files, job, rows=(), *, today=None, model=None,
          approved=None, expected=None, collect=False, interview=None):
     """Fill each page and advance until review. Submission stays blocked."""
-    from .ats_filler import fill_fields, readback
+    from .ats_filler import equivalent, fill_fields, readback
 
     skill = load_skill(posting.ats)
     pages, collected, proposals = [], [], {}
     proposal = None
-    previous = None
+    expanding = None
 
     def done(status, reason, text=''):
+        if status == 'review' and _expected(expected, len(pages)):
+            status, reason = 'needs_manual', 'The employer skipped a page of approved questions.'
         return dict(status=status, reason=reason, pages=pages, fields=collected,
                     proposals=proposals, submit_clicked=False, page_text=text, skill=skill['ats'],
                     skill_proposal=proposal)
 
-    for index in range(PAGE_LIMIT):
+    for _ in range(PAGE_LIMIT):
+        index = len(pages)
         if page.locator('input[type=password]:visible, input[autocomplete=one-time-code]:visible').count():
             return done('needs_manual', 'The employer needs you to sign in or enter a code.')
         frame = page
@@ -186,57 +178,83 @@ def walk(page, posting, profile, files, job, rows=(), *, today=None, model=None,
                 if child != page.main_frame and (found := extract_fields(child)):
                     frame, fields = child, found
                     break
+        known = {}
+        if expanding:
+            prior, answers = expanding
+            mapping = _bindings(prior, fields)
+            if not mapping or len(fields) <= len(prior):
+                return done('needs_manual', 'The employer changed the form. Prepare this card again.')
+            known = {new: answers[old] for old, new in mapping.items()}
+            expanding = None
         text = page_text(fields)
         labels = [field.label for field in fields]
-        if review_ready(frame) and (not fields or labels == previous):
-            return done('review', 'Reached the review page. Nothing was sent.', text)
         if not fields:
+            if review_ready(frame):
+                return done('review', 'Reached the review page. Nothing was sent.', text)
             return done('needs_manual', 'No application questions appeared.', text)
-        if collect:
-            collected.extend(field.model_copy(update={'id': card_id(index, field.id)}) for field in fields)
-        if not _same_page(expected, fields, index):
-            if expected and index and not _expected(expected, index):
+        wanted = _expected(expected, index)
+        bindings = _bindings(fields, wanted) if wanted is not None else {f.id: f.id for f in fields}
+        if bindings is None:
+            if index and not wanted:
                 return done('needs_manual', 'The employer added questions. Review them before approving again.', text)
             return done('needs_manual', 'The employer changed the form. Prepare this card again.', text)
-        form = _form(posting, frame, fields)
+        if collect:
+            if known:
+                del collected[-len(known):]
+            collected.extend(field.model_copy(update={'id': card_id(index, field.id)}) for field in fields)
+        pending = [field for field in fields if field.id not in known]
+        form = _form(posting, frame, pending)
         if approved is None:
             draft = draft_page(form, profile, files, job, rows, today, model, interview)
-            if collect:
-                proposals.update({card_id(index, key): answer for key, answer in draft.answers.items()
-                                  if answer.source in ('model', 'model cache')})
             if missing := _missing(form, draft):
                 return dict(**done('needs_manual', 'No answer for ' + missing[0] + '.', text), draft=draft)
         else:
-            draft, unknown = _approved_draft(form, approved, index)
-            if unknown:
-                return done('needs_manual', 'The employer added questions. Review them before approving again.', text)
+            answers = {}
+            for field in pending:
+                key = bindings[field.id].split(':')[-1]
+                answer = approved.get(card_id(index, key), approved.get(key))
+                if answer is None:
+                    return done('needs_manual', 'The employer added questions. Review them before approving again.', text)
+                answers[field.id] = Answer.model_validate(answer)
+            draft = Draft(answers=answers, **coverage(pending, {k for k, a in answers.items() if a.value}))
         report = fill_fields(frame, form, draft, {role: Path(path) for role, path in files.items()})
-        observed = readback(frame, form)
-        pages.append(dict(text=text, fields=[field.label for field in fields],
-                          readback=observed, failures=report['failures'], answers=draft.answers))
-        if [field.label for field in extract_fields(frame)] != [field.label for field in fields]:
+        known.update(draft.answers)
+        after = extract_fields(frame)
+        if not report['failures'] and not report['missing_required'] and len(after) > len(fields):
+            expanding = fields, known
+            continue
+        if after != fields or (wanted is not None and len(wanted) != len(fields)):
             return done('needs_manual', 'The employer changed the form. Open the posting to check the new questions.', text)
-        if approved is None and (report['failures'] or report['missing_required']):
-            label = next(iter(report['failures']), None) or 'a required question'
-            return done('needs_manual', 'Could not fill ' + str(label) + '.', text)
-        if approved is not None and report['failures']:
-            label = next(iter(report['failures']))
-            return done('needs_manual', 'Could not fill ' + str(label) + '.', text)
-        if approved is not None and report['missing_required']:
+        complete = form.model_copy(update={'fields': fields})
+        observed = readback(frame, complete)
+        if collect:
+            proposals.update({card_id(index, key): answer for key, answer in known.items()
+                              if answer.source in ('model', 'model cache')})
+        pages.append(dict(text=text, fields=labels, readback=observed, failures=report['failures'], answers=known))
+        if report['failures']:
+            return done('needs_manual', 'Could not fill ' + next(iter(report['failures'])) + '.', text)
+        if report['missing_required']:
             missing_ids = {key for group in report['missing_required'] for key in group}
             label = next((field.label for field in fields if field.id in missing_ids), 'a required question')
             return done('needs_manual', 'Could not verify ' + label + '. Open the posting to check it.', text)
+        values = {row['id']: row['raw_value'] for row in observed}
+        for field in fields:
+            value = known[field.id].value
+            if value and not field.file_upload and not equivalent(field, values.get(field.id), value):
+                return done('needs_manual', f'Could not verify {field.label}. Open the posting to check it.', text)
         if _visible_invalid(frame):
             return done('needs_manual', 'The employer flagged an answer.', text)
         if review_ready(frame):
             return done('review', 'Reached the review page. Nothing was sent.', text)
-        previous = labels
         if not (label := advance(frame, skill['next'])):
             return done('needs_manual', 'No Next button and no review page.', text)
         if update := propose_skill(posting.ats, label):
             proposal = update
         page.wait_for_timeout(300)
-        after = [field.label for field in extract_fields(frame)]
-        if review_ready(frame) and (not after or after == labels):
-            return done('review', 'Reached the review page. Nothing was sent.', text)
+        if review_ready(frame):
+            after = extract_fields(frame)
+            if after == fields and readback(frame, complete) != observed:
+                return done('needs_manual', 'The employer changed an answer on review.', text)
+            if not after or after == fields:
+                return done('review', 'Reached the review page. Nothing was sent.', text)
     return done('needs_manual', 'The application has more pages than the walker allows.')

@@ -165,3 +165,38 @@ def test_contact_alias_does_not_disclose_applicant_email_to_reference_section(em
     result = walk(employer)
     assert result['status'] == 'needs_manual'
     assert not result['draft'].answers['generic_0'].value
+
+
+def test_revealed_questions_stay_on_the_same_card_and_replay_by_question(employer):
+    employer['html'] = """<form id=application>
+        <label>First name<input required oninput="more.hidden=false"></label>
+        <section hidden id=more>
+          <label>Last name<input required oninput="contact.hidden=false"></label>
+          <label hidden id=contact>Phone<input required type=tel></label>
+        </section>
+        <label>Email<input required type=email></label>
+        <button type=submit>Submit application</button>
+    </form>"""
+    posting = parse_deck_posting(URL)
+    with generic_application.guarded_page() as page:
+        page.goto(URL)
+        discovered = generic_walk.walk(page, posting, PROFILE, {}, JOB, collect=True)
+        assert discovered['status'] == 'review'
+        assert [f.label for f in discovered['fields']] == ['First name', 'Last name', 'Phone', 'Email']
+        assert len(discovered['pages']) == 1
+        saved = {'0:' + k: v for k, v in discovered['pages'][0]['answers'].items()}
+        page.reload()
+        replay = generic_walk.walk(page, posting, {}, {}, JOB, approved=saved, expected=discovered['fields'])
+        assert replay['status'] == 'review'
+        assert page.locator('input').evaluate_all('els=>els.map(e=>e.value)') == [
+            'Alex', 'Example', '3125550142', 'alex@example.invalid']
+
+
+@pytest.mark.parametrize('effect', ['this.form.elements[0].value="Someone else"', 'more.hidden=true'])
+def test_revealed_question_cannot_erase_or_replace_an_answer(employer, effect):
+    employer['html'] = f"""<form id=application>
+        <label>First name<input required oninput="more.hidden=false"></label>
+        <label hidden id=more>Last name<input required oninput='{effect}'></label>
+        <button type=submit>Submit application</button>
+    </form>"""
+    assert walk(employer)['status'] == 'needs_manual'
