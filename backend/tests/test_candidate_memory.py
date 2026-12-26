@@ -59,6 +59,7 @@ def test_scoped_compound_residence_tracks_pending_and_future_edits(tmp_path):
      'then it is not a state we currently hire in.', 'text', {}, 'Boston, MA'),
     ('Current City/State of residence?', 'text', {}, 'Boston, MA'),
     ('City and State', 'location', {'section': 'Basic Contact Information'}, 'Boston, MA'),
+    ('Which state, province, or region do you currently live in?', 'text', {}, 'MA'),
     ('Current State & Country', 'location', {'section': 'Basic Contact Information'}, 'MA, United States'),
     ('Which state do you reside in?', 'single_select', {'description': 'Select...', 'options': [
         Option(label='Massachusetts', value='mass'), Option(label='Michigan', value='mich')]}, 'mass'),
@@ -76,6 +77,17 @@ def test_prepared_cards_reuse_profile_residence_in_the_requested_format(tmp_path
     assert answers['q']['value'] == new_answer(store, LOCAL_SCOPE, form).value == expected
     if expected:
         assert answers['q']['evidence'] and not answers['q']['needs_review']
+
+
+def test_state_picker_only_expands_abbreviations_for_us_residents(tmp_path):
+    store = Store(tmp_path)
+    form = form_for('Which state, province, or region do you currently live in?', 'location')
+    save_application_profile(store, LOCAL_SCOPE, dict(state='MA', country='United States'))
+    answer = new_answer(store, LOCAL_SCOPE, form)
+    assert answer.value == 'Massachusetts, United States'
+    assert {row['key'] for row in answer.evidence} == {'identity.state', 'identity.country'}
+    save_application_profile(store, LOCAL_SCOPE, dict(state='MA', country='Brazil'))
+    assert new_answer(store, LOCAL_SCOPE, form).value == 'MA'
 
 
 def test_private_setting_version_and_displayed_options(tmp_path):

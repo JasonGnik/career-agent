@@ -90,6 +90,13 @@ def candidate_answer(field, profile, evidence):
         if not all(profile.get(k) for k in keys):
             return None
         text = ', '.join(profile[k] for k in keys)
+        if (key == 'state' and field.type == 'location'
+                and country_name(profile.get('country') or '') == 'United States'
+                and not residence_conflict(('country',), profile)):
+            for name, code in STATE_ABBREVIATIONS.items():
+                if text.upper() in (code, name.upper()):
+                    text, keys = f'{name}, United States', ('state', 'country')
+                    break
     else:
         return None
     citations = []
