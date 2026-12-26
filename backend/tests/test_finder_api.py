@@ -917,3 +917,38 @@ def test_finder_active_snapshot_survives_saved_edits(workspace, monkeypatch):
     assert client.post('/finder/runs', json={'criteria': criteria}).status_code == 202
     assert client.put('/finder/criteria', json={**criteria, 'target_count': 3}).is_success
     assert client.get('/finder/runs/latest').json()['selections'] == criteria
+
+
+def test_backlog_read_does_not_take_writer(workspace, monkeypatch):
+    from contextlib import contextmanager
+
+    client, store = workspace
+    statements = []
+    original = store.db
+
+    @contextmanager
+    def traced(*args, **kwargs):
+        with original(*args, **kwargs) as db:
+            db.set_trace_callback(statements.append)
+            yield db
+
+    monkeypatch.setattr(store, 'db', traced)
+    assert client.get('/finder/backlog').is_success
+    assert not any(s.startswith(('BEGIN IMMEDIATE', 'INSERT', 'UPDATE', 'DELETE')) for s in statements)
+
+
+def test_backlog_read_does_not_resolve_redirects(workspace, monkeypatch):
+    from career_agent.finder.backlog import Backlog
+
+    client, store = workspace
+    with store.db() as db:
+        job = dict(company='Example', title='Analyst', location='Chicago',
+                   url='https://example.invalid/jobs/1', posted_at=None)
+        db.execute("""INSERT INTO finder_jobs (scope,run_id,canonical_url,company_key,route,posting,created_at)
+                      VALUES (?,?,?,?,?,?,?)""", (LOCAL_SCOPE, 'fixture', job['url'], 'example',
+                                                   'ats_board_seed', json.dumps(job), '2026-01-01'))
+    calls = []
+    monkeypatch.setattr(Backlog, 'resolve', lambda self, job_id: calls.append(job_id) or {})
+    card, = client.get('/finder/backlog').json()
+    assert card['company'] == 'Example'
+    assert not calls

@@ -32,6 +32,7 @@ def run_cleared(db, scope, run_id):
 class Store:
     def __init__(self, root: Path):
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.finder_schemas = {}
         self.app_path = root / "application.db"
         self.episode_path = root / "episodic.db"
         with self.db() as db:
