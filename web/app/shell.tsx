@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { searchPath } from './finder/search-path';
 
 export function Brand() {
-  return <Link href="/" className="brand" aria-label="Career Agent home">
+  return <Link href="/" prefetch={false} className="brand" aria-label="Career Agent home">
     <img src="/wordmark-white.svg" alt="Career Agent" width="72" height="34" />
   </Link>;
 }
@@ -27,7 +27,7 @@ const destinations = {
 export function CommandBar({current, children, searchId}: {current?: keyof typeof destinations; children?: ReactNode; searchId?: string}) {
   const menu = useId();
   const links = Object.entries(destinations).map(([name, href]) =>
-    <Link key={name} href={name === 'Find jobs' || name === 'Review' ? searchPath(href, searchId) : href}
+    <Link key={name} prefetch={false} href={name === 'Find jobs' || name === 'Review' ? searchPath(href, searchId) : href}
       aria-current={name === current ? 'page' : undefined}>{name}</Link>);
   return <header className="command-bar">
     <Brand/>
