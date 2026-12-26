@@ -91,3 +91,23 @@ def test_profile_presence_questions_use_saved_links_without_exposing_urls():
     profile = dict(linkedin_url='https://example.invalid/profile', github_url='')
     answer = draft_required(propose, [question], {}, profile, {}, date.today())[question.id]
     assert answer.value == 'Yes' and answer.needs_review
+
+
+def test_positive_experience_requires_a_relevant_resume_fact_not_the_posting():
+    fields = [field('Have you integrated AI tools into your daily workflows?'),
+              field('Have you used SQL?', 'boolean'),
+              field('Are you proficient in Git?', 'single_select', options=[
+                  dict(value='1', label='Yes'), dict(value='0', label='No')]),
+              field('Have you used Kubernetes?', 'boolean'),
+              field('Are you willing to learn AI tools?', 'boolean'),
+              field('Have you never used these tools?', 'boolean')]
+
+    def propose(step, context):
+        return dict(answers=[dict(field_id=f.id, answer='Yes', ask='', resume_key=k) for f, k in zip(
+            fields, ['skills.sql', 'skills.sql', 'skills.git', 'invented', '', ''], strict=True)])
+
+    evidence = dict(rule_rows=[dict(key='skills.sql', value='SQL'), dict(key='skills.git', value='Git')])
+    job = dict(description='We use AI tools, SQL, Git and Kubernetes.')
+    answers = draft_required(propose, fields, job, {}, evidence, date.today())
+    assert [a.value for a in answers.values()] == ['No', 'Yes', '1', 'No', 'Yes', 'Yes']
+    assert all(a.needs_review for a in answers.values())

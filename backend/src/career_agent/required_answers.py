@@ -9,10 +9,12 @@ from .claim_checker import Step, sentence_texts
 from .deck_answers import remembered_choice
 from .intake_claims import normalize_edit, valid_value
 from .models import StrictModel
+from .review_drafts import terms
 
 
 class Proposal(StrictModel):
     field_id: str
+    resume_key: str = ''
     answer: str
     ask: str
 
@@ -23,8 +25,7 @@ class Proposals(StrictModel):
 
 DRAFT = Step('draft_required_answers', Proposals,
     """Draft every required answer in order. Copy id to field_id. The applicant reviews every draft.
-Interpret the meaning across paraphrases, descriptions and negations. Use profile and interview facts
-first. Use the employer and posting only for context. Never reveal unrelated private information.
+Interpret paraphrases, descriptions and negations. Use applicant facts. Omit unrelated private details.
 Separate authorization from sponsorship. For authorization use the requested country or job location
 (default US). US citizenship alone authorizes US work only. For a US citizen the standing answer to
 needing sponsorship now or later is No even abroad unless explicitly overridden for that country.
@@ -36,19 +37,19 @@ in-person, office, commute, schedule, pay acceptance, acknowledgements, privacy 
 typed signature use first and last name. Never agree to biometric identity checks. Default to No for
 past ties, prior interviews, referrals and family. Use a plausible job board for discovery.
 Use interview disclosures only, otherwise decline. Never guess a clearance or eligibility to obtain it.
-Match education and experience to the resume. Choose the closest truthful broad option or skill band.
+For Yes about prior experience, cite the exact supporting resume_key. Otherwise leave resume_key empty.
+Job requirements are not experience. Pick the closest supported option or rating.
 Hands-on implementation or optimization exceeds beginner even if the examples differ. Never infer tools.
-Choose No, None or lowest for absent skills. Rate market data low. Use N/A if inapplicable.
-Write short first-person essays specific to the work in plain language. Follow all parts and limits.
-Never discuss source materials or use phrases like "no documented experience". Give the closest real example.
-Only claim facts in evidence. A question's premise is never evidence. When asked for initiative, describe
-the actual work and result. Omit any claim about who asked, assigned or initiated it unless explicitly stated.
-Never invent steps, credentials, dates or outcomes. Frame hypothetical troubleshooting as "I would...".
+For any tool absent from the resume, explicitly answer No or choose the no-use option, never
+assume even exploratory use of AI. Lead with the direct answer. Rate market data low. Use N/A if inapplicable.
+Write short, plain first-person essays specific to the work. Follow all parts and limits.
+Give the closest real example. Never discuss source materials or say "no documented experience".
+For past work, reuse exact facts only. Never infer duties, impact, initiative or who asked from a question.
+Any inferred steps must be hypothetical ("I would..."). Never invent dates or credentials.
 Use exactly one offered label for a single choice and newline-separated labels for multiple choices.
 For booleans use Yes or No, for dates YYYY-MM-DD, for numbers digits with optional decimal.
-Stay within max_characters. Return the best draft even when unsure, with ask empty.
-Only if every option would falsely claim a specialty or credential, or the applicant must provide
-something personally (such as a recording), leave answer empty and put a clear request in ask.""",
+Respect max_characters. Draft even when unsure, ask empty. Only leave answer empty with a clear request in ask
+for personal tasks like recordings or when every option falsely claims a specialty or credential.""",
     None, 4000, 'application_answer_judgment', 'CAREER_COVER_MODEL')
 
 
@@ -76,6 +77,12 @@ def draft_required(call, fields, job, profile, evidence, today) -> dict[str, Ans
         matches = [p for p in proposals if p.field_id == field.id]
         proposal = matches[0] if len(matches) == 1 else None
         text = normalize_edit(field, proposal.answer) if proposal else ''
+        if (re.match(r'yes\b', text, re.I) and category(field) in ('skill', 'experience', 'proficiency')
+                and not re.search(r"\b(?:not|never|without|lack|no|unable|willing|open to|would|will|can|comfortable)\b|n['’]t\b",
+                                  field.label, re.I)
+                and (focus := terms(field.label) - {'familiar'})
+                and not focus & terms(str(context['resume'].get(proposal.resume_key, '')))):
+            text = 'No'
         if (limit := question['max_characters']) and len(text) > limit:
             sentences = list(sentence_texts(text))
             while len(sentences) > 1 and len(' '.join(sentences)) > limit:

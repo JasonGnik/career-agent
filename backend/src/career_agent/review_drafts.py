@@ -164,21 +164,15 @@ def review_draft(field, profile, rows, today, category, *, company='') -> Answer
 
 
 def unverified_qualification(field, profile, evidence) -> Answer | None:
-    """Propose No for unmatched skills only with an explicit preference for unverified drafts."""
-    if (not field.required or field.type != 'single_select' or field.survey or field.description
-            or not evidence.get('interview') or (profile.get('answer_preferences') or {}).get('draft_unverified') is not True
-            or sorted(normalize(o.label) for o in field.options) != ['no', 'yes']
-            or human_only(field) or eligibility_question(field) or outside_applicant_section(field)):
-        return None
     question = normalize(field.label)
-    if (not re.match(r'are you (?:proficient in|familiar with)\b', question)
-            or re.search(r'\b(?:not|never|without|no|lack|unable|or less|convicted|disability|medical|terminated|fired)\b', question)
-            or clean_posting(field.label)[1]):
-        return None
-    topics = terms(question) - {'familiar'}
-    if not topics or any(topics & terms(str(row['value'])) for row in evidence.get('rule_rows', [])):
-        return None
-    return draft(_choice(field, 'No'), 'Check for qualifications missing from your profile.')
+    if (field.required and evidence.get('interview') and field.type == 'single_select' and not field.description
+            and not field.survey and not human_only(field) and (profile.get('answer_preferences') or {}).get('draft_unverified') is True
+            and re.match(r'are you (?:proficient in|familiar with)\b', question)
+            and sorted(normalize(o.label) for o in field.options) == ['no', 'yes']
+            and not (eligibility_question(field) or outside_applicant_section(field) or clean_posting(field.label)[1])
+            and not re.search(r'\b(?:not|never|without|no|lack|unable|or less|convicted|disability|medical|terminated|fired)\b', question)
+            and (topics := terms(question) - {'familiar'}) and not any(topics & terms(str(r['value'])) for r in evidence.get('rule_rows', []))):
+        return draft(_choice(field, 'No'), 'Check for qualifications missing from your profile.')
 
 
 def required_draft(field, profile, evidence) -> Answer | None:
