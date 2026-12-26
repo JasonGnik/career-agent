@@ -8,6 +8,7 @@ import { api } from '../api';
 import { LetterPolicy } from '../letter-policy';
 import { Transfer } from '../transfer';
 import { Gmail } from './gmail';
+import { UsageSummary } from '../usage';
 import { Monid } from './monid';
 import { CommandBar } from '../shell';
 import { hasProvider, providers, ProviderForm, useSettings, type Settings } from './provider';
@@ -95,6 +96,7 @@ export default function SettingsPage() {
           </div>
           <div className="settings-columns" hidden={section !== 'Advanced'}>
             <ProviderForm settings={settings} onSettings={setSettings} />
+            <UsageSummary />
             <Transfer />
           </div>
         </>}

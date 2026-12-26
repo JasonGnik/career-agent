@@ -49,6 +49,8 @@ export function trackerRows(applications: readonly Application[]): TrackerRow[] 
     let label: string = rawStatus === 'accepted' ? 'Offer accepted' : status;
     if (receipt === 'confirmation') label = 'Confirmed';
     if (receipt === 'application_viewed') label = 'Viewed';
+    if (status === 'Applied' && application.submitted_at &&
+        Date.parse(application.submitted_at) <= Date.now() - 21 * 24 * 60 * 60 * 1000) label = 'No reply';
     const date = event?.occurred_at ?? application.updated_at ?? application.submitted_at ?? application.created_at;
     rows.push({
       id: application.id,

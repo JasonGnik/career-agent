@@ -1,5 +1,6 @@
 import { AccountMenu } from './account';
-import type { ReactNode } from 'react';
+import { Menu } from 'lucide-react';
+import { useId, type ReactNode } from 'react';
 import Link from 'next/link';
 import { searchPath } from './finder/search-path';
 
@@ -24,14 +25,17 @@ const destinations = {
 };
 
 export function CommandBar({current, children, searchId}: {current?: keyof typeof destinations; children?: ReactNode; searchId?: string}) {
+  const menu = useId();
+  const links = Object.entries(destinations).map(([name, href]) =>
+    <Link key={name} href={name === 'Find jobs' || name === 'Review' ? searchPath(href, searchId) : href}
+      aria-current={name === current ? 'page' : undefined}>{name}</Link>);
   return <header className="command-bar">
     <Brand/>
-    <nav aria-label="Primary">
-      {Object.entries(destinations).map(([name, href]) =>
-        <Link key={name} href={name === 'Find jobs' || name === 'Review' ? searchPath(href, searchId) : href}
-          aria-current={name === current ? 'page' : undefined}>{name}</Link>)}
-    </nav>
+    <nav aria-label="Primary">{links}</nav>
     {children}
     <AccountMenu />
+    <button className="menu-trigger" popoverTarget={menu} aria-label="Navigation"><Menu size={20}/></button>
+    <nav className="compact-nav" aria-label="Navigation" id={menu} popover="auto"
+      onClick={event => event.currentTarget.hidePopover()}>{links}</nav>
   </header>;
 }

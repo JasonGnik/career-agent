@@ -80,7 +80,7 @@ async function mockFinder(page: Page, live: boolean, loaded = true) {
     if (pathname.endsWith('/feedback')) state.feedbackRequests++;
     return route.abort();
   });
-  await page.route('**/api/apply-deck', route => route.fulfill({json: {cards: [], counts: {}, clearable_count: state.clearable, unprepared: 0, submit_enabled: false, cost_usd: 0, weekly: {limit: 400}}}));
+  await page.route('**/api/apply-deck', route => route.fulfill({json: {cards: [], counts: {}, clearable_count: state.clearable, unprepared: 0, submit_enabled: false, cost_usd: 0, weekly: {limit: 400, picked: 3}}}));
   return state;
 }
 
@@ -90,6 +90,7 @@ test('application search stays editable after a run and links to the review deck
   await page.goto('/finder?view=applications');
   await expect(page.getByText('of 40 jobs found')).toContainText('40 of 40 jobs found');
   await expect(page.getByRole('heading', {name: 'Weekly target'})).toBeVisible();
+  await expect(page.getByText('3 of 400 picked this week')).toBeVisible();
   await expect(page.getByText('400 reviews')).toBeVisible();
   await expect(page.getByText('Finder looks for 58 jobs per day.')).toBeVisible();
   await expect(page.getByRole('link', {name: 'Edit weekly target'})).toHaveAttribute('href', '/interview#target');

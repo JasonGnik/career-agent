@@ -359,8 +359,9 @@ def test_finished_search_explains_scans_rejections_and_failed_feeds(workspace, m
     run = client.get('/finder/runs/latest').json()
     assert batch['run'] == run
     assert run['outcome'] == {'scanned': 3, 'judged': 0, 'saved': 0, 'cost_usd': 0,
-                              'feeds': 3, 'failed_feeds': 2, 'title_matched': 3,
-                              'reason_counts': {'locations': 3}, 'top_reasons': ['locations']}
+                              'feeds': 3, 'failed_feeds': 2, 'title_matched': 1,
+                              'reason_counts': {'title outside selected roles': 2, 'locations': 1},
+                              'top_reasons': ['title outside selected roles', 'locations']}
     assert run['message'] == '2 of 3 employer feeds could not be read.'
     failures = [e for e in batch['events'] if e['kind'] == 'feed_error']
     assert [(e['route'], e['board_token'], e['http_status'], e['error_type']) for e in failures] == [
@@ -883,3 +884,36 @@ def test_active_search_conflict_and_interrupted_retry(workspace, monkeypatch):
     store.finish(LOCAL_SCOPE, started['id'], 'interrupted', {})
     maintain_pools(store)
     assert client.get('/finder/runs/latest').json()['status'] == 'queued'
+
+
+@pytest.mark.parametrize('different', [False, True])
+def test_concurrent_finder_starts(workspace, monkeypatch, different):
+    from threading import Barrier
+
+    monkeypatch.setenv('CAREER_ALLOW_LIVE', '1')
+    client, store = workspace
+    settings = client.get('/finder/criteria').json()
+    barrier = Barrier(2)
+
+    def start(title):
+        barrier.wait(timeout=10)
+        criteria = {**settings, 'seed_titles': [title], 'enabled_routes': ['ats_board_seed']}
+        return client.post('/finder/runs', json={'criteria': criteria})
+
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(start, ['Analyst', 'Engineer' if different else 'Analyst']))
+    assert sorted(r.status_code for r in results) == [202, 409 if different else 202]
+    accepted = {r.json()['id'] for r in results if r.status_code == 202}
+    assert len(accepted) == 1
+    run = store.get_run(LOCAL_SCOPE, accepted.pop())
+    assert client.get('/finder/criteria').json() == run['criteria']
+
+
+def test_finder_active_snapshot_survives_saved_edits(workspace, monkeypatch):
+    monkeypatch.setenv('CAREER_ALLOW_LIVE', '1')
+    client, _ = workspace
+    url = '/finder/criteria?view=selections'
+    criteria = client.get(url).json()
+    assert client.post('/finder/runs', json={'criteria': criteria}).status_code == 202
+    assert client.put('/finder/criteria', json={**criteria, 'target_count': 3}).is_success
+    assert client.get('/finder/runs/latest').json()['selections'] == criteria

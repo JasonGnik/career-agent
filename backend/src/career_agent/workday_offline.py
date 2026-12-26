@@ -85,7 +85,19 @@ function step(n) {
   if((mode==='early_question' && n===0) || (mode==='upload_question' && n===1))
     root.insertAdjacentHTML('beforeend',input('unmapped','Which instrument certification do you hold?'));
   if(n===1) {
-    const upload=()=>root.insertAdjacentHTML('beforeend',input('file-upload-input-ref','Resume/CV','file'));
+    function upload() {
+      root.insertAdjacentHTML('beforeend',input('file-upload-input-ref','Resume/CV','file'));
+      const file = root.querySelector('input[type=file]');
+      file.addEventListener('change',async()=>{
+        const data = new FormData();data.append('file',file.files[0]);
+        const response=await write('/wday/cxs/example/attachments',data);
+        if(response.ok) {
+          values['file-upload-input-ref']=file.files[0].name;
+          const name=document.createElement('span'); name.dataset.automationId='file-upload-item-name';
+          name.textContent=file.files[0].name;file.replaceWith(name);
+        }
+      });
+    }
     if(values['file-upload-input-ref']) {
       const item=document.createElement('div');item.dataset.automationId='file-upload-item';
       const container=document.createElement('section');container.dataset.automationId='formField-resumeAttachments';
@@ -94,20 +106,9 @@ function step(n) {
       const remove=button('Remove file',()=>{delete values['file-upload-input-ref'];item.remove();upload();},'delete-file');
       item.appendChild(remove);
     } else upload();
-    const file = root.querySelector('input[type=file]');
-    if(file) file.addEventListener('change',async()=>{
-      const data = new FormData();data.append('file',file.files[0]);
-      const response=await write('/wday/cxs/example/attachments',data);
-      if(response.ok && mode==='upload_question') {
-        values['file-upload-input-ref']=file.files[0].name;
-        const name=document.createElement('span'); name.dataset.automationId='file-upload-item-name';
-        name.textContent=file.files[0].name;file.replaceWith(name);
-      }
-    });
   }
   if(n>0) button('Back',()=>step(n-1));
   if(n===1) {
-    root.insertAdjacentHTML('beforeend','<p>Successfully uploaded</p>');
     if(mode==='extra_file') root.insertAdjacentHTML('beforeend','<section><h3>Additional documents</h3>'
       +'<div data-automation-id="file-upload-item"><span data-automation-id="file-upload-item-name">other-document.pdf</span></div></section>');
   }

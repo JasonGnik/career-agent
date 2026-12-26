@@ -20,3 +20,41 @@ def title_phrase(text: str) -> str:
 def matching_title(title: str, roles: list[str]) -> str | None:
     name = f' {title_phrase(title)} '
     return next((role for role in roles if (phrase := title_phrase(role)) and f' {phrase} ' in name), None)
+
+
+def role_matcher(criteria, query=()):
+    """Use the entire search even when the source splits titles across pages."""
+    from .facts import job_families
+
+    roles = criteria.target_roles or ([query] if isinstance(query, str) else list(query))
+    if not criteria.include_adjacent:
+        return lambda title, description='': bool(matching_title(title, roles))
+    terms = list(dict.fromkeys([*roles, *criteria.seed_titles]))
+    families = criteria.profile.families
+    wanted = set(families.wanted or families.nearby)
+    general = wanted - {'implementation_onboarding', 'forward_deployed_engineer'}
+
+    def matches(title, description=None):
+        if matching_title(title, terms) or general.intersection(job_families(title)):
+            return True
+        name = title_phrase(title)
+        if 'forward_deployed_engineer' in wanted:
+            if re.search(r'\bforward deploy(?:ed|ment)\b.*\b(?:engineer|engineering|developer|strategist)\b', name):
+                return True
+            if 'architect' in name and (description is None or re.search(r'forward[ -]deployed', description, re.I)):
+                return True
+        if 'implementation_onboarding' in wanted:
+            if re.search(r'\b(?:implementation|onboarding|professional services) (?:consultant|lead|specialist|manager|engineer)\b', name):
+                return True
+            if 'professional services' in name and 'sales' not in name:
+                if re.search(r'\b(?:consultant|engineer)\b', name):
+                    return True
+                if 'manager' in name:
+                    return description is None or bool(re.search(r'\b(?:delivery|deliver)\b', description, re.I)
+                                                       and re.search(r'\bimplementation', description, re.I))
+            if re.search(r'\b(?:integration engineer|technical solutions engineer)\b', name):
+                return description is None or bool(re.search(r'\b(?:customers?|clients?|users?)\b', description, re.I)
+                            and re.search(r'\b(?:integrat\w+|implement\w+)\b', description, re.I))
+        return False
+
+    return matches
