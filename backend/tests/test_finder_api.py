@@ -844,3 +844,42 @@ def test_search_discovers_fresh_jobs_daily_even_with_full_pool(workspace, config
     assert ages == sorted(ages, reverse=True)
     maintain_pools(store, at=tomorrow)
     assert sum(run['agent'] == 'finder' for run in store.runs(scope)) == 2
+
+
+def test_saved_searches_catch_up_once_on_restart(workspace, monkeypatch):
+    from datetime import timedelta
+    from career_agent.finder.queue import maintain_pools
+
+    client, store = workspace
+    monkeypatch.setenv('CAREER_ALLOW_LIVE', '1')
+    other = client.post('/finder/searches', json={'name': 'Remote'}).json()['id']
+    client.post('/finder/searches', json={'name': 'Empty'})
+    assert client.put('/finder/criteria', params={'search_id': other},
+                      json={'custom_roles': ['Data Analyst']}).is_success
+    instant = datetime.now(timezone.utc)
+    for day in (instant, instant + timedelta(days=4)):
+        with ThreadPoolExecutor(max_workers=3) as workers:
+            list(workers.map(lambda _: maintain_pools(store, at=day), range(3)))
+        queued = [r for r in store.runs(LOCAL_SCOPE) if r['status'] == 'queued']
+        assert sorted(r['search_id'] for r in queued) == sorted(['default', other])
+        for run in queued:
+            store.finish(LOCAL_SCOPE, run['id'], 'completed', {})
+        maintain_pools(store, at=day)
+        assert all(r['status'] == 'completed' for r in store.runs(LOCAL_SCOPE))
+    assert len(store.runs(LOCAL_SCOPE)) == 4
+
+
+def test_active_search_conflict_and_interrupted_retry(workspace, monkeypatch):
+    from career_agent.finder.queue import maintain_pools
+
+    client, store = workspace
+    monkeypatch.setenv('CAREER_ALLOW_LIVE', '1')
+    request = {'criteria': {'custom_roles': ['Data Analyst']}}
+    started = client.post('/finder/runs', json=request).json()
+    assert client.post('/finder/runs', json=request).json()['id'] == started['id']
+    conflict = client.post('/finder/runs', json={'criteria': {'custom_roles': ['Designer']}})
+    assert conflict.status_code == 409
+    assert client.get('/finder/criteria').json()['target_roles'] == ['Data Analyst']
+    store.finish(LOCAL_SCOPE, started['id'], 'interrupted', {})
+    maintain_pools(store)
+    assert client.get('/finder/runs/latest').json()['status'] == 'queued'

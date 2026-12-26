@@ -54,7 +54,7 @@ def engine_criteria(value):
                                     'preference_checks': [], 'selection_guidance': []})
 
 
-def enqueue(store, scope, submitted=None, *, search_id=DEFAULT_SEARCH, scheduled_at=None, replace_missing=False):
+def enqueue(store, scope, submitted=None, *, search_id=DEFAULT_SEARCH, scheduled_at=None):
     require_profile(store, scope)
     settings = submitted or saved_settings(store, scope, search_id)
     criteria = engine_criteria(settings)
@@ -68,18 +68,22 @@ def enqueue(store, scope, submitted=None, *, search_id=DEFAULT_SEARCH, scheduled
         db.execute("""UPDATE runs SET status='interrupted' WHERE scope=? AND status='queued'
             AND json_extract(payload,'$.agent')='finder' AND json_extract(payload,'$.retry_provider')!=?""",
             (scope, provider_settings()['CAREER_MODEL_PROVIDER']))
-        active = db.execute("""SELECT id FROM runs WHERE scope=? AND status IN ('queued','running')
+        active = db.execute("""SELECT id,payload FROM runs WHERE scope=? AND status IN ('queued','running')
             AND json_extract(payload,'$.agent')='finder' AND coalesce(json_extract(payload,'$.dry_run'),0)=0
             AND coalesce(json_extract(payload,'$.search_id'),'default')=?""", (scope, search_id)).fetchone()
         if active:
+            running = json.loads(active['payload'])['criteria']
+            if submitted is not None and running != criteria.model_dump(mode='json'):
+                roles = ', '.join(running['target_roles'])
+                raise ValueError(f'Already searching for {roles}. Wait for it to finish, then try again.')
             return active['id']
         instant = scheduled_at or datetime.now(timezone.utc)
         day = instant.astimezone(ZoneInfo(store.preferences(scope)['timezone'])).date().isoformat()
-        already_ran = db.execute("""SELECT 1 FROM runs WHERE scope=?
+        already_ran = db.execute("""SELECT 1 FROM runs WHERE scope=? AND status!='interrupted'
             AND json_extract(payload,'$.agent')='finder'
             AND coalesce(json_extract(payload,'$.search_id'),'default')=?
             AND json_extract(payload,'$.discovery_day')=?""", (scope, search_id, day)).fetchone()
-        if scheduled_at is not None and already_ran and not replace_missing:
+        if scheduled_at is not None and already_ran:
             return None
         if submitted is not None:
             db.execute("""INSERT INTO records VALUES (?,?,?,?,?) ON CONFLICT(scope,kind,id)
@@ -110,7 +114,7 @@ def latest_run(db, scope, search_id=DEFAULT_SEARCH):
                 'pool_count': progress_count(active_ids(db, scope, search_id), row['status'])}
 
 
-def refill(store, scope, *, search_id=DEFAULT_SEARCH, scheduled_at=None, lost=False):
+def refill(store, scope, *, search_id=DEFAULT_SEARCH, lost=False):
     pool = store.get(scope, 'settings', setting_key('finder_pool', search_id))
     if not pool:
         return
@@ -120,10 +124,10 @@ def refill(store, scope, *, search_id=DEFAULT_SEARCH, scheduled_at=None, lost=Fa
         latest = latest_run(db, scope, search_id)
     if not latest or latest['status'] in ('queued', 'running'):
         return
-    if not low and scheduled_at is None and pool['run_id'] is not None:
+    if not low and pool['run_id'] is not None:
         return
     try:
-        return enqueue(store, scope, search_id=search_id, scheduled_at=scheduled_at, replace_missing=low)
+        return enqueue(store, scope, search_id=search_id)
     except ValueError:
         # Offline, paused, or missing a profile. Keep the decision and retry on the next check.
         return
@@ -132,19 +136,15 @@ def refill(store, scope, *, search_id=DEFAULT_SEARCH, scheduled_at=None, lost=Fa
 def maintain_pools(store, *, at=None):
     instant = at or datetime.now(timezone.utc)
     with store.db() as db:
-        interviewed = {row[0] for row in db.execute("""SELECT scope FROM records
-            WHERE kind='settings' AND id='finder_profile'""")}
-        pools = db.execute("""SELECT scope,id FROM records
-            WHERE kind='settings' AND (id='finder_pool' OR id GLOB 'finder_pool:*')""").fetchall()
-    for scope in sorted(interviewed):
+        saved = db.execute("""SELECT scope,id FROM records WHERE kind='settings'
+            AND (id IN ('finder_criteria','finder_profile','finder_pool')
+                 OR id GLOB 'finder_criteria:*' OR id GLOB 'finder_pool:*')""").fetchall()
+    searches = {(scope, key.partition(':')[2] or DEFAULT_SEARCH) for scope, key in saved}
+    for scope, search_id in sorted(searches):
         try:
-            enqueue(store, scope, scheduled_at=instant)
+            enqueue(store, scope, search_id=search_id, scheduled_at=instant)
         except ValueError:
             continue
-    for scope, key in pools:
-        search_id = key.partition(':')[2] or DEFAULT_SEARCH
-        if search_id != DEFAULT_SEARCH or scope not in interviewed:
-            refill(store, scope, search_id=search_id, scheduled_at=instant)
 
 
 def execute_finder(store, run):
