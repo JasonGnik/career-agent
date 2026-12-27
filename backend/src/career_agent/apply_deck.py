@@ -1870,7 +1870,7 @@ def saved_ids(store, scope, *, include_new=False, run_id=None, as_of=None, searc
     profile = ranking_profile(criteria.profile, summary['facts'])
     today = as_of or datetime.now(timezone.utc).date()
     if summary['resume_name']:
-        refresh_fit(store, scope, search_id, evidence(store, scope, profile))
+        refresh_fit(store, scope, search_id, evidence(store, scope, profile), scored_only=True)
     with store.db() as db:
         visible = visible_job_ids(db, scope, search_id=search_id)
         rows = db.execute("""SELECT id, posting, overall, status FROM finder_jobs f

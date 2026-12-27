@@ -293,19 +293,20 @@ def grade(job, candidate, cached=None):
                        required_skills=required, preferred_skills=preferred)
 
 
-def refresh_fit(store, scope, search_id, candidate):
+def refresh_fit(store, scope, search_id, candidate, *, scored_only=False):
     # Preserve legacy rankings until we have both posting text and a selected résumé.
     with store.db() as db:
         register_posting_hash(db)
         rows = db.execute("""SELECT f.id, posting, assessment, c.payload AS cached FROM finder_jobs f
             LEFT JOIN records c ON c.scope=f.scope AND c.kind='card_extraction' AND c.id=posting_hash(f.posting)
             WHERE f.scope=:scope AND search_id=:search
+            AND (NOT :scored_only OR overall IS NOT NULL)
             AND (overall IS NULL OR json_extract(assessment,'$.fit_key') <> :key
                 OR (:has_resume AND (assessment IS NULL OR assessment='{}')
                     AND trim(json_extract(posting,'$.description')) <> '')
                 OR (json_extract(assessment,'$.fit_key') IS NOT NULL
                     AND json_extract(assessment,'$.posting_hash') IS NOT posting_hash(f.posting)))""",
-            dict(scope=scope, search=search_id, key=candidate.key,
+            dict(scope=scope, search=search_id, key=candidate.key, scored_only=scored_only,
                  has_resume=candidate.has_resume and bool(candidate.facts))).fetchall()
     updates = []
     for row in rows:
