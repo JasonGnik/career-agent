@@ -14,6 +14,31 @@ def education_field(key):
                      required=True, section='Education')
 
 
+def test_approved_checkbox_group_survives_dependent_field_refresh():
+    from career_agent.ats_drafting import Draft
+    from career_agent.ats_filler import fill_fields, readback
+
+    group = FormField(id='skills[]', name='skills[]', label='Skills', required=True,
+                      type='multi_select', raw_type='multi_value_multi_select',
+                      options=[Option(value='sql', label='SQL'), Option(value='go', label='Go')])
+    role = FormField(id='role', name='role', label='Role', required=True, type='text', raw_type='input_text')
+    form = ApplicationForm(ats='greenhouse', board='sample', job_id='1', title='Engineer',
+                           apply_url='about:blank', source_url='', fields=[group, role])
+    answers = {group.id: Answer(value=['sql']), role.id: Answer(value='Engineer')}
+    draft = Draft(answers=answers, required_fields=2, answered_required=2, field_coverage=1)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.set_content("""<form><div id="skills"><input type="checkbox" name="skills[]" value="sql">
+          <input type="checkbox" name="skills[]" value="go"></div>
+          <input name="role" oninput="skills.innerHTML=skills.innerHTML"></form>""")
+        report = fill_fields(page, form, draft, {})
+        assert not report['failures']
+        observed = {row['id']: row['raw_value'] for row in readback(page, form)}
+        assert observed == {group.id: ['sql'], role.id: 'Engineer'}
+        browser.close()
+
+
 def test_greenhouse_checkbox_group_requires_an_approved_option():
     field = FormField(id='question_2[]', name='question_2[]', label='Source', required=True,
                       type='multi_select', raw_type='multi_value_multi_select',

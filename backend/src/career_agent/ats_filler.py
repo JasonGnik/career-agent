@@ -581,7 +581,8 @@ def fill_fields(page: Page, form: ApplicationForm, draft: Draft, files: dict[str
     handoffs = []
     attached_groups = set()
     unused_alternatives = []
-    for field in sorted(form.fields, key=lambda f: (not f.file_upload, f.raw_type != 'phone_country')):
+    for field in sorted(form.fields, key=lambda f: (not f.file_upload, f.raw_type != 'phone_country',
+                                                     f.raw_type == 'multi_value_multi_select')):
         answer = draft.answers[field.id]
         guarded = form.ats == 'greenhouse' and greenhouse_guard.survey(field)
         value = answer.value
