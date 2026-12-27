@@ -120,7 +120,13 @@ export function Interview({ data, update }: { data: Intake; update: (data: Intak
   const index = Math.max(0, path.findIndex(s => s.id === data.tap_step));
   const { id, title, control: Widget, defaults, optional } = path[index];
   const sectionStart = ['resume', 'salary_expectation', 'legal_name', 'years.experience', 'posting_age', 'eeo_pronouns'];
-  const group = sectionStart.findLastIndex(key => steps.findIndex(step => step.id === key) <= steps.indexOf(path[index]));
+  const groupOf = (step: Step) => sectionStart.findLastIndex(key => steps.findIndex(s => s.id === key) <= steps.indexOf(step));
+  const group = groupOf(path[index]);
+  const questions = path.filter(step => groupOf(step) === group);
+  const number = questions.indexOf(path[index]) + 1;
+  const shown = useRef(0);
+  const [pace, setPace] = useState<number[]>([]);
+  const minutes = pace.length < 2 ? null : Math.ceil(pace.reduce((a, b) => a + b, 0) / pace.length * (questions.length - number + 1) / 60000);
   const sectionName = ['Search', 'Eligibility', 'Contact', 'Experience', 'Preferences', 'Voluntary disclosures'][group];
   const inputs = path[index].inputs?.filter(key => data.fields[key]);
   const values = { ...defaults, ...data.values, ...edits };
@@ -141,6 +147,7 @@ export function Interview({ data, update }: { data: Intake; update: (data: Intak
   } = {}) {
     if (saving.current) return;
     if (file && (!file.size || file.size > 5000000)) return fail('Choose a nonempty résumé up to 5 MB.');
+    const elapsed = performance.now() - shown.current;
     saving.current = true;
     fail('');
     working(file ? 'Reading résumé…' : 'Saving…');
@@ -173,6 +180,7 @@ export function Interview({ data, update }: { data: Intake; update: (data: Intak
           fail(next.issues[gap] ?? next.fields[gap].description);
         }
       }
+      if (!file && !back && id !== 'resume' && !gap && elapsed < 120000) setPace(previous => [...previous, elapsed]);
       revisit(previous => previous + 1);
       update(next);
       edit({});
@@ -186,6 +194,7 @@ export function Interview({ data, update }: { data: Intake; update: (data: Intak
   }
 
   useEffect(() => {
+    shown.current = performance.now();
     window.scrollTo(0, 0);
     section.current?.querySelector<HTMLElement>('fieldset:not([inert]) h1')?.focus({ preventScroll: true });
   }, [id, visit]);
@@ -218,7 +227,8 @@ export function Interview({ data, update }: { data: Intake; update: (data: Intak
   return <MotionConfig reducedMotion="user">
     <section className="tap" ref={section} aria-busy={!!busy}>
       <header>
-        <span>{sectionName} · {index + 1} of {path.length}</span>
+        <span>{sectionName} · {number} of {questions.length}
+          {minutes && ` · ~${minutes} min left in section`}</span>
         <div className="tap-progress" role="progressbar" aria-label="Interview progress" aria-valuenow={index + 1} aria-valuemax={path.length}>
           <motion.div animate={{ scaleX: (index + 1) / path.length }} transition={spring}/>
         </div>

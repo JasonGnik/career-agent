@@ -511,3 +511,20 @@ test('cover letter choice carries across settings, interview and profile without
   await page.reload();
   await expect(page.getByLabel('Cover letter text')).toHaveValue('I am interested in {role} at {company}.');
 });
+
+test('role suggestions prefer the exact family and count only questions in this section', async ({page}) => {
+  const {draft} = await setup(page);
+  draft.tap_step = 'target_roles';
+  draft.values = {target_roles:['QA Engineer'], adjacent_roles:[]};
+  await page.route('**/api/finder/options', r => r.fulfill({json:{
+    roles:{qa:['QA Engineer','Test Engineer'], deployment:['Forward Deployed Engineer','Deployment Engineer']},
+    rule_schema:{$defs:{job_family:{oneOf:[]}}},
+  }}));
+  await page.goto('/interview');
+  await expect(page.getByText('Search · 2 of 2')).toBeVisible();
+  const group = page.getByRole('group', {name:'Related roles'});
+  await expect(group.getByRole('button', {name:'Test Engineer'})).toHaveAttribute('title', 'Related to QA Engineer');
+  await expect(group.getByText(/Deploy/)).toHaveCount(0);
+  await page.getByLabel('Job title').fill('Deployment Engineer');
+  await expect(page.getByRole('button', {name:'Add', exact:true})).toBeEnabled();
+});
