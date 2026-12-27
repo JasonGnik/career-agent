@@ -1848,6 +1848,10 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
         return answer
     if not job.get('posting_flag') and (answer := confirmed_interview_answer(
             field, q, evidence.get('interview'), profile.get('answer_preferences'))):
+        if field.type == 'text' and answer.source == 'profile.interview.degree.held':
+            school = education_answer(field, q, evidence.get('education', []))
+            if school and normalize(school.value).startswith(evidence["interview"]["degree.held"]):
+                return school
         return answer
     if (not job.get('posting_flag') and not field.survey and not human_only(field)
             and (answer := screening_answer(field, q, question_context(field), profile, evidence, job))):
@@ -2224,7 +2228,7 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
         confirmed = profile_draft(form, job, profile, {}, evidence).answers
     for field in form.fields:
         stored = answers.get(field.id) or {}
-        if stored.get('source') in ('job_answer', 'profile.ai'):
+        if stored.get('source') in ('job_answer', 'profile.ai', 'required draft'):
             continue
         if (candidate and stored.get('source') in CONTACT_SOURCES
                 and (stored.get('evidence') or profile.get(stored['source'].removeprefix('profile.')))):

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from .application_judgment import eligibility_question, normalize
-from .ats_consent import restrictive_agreement_answer
+from .ats_consent import biometric, restrictive_agreement_answer
 from .ats_drafting import (Answer, DECLINE_OPTIONS, US, _choice, _country_answer, compatible_answer,
                            outside_applicant_section, residence_conflict)
 from .ats_locations import label_country
@@ -531,8 +531,6 @@ def policy_choice(field, question, prefs):
     if question.startswith('please note that some positions may not be authorized or eligible for sponsorship') and (
             question.endswith('to signify that you have read and understand this notice')):
         return remembered_choice(field, 'Acknowledge')
-    if question == 'fraud / identity verification':
-        return remembered_choice(field, 'I acknowledge and consent to the fraud/identity-verification biometric check as described.')
     if question == 'ai policy for interviewers' and 'if you have read and agree' in question_context(field):
         return remembered_choice(field, 'Yes')
     if question == ('if yes you will require sponsorship: are you willing to answer questions to help the '
@@ -549,7 +547,15 @@ def workplace_requirement(field, question, key, prefs):
     return wording != question and not eligibility_question(field.model_copy(update={'label': wording}))
 
 
+def biometric_review(field):
+    decline = unique_option(field, lambda label: bool(re.match(r'^(?:no$|i (?:do not consent|decline)\b)', label)))
+    return Answer(value=decline, source='review draft',
+                  reason='Review this biometric check. Declining may prevent you from continuing.')
+
+
 def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None, country='', interview=None):
+    if biometric(field):
+        return biometric_review(field)
     if field.file_upload or field.type in ('hidden', 'file', 'unsupported') or outside_applicant_section(field):
         return None
     if re.search(r"\b(?:referee|reference|manager|parent|supervisor|guardian|spouse|child|dependent)['’]s\b",

@@ -474,7 +474,7 @@ def _set(page: Page, controls: Locator, kind: str, field: FormField, value: str 
         expected = _choices(options, kind, field, values)
         for item, option in zip(controls.all(), options, strict=True):
             token = option['key']
-            if kind in ('checkbox', 'radio') and option['styled']:
+            if kind in ('checkbox', 'radio') and (option['styled'] or kind == 'checkbox' and item.is_visible()):
                 if (kind == 'checkbox' or token in expected) and option['checked'] != (token in expected):
                     item.evaluate("e=>{if(e.matches('input[type=radio],input[type=checkbox]')) e.click()}")
             elif kind == 'checkbox':
@@ -581,7 +581,8 @@ def fill_fields(page: Page, form: ApplicationForm, draft: Draft, files: dict[str
     handoffs = []
     attached_groups = set()
     unused_alternatives = []
-    for field in sorted(form.fields, key=lambda f: (not f.file_upload, f.raw_type != 'phone_country')):
+    for field in sorted(form.fields, key=lambda f: (not f.file_upload, f.raw_type != 'phone_country',
+                                                     f.raw_type in ('multi_value_multi_select', 'checkbox'))):
         answer = draft.answers[field.id]
         guarded = form.ats == 'greenhouse' and greenhouse_guard.survey(field)
         value = answer.value

@@ -22,6 +22,8 @@ from career_agent.config import ROOT, environment_settings
 SCOPE = 'local-candidate'
 QUESTION = 'Describe a project with reporting tools in one sentence.'
 ANSWER = 'I built a sample reporting tool.'
+REQUIRED = 'What would you improve in our reporting process?'
+SUGGESTION = 'I would start by checking reports for missing data.'
 BASE = 'http://127.0.0.1:3012'
 
 
@@ -31,6 +33,8 @@ def reply(tool):
                            [('Canopy', 'company'), ('Designer', 'role'), ('Taylor Placeholder', 'name')]])
     if tool == 'propose_profile':
         return proposed_answers()
+    if tool == 'draft_required_answers':
+        return dict(answers=[dict(field_id='1', answer=SUGGESTION, ask='')])
     if tool == 'draft_apply_answers':
         return {'responses': [{'field_id': QUESTION, 'answer': {'text': ANSWER, 'fact_ids': ['sample-tool']}}]}
     if tool == 'check_apply_card':
@@ -63,8 +67,9 @@ def prepare(store):
 
     def form(posting):
         schema = fixture_schema(posting)
-        schema.fields.append(FormField(id=QUESTION, name=QUESTION, label=QUESTION, type='textarea',
-                                       raw_type='textarea', required=True))
+        for label in (REQUIRED, QUESTION):
+            schema.fields.append(FormField(id=label, name=label, label=label, type='textarea',
+                                           raw_type='textarea', required=label == REQUIRED))
         return schema
 
     run = store.claim()
@@ -180,12 +185,14 @@ def walkthrough(page, store, evidence, flow):
         answer = page.get_by_role('region', name='Proposed application').get_by_label(QUESTION)
         expect(answer).to_have_value(ANSWER, timeout=10000)
         card = store.get(SCOPE, 'apply_card', f'finder-{number}')
+        assert card['answers'][REQUIRED]['value'] == SUGGESTION
+        assert card['answers'][REQUIRED]['needs_review']
         events = store.events(SCOPE, card['answer_draft_run_id'])
         calls = [e['payload'] for e in events if e['kind'] == 'usage']
         tools = [e['payload']['tool'] for e in events if e['kind'] == 'tool_started']
         print(provider, tools, flush=True)
-        assert tools == ['draft_apply_answers', 'check_atomic_claims', 'check_apply_card']
-        assert len(calls) == 3 and all(c.get('provider', 'anthropic') == provider for c in calls)
+        assert tools == ['draft_required_answers', 'draft_apply_answers', 'check_atomic_claims', 'check_apply_card']
+        assert len(calls) == len(tools) and all(c.get('provider', 'anthropic') == provider for c in calls)
         shot(f'apply-{provider}')
 
     page.set_default_timeout(6000)
@@ -387,7 +394,7 @@ else:
 """)
     cli.chmod(0o700)
     cli.with_suffix('.json').write_text(json.dumps({name: reply(name) for name in
-        ('draft_apply_answers', 'check_apply_card', 'check_atomic_claims')}))
+        ('draft_required_answers', 'draft_apply_answers', 'check_apply_card', 'check_atomic_claims')}))
     os.environ['PATH'] = str(data) + os.pathsep + os.environ['PATH']
     if shutil.which('codex') != str(cli):
         sys.exit('The CLI fixture must be executable.')

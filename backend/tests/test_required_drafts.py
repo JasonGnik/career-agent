@@ -144,3 +144,98 @@ def test_credential_menus_distinguish_job_titles_from_designations(fact):
         assert value == ['None'] and answer['needs_review']
     else:
         assert value != ['None']
+
+
+def test_batch_only_receives_questions_unresolved_by_the_review_rules():
+    from career_agent.apply_deck import draft_questions
+
+    tools = question('Which tools have you used?', 'Snowflake', 'Tableau', 'None of the above', kind='multi_select')
+    story = question('Why this team?', kind='textarea').model_copy(update={'id': 'story'})
+    form = ApplicationForm(ats='greenhouse', board='sample', job_id='1', title='Analyst',
+                           apply_url='', source_url='', fields=[tools, story])
+    card = dict(job=dict(company='Example', title='Analyst'),
+                answers={field.id: Answer().model_dump() for field in form.fields})
+    facts = dict(draft_required=True, interview=INTERVIEWED, disclosures={},
+                 rule_rows=[dict(key='experience.a.bullet.1', value='Wrote SQL queries.')])
+    candidate = dict(answer_preferences={}), ApplyProfile(), facts
+    assert draft_questions(form, card, candidate) == [story]
+    complete_review(form, card, card['job'], candidate, False)
+    assert card['answers'][tools.id]['value'] == [tools.options[-1].value]
+    assert card['answers'][tools.id]['needs_review']
+
+
+def test_broad_experience_choice_uses_a_unique_job_title_match():
+    field = question('What type of implementations have you primarily managed?',
+                     'Software / SaaS implementations', 'Hardware / device implementations', 'Internal projects only')
+    rows = [dict(key='experience.a.title', value='Software Engineer', quote='Software Engineer')]
+    value, answer, _ = review(field, rows=rows, preferences={'draft_unverified': True})
+    assert value == 'Software / SaaS implementations'
+    assert answer['needs_review'] and answer['evidence'][0]['quote'] == 'Software Engineer'
+    rows.append(dict(key='experience.b.title', value='Hardware Engineer'))
+    assert review(field, rows=rows, preferences={'draft_unverified': True})[0] is None
+
+
+def test_mixed_batch_keeps_cited_work_and_asks_for_confirmation():
+    from career_agent.apply_deck import draft_questions
+
+    work = question('What is the most exceptional thing you have done that nobody asked you to do?', kind='textarea')
+    other = question('What would you like to learn here?', kind='textarea').model_copy(update={'id': 'other'})
+    reflection = question('What has been your favorite project or proudest accomplishment? Why?',
+                          kind='textarea').model_copy(update={'id': 'reflection'})
+    form = ApplicationForm(ats='greenhouse', board='sample', job_id='1', title='Analyst',
+                           apply_url='', source_url='', fields=[work, other, reflection])
+    quote = 'Built a scheduler and reduced delays for dispatchers.'
+    row = dict(id='a', key='experience.a.bullet.1', status='active', confidence=1, value=quote, quote=quote)
+    candidate = (dict(answer_preferences={}), ApplyProfile(),
+                 dict(draft_required=True, experience=[row], rule_rows=[row], interview=INTERVIEWED, disclosures={}))
+    job = dict(company='Example', title=form.title)
+    card = dict(job=job, answers={f.id: Answer().model_dump() for f in form.fields})
+    assert draft_questions(form, card, candidate) == [other, reflection]
+    complete_review(form, card, job, candidate, False)
+    answer = card['answers'][work.id]
+    assert answer['value'] == 'I built a scheduler and reduced delays for dispatchers.'
+    assert answer['needs_review'] and 'initiative' in answer['reason']
+
+
+@pytest.mark.parametrize('label,key', [('GitHub profile', 'github_url'), ('LinkedIn profile', 'linkedin_url'),
+                                       ('portfolio', 'portfolio_url'), ('personal website', 'website')])
+def test_link_presence_requires_the_matching_saved_link(label, key):
+    from datetime import date
+    from career_agent.review_drafts import review_draft
+
+    field = question(f'Do you have a {label}?', 'No', 'Yes')
+    profile = dict(answer_preferences=dict(draft_unverified=True))
+    assert not review_draft(field, profile, [], date.today(), 'other')
+    profile[key] = 'https://example.invalid/profile'
+    answer = review_draft(field, profile, [], date.today(), 'other')
+    assert answer.value == '1' and answer.needs_review
+
+
+def test_required_text_experience_draft_checks_for_related_work_before_suggesting_no():
+    field = question('Do you have experience using Trello tools in a project management capacity? If so, describe.',
+                     kind='text')
+    rows = [dict(key='experience.a.bullet.1', value='Built Python services and updated databases.')]
+    value, answer, _ = review(field, rows=rows, preferences={'draft_unverified': True})
+    assert value == 'No' and answer['needs_review']
+    essay = question('Do you have experience using Trello, and how would you manage a backlog?', kind='textarea')
+    assert review(essay, rows=rows, preferences={'draft_unverified': True})[0] != 'No'
+    rows.append(dict(key='skills.1', value='Trello'))
+    assert review(field, rows=rows, preferences={'draft_unverified': True})[0] != 'No'
+
+
+def test_selected_job_board_resolves_required_detail_before_batch():
+    from career_agent.apply_deck import draft_questions
+
+    source = question('How did you hear about Example?', 'Online job board (specify below)', 'Referral', kind='multi_select')
+    detail = question('Please share additional detail for each option you selected above', kind='text').model_copy(
+        update={'id': 'detail'})
+    essay = question('What would you like to learn here?', kind='textarea').model_copy(update={'id': 'essay'})
+    form = ApplicationForm(ats='greenhouse', board='sample', job_id='1', title='Analyst',
+                           apply_url='', source_url='', fields=[source, detail, essay])
+    candidate = (dict(answer_preferences={}), ApplyProfile(),
+                 dict(draft_required=True, interview=INTERVIEWED, rule_rows=[], disclosures={}))
+    card = dict(job=dict(company='Example', title=form.title), answers={f.id: Answer().model_dump() for f in form.fields})
+    assert draft_questions(form, card, candidate) == [essay]
+    complete_review(form, card, card['job'], candidate, False)
+    assert card['answers']['detail']['value'] == 'Indeed'
+    assert card['answers']['detail']['needs_review']

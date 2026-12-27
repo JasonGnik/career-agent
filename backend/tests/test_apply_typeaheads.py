@@ -14,6 +14,35 @@ def education_field(key):
                      required=True, section='Education')
 
 
+def test_approved_checkbox_group_survives_dependent_field_refresh():
+    from career_agent.ats_drafting import Draft
+    from career_agent.ats_filler import fill_fields, readback
+
+    group = FormField(id='skills[]', name='skills[]', label='Skills', required=True,
+                      type='multi_select', raw_type='multi_value_multi_select',
+                      options=[Option(value='sql', label='SQL'), Option(value='go', label='Go')])
+    consent = FormField(id='consent', name='consent', label='Consent', required=True,
+                        type='multi_select', raw_type='checkbox', options=[Option(value='1', label='I consent')])
+    role = FormField(id='role', name='role', label='Role', required=True, type='text', raw_type='input_text')
+    form = ApplicationForm(ats='greenhouse', board='sample', job_id='1', title='Engineer',
+                           apply_url='about:blank', source_url='', fields=[group, role, consent])
+    answers = {group.id: Answer(value=['sql']), role.id: Answer(value='Engineer'), consent.id: Answer(value=['1'])}
+    draft = Draft(answers=answers, required_fields=3, answered_required=3, field_coverage=1)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.set_content("""<form><div id="skills"><input type="checkbox" name="skills[]" value="sql"
+          onchange="this.form.consent.checked=false">
+          <input type="checkbox" name="skills[]" value="go"></div>
+          <input name="role" oninput="skills.innerHTML=skills.innerHTML">
+          <input type="checkbox" name="consent" value="1"></form>""")
+        report = fill_fields(page, form, draft, {})
+        assert not report['failures']
+        observed = {row['id']: row['raw_value'] for row in readback(page, form)}
+        assert observed == {group.id: ['sql'], role.id: 'Engineer', consent.id: ['1']}
+        browser.close()
+
+
 def test_greenhouse_checkbox_group_requires_an_approved_option():
     field = FormField(id='question_2[]', name='question_2[]', label='Source', required=True,
                       type='multi_select', raw_type='multi_value_multi_select',
@@ -143,3 +172,23 @@ def test_directory_miss_retains_candidate_school_for_review():
     transport = httpx.MockTransport(lambda _: httpx.Response(200, json={'items': [{'text': 'Other'}]}))
     prepare_education(posting, [school], answers, transport)
     assert answers[school.id].value == 'Example University' and answers[school.id].needs_review
+
+
+def test_moving_checkbox_changes_only_the_approved_selection():
+    field = FormField(id='skills', name='skills', label='Skills', required=True, type='multi_select',
+                      raw_type='multi_value_multi_select', options=[Option(value='sql', label='SQL'),
+                                                                   Option(value='go', label='Go')])
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.set_content("""<style>@keyframes move {to { transform: translateX(200px) }}
+          input { animation: move 1s linear infinite alternate }</style>
+          <input name="skills" type="checkbox" value="sql" onchange="changes++">
+          <input name="skills" type="checkbox" value="go" disabled>
+          <script>window.changes=0</script>""")
+        boxes = page.locator('input')
+        for _ in range(2):
+            assert _set(page, boxes, 'checkbox', field, ['sql']) == ['sql']
+        assert page.evaluate('changes') == 1
+        assert not boxes.last.is_checked()
+        browser.close()
