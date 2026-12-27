@@ -190,3 +190,37 @@ def test_legacy_answer_usage_requires_unambiguous_charge(client, count):
     store.event(SCOPE, 'run', 'answer_usage', dict(provider='meta', usage=dict(input_tokens=11)))
     rows = client.get('/costs').json()['rows']
     assert sum(row['input_tokens'] or 0 for row in rows) == (11 if count == 1 else 0)
+
+
+def test_costs_budget_and_tracker_share_local_day_across_dst(client, monkeypatch):
+    import time
+    from career_agent.applications import tracker_summary
+    from career_agent.costs import daily_budget
+
+    if not hasattr(time, 'tzset'):
+        pytest.skip('requires POSIX timezone switching')
+    store = client.app.state.store
+    stamp = '2026-03-09T06:30:00+00:00'  # Sunday in California, Monday in Chicago.
+    row = dict(id='boundary', status='submitted', submitted_at=stamp,
+               events=[dict(status='submitted', occurred_at=stamp, origin='browser_confirmation')])
+    store.put(SCOPE, 'application', 'boundary', row)
+    charge = store.reserve(SCOPE, 'boundary', .25, 5, 5)
+    store.settle(SCOPE, charge, .15)
+    with store.db() as db:
+        db.execute('UPDATE charges SET created_at=? WHERE id=?', (stamp, charge))
+    try:
+        with monkeypatch.context() as patch:
+            patch.setenv('TZ', 'America/Los_Angeles')
+            time.tzset()
+            assert store.preferences(SCOPE)['timezone'] == 'America/Chicago'
+            with store.db() as db:
+                budget = daily_budget(db, SCOPE, stamp)
+            assert budget['today'] == date(2026, 3, 8) and budget['settled_usd'] == .15
+            sunday = client.get('/costs?date=2026-03-08').json()
+            monday = client.get('/costs?date=2026-03-09').json()
+            assert sunday['submitted'] == 1 and [r['settled_usd'] for r in sunday['rows']] == [.15]
+            assert monday['submitted'] == 0 and not monday['rows']
+            assert tracker_summary(store, SCOPE, rows=[row])['daily'] == [
+                dict(date='2026-03-08', submitted=1, dry_run_filled=0)]
+    finally:
+        time.tzset()
