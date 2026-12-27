@@ -49,7 +49,7 @@ from .deck_answers import (PROJECT_OUTCOME_QUESTION, adjacent_follow_up, answer_
                            project_outcome_parent, record_card_edit, refresh_profile_answers, remember_answer,
                            resolve_follow_ups, resolve_selected_sponsorship,
                            review_question_ids, screening_key, selected_sponsorship_country, selected_sponsorship_fields,
-                           selected_letter_answer, standard, visa_details_follow_up, writable_letter)
+                           selected_letter_answer, standard, status_dates, visa_details_follow_up, writable_letter)
 from .deck_browser import EMAIL_VERIFICATION_REASON, dry_run_placeholder_files, fill_approved, submit_enabled
 from .deck_profile_answers import reconcile_ashby_education
 from .deck_choices import (automatic_salary, CHOICE_PROPOSAL, CHOICE_TYPES, SENSITIVE_PROPOSALS,
@@ -1166,6 +1166,8 @@ def draft_questions(form, card, candidate=None):
     questions = []
     for index, field in enumerate(form.fields):
         answer = answers[field.id]
+        if status_dates(field):
+            continue
         if general and field.required:
             if (field.id in pending and not field.file_upload and field.type not in ('unsupported', 'file')
                     and field.control_id != 'account-gate' and not outside_applicant_section(field)

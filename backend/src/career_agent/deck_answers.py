@@ -65,6 +65,7 @@ UNRESTRICTED_US = re.compile(
     rf'are you (?:currently |legally )*authori[sz]ed to work (?:without restriction |for any employer )?in (?:the )?{US}'
     r'(?:(?:,? for any employer,?)? without (?:any )?restrictions?| on a full[- ]time basis(?: without restriction)?'
     r'(?: and without visa sponsorship of any kind)?| on a full[- ]time basis for any employer without restriction)?')
+US_CITIZEN_QUESTION = re.compile(rf'are you (?:currently )?a (?:citizen of (?:the )?{US}|{US} citizen)')
 US_CITIZEN_LABEL = re.compile(r'\b(?:u\.?s\.?|united states) citizen\b')
 VISA_DETAILS_FOLLOW_UP = 'please provide visa status and expiration if applicable'
 
@@ -443,7 +444,6 @@ def matching_rule(question, rules):
 def confirmed_us_citizen(cfg):
     if cfg and (rule := matching_rule('are you a us citizen', cfg.standard_answers[:cfg._private_rule_count or 0])):
         return not rule.flag and normalize(rule.answer or '') == 'yes'
-    return False
 
 
 def us_work_without_sponsorship(profile):
@@ -509,6 +509,18 @@ def us_status_labels(question, citizen):
     return []
 
 
+STATUS_DATES = re.compile(
+    r'(?:export control (?:and|&) compliance: for the sole purpose of determining export licensing requirements, )?'
+    r'(?:please )?list (?:any countries of which you are a citizen or legal permanent resident,? '
+    r'and when you obtained such status|(?:each country where you hold|your countries of) citizenship or '
+    r'permanent residence and the date you (?:obtained|acquired) (?:each|that) status)')
+
+
+def status_dates(field):
+    return (field.required and field.type in ('text', 'textarea')
+            and STATUS_DATES.fullmatch(normalize(field.label).rstrip('?.: ')))
+
+
 def us_work_status(field, q, profile, cfg, country, interview):
     if (field.survey or human_only(field) or outside_applicant_section(field)
             or field.type not in ('boolean', 'single_select', 'text', 'textarea')):
@@ -544,6 +556,21 @@ def us_work_status(field, q, profile, cfg, country, interview):
     if (auth and auth[1] == 'No') or (sponsor and sponsor[1] == 'Yes'):
         return None
     source = 'profile.citizenship' if private else 'profile.interview.work_authorization.status'
+    if status_dates(field) and not context and (profile.get('answer_preferences') or {}).get('draft_unverified', True):
+        if citizen and private is False:
+            return None
+        for key, expected in (('work_authorization', True), ('visa_sponsorship', False)):
+            if any(value is not expected for name, value in profile.get(key, {}).items()
+                   if country_name(name) == 'United States'):
+                return None
+        for label, saved in profile.get('answers', {}).items():
+            if (US_CITIZEN_QUESTION.fullmatch(normalize(label).rstrip('?.: '))
+                    and normalize(str(saved)) != ('yes' if citizen else 'no')):
+                return None
+        role = 'citizen' if citizen else 'permanent resident'
+        return Answer(value=f'United States ({role})', source='review draft', needs_review=True,
+                      reason=f'Add the date you became a US {role}. Include any other countries of citizenship '
+                             'or permanent residence and their dates.')
     if field.type in ('text', 'textarea') and re.fullmatch(
             r'in (?:which|what) countries do you have (?:the |an )?unrestricted right to work', q):
         return Answer(value='United States', source=source, needs_review=True,
@@ -1761,7 +1788,7 @@ def confirmed_interview_answer(field, question, values, preferences=None):
         if labels and (answer := _choice(field, '\n'.join(labels))):
             return standard(answer, 'Matched the employment types you selected.', 'profile.interview.employment_types')
         return None
-    if re.fullmatch(rf'are you (?:currently )?a (?:citizen of (?:the )?{US}|{US} citizen)', question):
+    if US_CITIZEN_QUESTION.fullmatch(question):
         question = 'are you a us citizen'
     if re.fullmatch(r"(?:do you (?:have|hold|possess)|have you (?:earned|completed|obtained)) "
                     r"(?:at least )?a bachelor(?:['’]?s)? degree(?: or higher)?", question):
@@ -2228,6 +2255,8 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
         confirmed = profile_draft(form, job, profile, {}, evidence).answers
     for field in form.fields:
         stored = answers.get(field.id) or {}
+        if stored.get('source') in ('review draft', 'required draft') and status_dates(field):
+            stored = answers[field.id] = Answer().model_dump()
         if stored.get('source') in ('job_answer', 'profile.ai', 'required draft'):
             continue
         if (candidate and stored.get('source') in CONTACT_SOURCES
