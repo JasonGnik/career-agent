@@ -17,6 +17,7 @@ from fastapi import HTTPException
 
 from .backup import Backup
 from .portable import DATABASES, export_profile, import_profile
+from .workday_accounts import WorkdayVault
 
 MAX_UPLOAD = 50_000_000
 MANIFESTS = '/rest/v1/profile_snapshots'
@@ -45,10 +46,15 @@ def validate_workspace(stage):
                 raise ValueError('Unsupported database schema. Export with the current version.')
 
 
-def restore(archive, data):
+def restore(archive, data, accounts=None):
     if archive.stat().st_size > MAX_UPLOAD:
         raise ValueError('Profile exceeds the hosted 50 MB limit.')
-    return import_profile(archive, data, validate=validate_workspace, max_bytes=1024**3)
+
+    def install(stage):
+        if accounts:
+            WorkdayVault(stage).install(accounts, data)
+
+    return import_profile(archive, data, validate=validate_workspace, max_bytes=1024**3, before_install=install)
 
 
 UNAVAILABLE = 'Account service unavailable. Check your connection or ask the project owner to resume Supabase, then retry.'
@@ -64,6 +70,7 @@ class Login:
     refresh: str | None
     backup: Backup | None = field(default=None, repr=False)
     backup_locked: bool = False
+    erase_pending: bool = False
 
 
 def account_email(value):
@@ -204,7 +211,7 @@ class Supabase:
         if (data / 'application.db').is_file():
             return True
         saved = await self.latest(owner, token)
-        if not saved:
+        if not saved or saved['counts'].get('deleted'):
             return False
         checksum = saved['sha256']
         encrypted = saved.get('counts', {}).get('encrypted')
@@ -213,12 +220,13 @@ class Supabase:
         if passphrase and not encrypted:
             raise ValueError('Backup changed. Sign in again.')
         payload = await self.download(owner, token, checksum)
+        accounts = None
         if encrypted:
-            payload = await asyncio.to_thread(Backup.open, owner, passphrase, payload)
+            payload, accounts = await asyncio.to_thread(Backup.open, owner, passphrase, payload)
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / 'copy.careerprofile'
             archive.write_bytes(payload)
-            await asyncio.to_thread(restore, archive, data)
+            await asyncio.to_thread(restore, archive, data, accounts)
         return True
 
     async def save(self, login, data, passphrase=None):
@@ -228,11 +236,12 @@ class Supabase:
         previous = await self.latest(owner, token)
         if checkpoint and (not previous or previous['sha256'] != checkpoint):
             raise ValueError('Backup changed on another device. Automatic backup paused.')
+        prior_accounts = {}
         if previous and previous.get('counts', {}).get('encrypted') and not checkpoint:
             if not passphrase:
                 raise ValueError('Use the desktop app to access this encrypted backup.')
             payload = await self.download(owner, token, previous['sha256'])
-            await asyncio.to_thread(Backup.open, owner, passphrase, payload)
+            _, prior_accounts = await asyncio.to_thread(Backup.open, owner, passphrase, payload)
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / 'copy.careerprofile'
             counts = await asyncio.to_thread(export_profile, data, archive, include_receipts=False)
@@ -242,7 +251,11 @@ class Supabase:
             if passphrase:
                 backup = await asyncio.to_thread(Backup, owner, passphrase)
             if backup:
-                payload = await asyncio.to_thread(backup.seal, payload)
+                accounts = await asyncio.to_thread(WorkdayVault(data).snapshot)
+                for host, record in prior_accounts.items():
+                    if any(accounts.get(host, {}).get(k) != record[k] for k in ('email', 'password')):
+                        raise HTTPException(409, 'The backup has different Workday passwords. Keep the original backup.')
+                payload = await asyncio.to_thread(backup.seal, payload, accounts)
                 counts = {'encrypted': True}
                 if len(payload) > MAX_UPLOAD:
                     raise ValueError('Encrypted backup exceeds the 50 MB limit.')
@@ -256,16 +269,10 @@ class Supabase:
                 await self.download(owner, token, checksum)
             saved = {'user_id': owner, 'sha256': checksum, 'counts': counts,
                      'saved_at': datetime.now(timezone.utc).isoformat()}
-            if previous:
-                updated = await self.request('PATCH', MANIFESTS, token, json=saved,
-                                             params={'user_id': 'eq.' + owner, 'sha256': 'eq.' + previous['sha256']},
-                                             headers={'Prefer': 'return=representation'})
-            elif backup:
-                updated = await self.request('POST', MANIFESTS, token, json=saved,
-                                             headers={'Prefer': 'resolution=ignore-duplicates,return=representation'})
-            else:
+            if not previous and not backup:
                 await self.request('POST', MANIFESTS, token, json=saved)
                 return saved
+            updated = await self.publish(owner, token, previous, saved)
             if not updated.json():
                 if backup:
                     await self.request('DELETE', OBJECTS, token, json={'prefixes': [object_name]})
@@ -275,8 +282,43 @@ class Supabase:
                 if not current or current['sha256'] != checksum:
                     raise ValueError('Could not verify the saved backup.')
                 backup.checksum = checksum
+                backup.hosts = set(accounts)
                 login.backup = backup
-            if previous:
+            if previous and not previous['counts'].get('deleted'):
                 await self.request('DELETE', OBJECTS, token,
                                    json={'prefixes': [f"{owner}/{previous['sha256']}.careerprofile"]})
             return saved
+
+    async def publish(self, owner, token, previous, saved):
+        if previous:
+            return await self.request('PATCH', MANIFESTS, token, json=saved,
+                                      params={'user_id': 'eq.' + owner, 'sha256': 'eq.' + previous['sha256']},
+                                      headers={'Prefer': 'return=representation'})
+        return await self.request('POST', MANIFESTS, token, json=saved,
+                                  headers={'Prefer': 'resolution=ignore-duplicates,return=representation'})
+
+    async def delete_backup(self, owner, token):
+        previous = await self.latest(owner, token)
+        listing = '/storage/v1/object/list/career-profiles'
+        query = {'prefix': owner + '/', 'limit': 1000}
+        paths = []
+        while True:
+            page = dict(query, offset=len(paths))
+            rows = (await self.request('POST', listing, token, json=page)).json()
+            for row in rows:
+                if not re.fullmatch(r'[0-9a-f]{64}\.careerprofile', row['name']):
+                    raise HTTPException(409, 'Unexpected backup contents. Contact support.')
+                paths.append(owner + '/' + row['name'])
+            if len(rows) < query['limit']:
+                break
+            if len(paths) != len(set(paths)):
+                raise HTTPException(409, 'Backup list changed. Retry deletion.')
+        # The deployed table permits owner updates but no deletes. Retain only a deletion marker.
+        marker = dict(user_id=owner, sha256=secrets.token_hex(32), counts={'deleted': True},
+                      saved_at=datetime.now(timezone.utc).isoformat())
+        if not (await self.publish(owner, token, previous, marker)).json():
+            raise HTTPException(409, 'Backup changed on another device. Review and retry.')
+        for index in range(0, len(paths), 1000):
+            await self.request('DELETE', OBJECTS, token, json={'prefixes': paths[index:index + 1000]})
+        if (await self.request('POST', listing, token, json=query)).json():
+            raise HTTPException(409, 'Cloud files remain. Retry deletion.')

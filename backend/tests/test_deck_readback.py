@@ -13,7 +13,7 @@ from career_agent.ats_schema import ApplicationForm, FormField, coverage
 @pytest.fixture
 def dry_run(tmp_path, monkeypatch):
     def run(ats, markup, fields, values, url='https://example.invalid/application', *, sources=None):
-        def open_browser(pw, *, live):
+        def open_browser(pw, *, live, proxy=None):
             assert not live
             browser = pw.chromium.launch(headless=True)
             context = browser.new_context()

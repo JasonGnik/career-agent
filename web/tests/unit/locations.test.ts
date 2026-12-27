@@ -14,7 +14,7 @@ test('the plan shows only places enabled by the workplace selection', () => {
     const rule_profile = {...criteria.rule_profile, work_modes, locations: {tiers}};
     return renderToStaticMarkup(createElement(SearchPlan, {
       run: null, view: emptyProgress(), criteria: {...criteria, rule_profile}, options, busy: false,
-      cleared: 0, async onCleared() {}, error: '', warning: '', searchId: 'default', start() {}, edit() {},
+      cleared: 0, async onCleared() {}, error: '', warning: '', searchId: 'default', start() {}, edit() {}, addTarget() {},
     }));
   }
   const tiers = [['city:Madison, WI', 'remote_us']];

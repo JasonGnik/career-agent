@@ -20,6 +20,12 @@ The app encrypts credentials in `private/workday-accounts.json` under the curren
 
 Linux installations keep the key in `.secrets/candidate-accounts.key`. Anyone who can read both files can decrypt the vault.
 
+## What ships in the installer
+
+Treat the installed Google OAuth client as a **public client**. Anyone with the installer can extract its client ID and the value Google calls a client secret. Use only a Desktop app client for packaging. Never put a web server’s OAuth secret, a user token or a service account key in the installer.
+
+Career Agent opens the system browser and checks the sign-in session on the loopback callback. PKCE ties the authorization code to a verifier generated for that attempt. Keep access tokens, refresh tokens and the verifier private. Exclude them from screenshots, logs and support reports.
+
 ## Setting up Google for a local install
 
 If Settings asks for a Google setup file, select the Desktop OAuth JSON from your Google Cloud project. An installer or workspace administrator can provision that file at `google/client_secret.json` in the Career Agent data directory before setup. Users with a provisioned client can go straight to **Connect Gmail**. The client file stays outside the repository with owner-only permissions.

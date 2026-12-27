@@ -1,9 +1,7 @@
 """Read a public application, then bind approved answers to the same rendered form."""
 from contextlib import contextmanager
 from pathlib import Path
-import ipaddress
 import re
-import socket
 from tempfile import TemporaryDirectory
 from time import monotonic
 from urllib.parse import unquote, urlsplit
@@ -13,6 +11,7 @@ from playwright.sync_api import Error, sync_playwright
 from .ats_schema import (ASHBY, GREENHOUSE, LEVER, ApplicationForm, Posting,
                          parse_deck_posting as known_posting)
 from .challenge import DESKTOP_WAIT_MS, desktop_browser, minimize, show_challenge
+from .employer_network import employer_proxy
 from .generic_fields import extract_fields
 
 AGGREGATORS = ('linkedin.com', 'freehire.me', 'indeed.com', 'glassdoor.com', 'ziprecruiter.com')
@@ -120,15 +119,14 @@ def locate(page, posting):
 def guarded_page(*, headed=False):
     from . import deck_browser
 
-    with sync_playwright() as pw:
+    with employer_proxy() as proxy, sync_playwright() as pw:
         if headed:
             browser, context = pw.chromium.launch(headless=False), None
         else:
             browser, context = deck_browser.open_browser(pw, live=False)
         try:
-            context = context or browser.new_context(service_workers='block', accept_downloads=False)
+            context = context or browser.new_context(service_workers='block', accept_downloads=False, proxy=proxy)
             context.route_web_socket('**/*', lambda ws: ws.close())
-            allowed_hosts = set()
 
             def read_only(route):
                 req = route.request
@@ -136,14 +134,6 @@ def guarded_page(*, headed=False):
                 if (req.method != 'GET' or parts.scheme != 'https' or parts.netloc != parts.hostname or
                         re.search(r'/(submit|finalize)|[?&](action=)?(submit|finalize)', unquote(req.url), re.I)):
                     return route.abort()
-                if parts.hostname not in allowed_hosts:
-                    try:
-                        addresses = socket.getaddrinfo(parts.hostname, 443, type=socket.SOCK_STREAM)
-                    except OSError:
-                        return route.abort()
-                    if not addresses or not all(public_address(a[4][0]) for a in addresses):
-                        return route.abort()
-                    allowed_hosts.add(parts.hostname)
                 route.fallback()
 
             context.route('**/*', read_only)
@@ -162,10 +152,6 @@ def read_application(posting):
             return locate(page, posting)[1]
     except Error:
         raise ValueError('The employer page did not load. Open the job posting in your browser or retry.') from None
-
-
-def public_address(address):
-    return ipaddress.ip_address(address).is_global
 
 
 def _offline(page):

@@ -1,5 +1,6 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
@@ -8,12 +9,12 @@ import type { AppState } from '../types';
 import { trackerRows, type TrackerRow, type TrackerStatus } from './activity';
 import { ReceiptList, ReceiptPanel, type Summary } from './receipts';
 import { OfferReview } from './offers';
-import { TrackerChart } from './chart';
 import { ApplicationFollowups, type Followup } from './followups';
 import { TrackedRecruiters, useRecruiterLookups, type RecruiterControls } from '../recruiters/contacts';
 import '../recruiters/contacts.css';
 import './tracker.css';
 
+const TrackerChart = dynamic(() => import('./chart').then(m => m.TrackerChart));
 const filters = ['All', 'Applied', 'No reply', 'Interview', 'Offer', 'Rejected'] as const;
 const formatDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
 

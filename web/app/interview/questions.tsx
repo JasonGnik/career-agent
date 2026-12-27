@@ -119,6 +119,9 @@ export function Interview({ data, update }: { data: Intake; update: (data: Intak
   const path = interviewPath(data, { ...data.values, ...edits });
   const index = Math.max(0, path.findIndex(s => s.id === data.tap_step));
   const { id, title, control: Widget, defaults, optional } = path[index];
+  const sectionStart = ['resume', 'salary_expectation', 'legal_name', 'years.experience', 'posting_age', 'eeo_pronouns'];
+  const group = sectionStart.findLastIndex(key => steps.findIndex(step => step.id === key) <= steps.indexOf(path[index]));
+  const sectionName = ['Search', 'Eligibility', 'Contact', 'Experience', 'Preferences', 'Voluntary disclosures'][group];
   const inputs = path[index].inputs?.filter(key => data.fields[key]);
   const values = { ...defaults, ...data.values, ...edits };
   const control = { data: { ...data, values }, set: (patch: Intake['values']) => edit(prev => ({ ...prev, ...patch })) };
@@ -215,7 +218,7 @@ export function Interview({ data, update }: { data: Intake; update: (data: Intak
   return <MotionConfig reducedMotion="user">
     <section className="tap" ref={section} aria-busy={!!busy}>
       <header>
-        <span>Question {index + 1} of {path.length}</span>
+        <span>{sectionName} · {index + 1} of {path.length}</span>
         <div className="tap-progress" role="progressbar" aria-label="Interview progress" aria-valuenow={index + 1} aria-valuemax={path.length}>
           <motion.div animate={{ scaleX: (index + 1) / path.length }} transition={spring}/>
         </div>
@@ -251,6 +254,8 @@ export function Interview({ data, update }: { data: Intake; update: (data: Intak
       {error && <p role="alert">{error}</p>}
       <div className="tap-actions">
         {index > 0 && <button disabled={!!busy} className="text-action" onClick={() => send(path[index - 1].id, { back: true })}><ArrowLeft size={17}/>Back</button>}
+        {optional && !last && <button disabled={!!busy} className="text-action"
+          onClick={() => send(path[index + 1].id, {back: true})}>Skip for now</button>}
         {(!singlePick || valid) && <button disabled={!!busy || !valid} className="primary-button" onClick={advance}>
           {busy || (last ? 'Review profile' : 'Next')} <ArrowRight size={18}/>
         </button>}

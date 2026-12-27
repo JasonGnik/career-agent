@@ -35,33 +35,19 @@ def replace_private(path, payload):
             Path(temp.name).unlink(missing_ok=True)
 
 
-class WorkdayAccount:
-    def __init__(self, root: Path, host: str, email: str):
-        if not email:
-            raise ValueError('Workday sign-in needs a profile email.')
-        self.host = host.lower()
-        self.email = email
+class WorkdayVault:
+    def __init__(self, root: Path):
         self.path = private_folder(root / 'private') / 'workday-accounts.json'
-        self.key = root / '.secrets' / 'candidate-accounts.key'
+        self.key = root / credentials.WORKDAY
 
-    @contextmanager
-    def signing_in(self):
-        # Concurrent applications at one employer share the same candidate account.
-        tenant = hashlib.sha256(self.host.encode()).hexdigest()
-        path = self.path.parent / (tenant + '.signin.lock')
-        fd = private_fd(path, os.O_RDWR | os.O_CREAT)
-        with os.fdopen(fd, 'r+', encoding='utf-8') as lock:
-            lock_exclusive(lock)
-            yield
-
-    def _cipher(self, *, create=False):
+    def _cipher(self, *, create=False, destination=None):
         with credentials.locked(self.key):
             key = credentials.read(self.key)
             if key is None:
                 if not create:
                     raise FileNotFoundError
                 key = Fernet.generate_key().decode()
-                credentials.write(self.key, key)
+                credentials.write(self.key, key, destination=destination)
             return Fernet(key)
 
     def _load(self):
@@ -91,13 +77,46 @@ class WorkdayAccount:
         with os.fdopen(fd, 'r+', encoding='utf-8') as lock:
             lock_exclusive(lock)
             accounts = self._load()
+            yield accounts
+
+    def _save(self, accounts, destination=None):
+        token = self._cipher(create=True, destination=destination).encrypt(json.dumps(accounts).encode())
+        replace_private(self.path, json.dumps(dict(version=1, token=token.decode())).encode())
+
+    def snapshot(self):
+        with self._locked() as accounts:
+            return accounts
+
+    def install(self, accounts, destination):
+        if self.path.exists() or self.key.exists() or self.key.with_suffix('.ref').exists():
+            raise ValueError('Restore requires an empty password vault.')
+        self._save(accounts, destination / credentials.WORKDAY)
+
+
+class WorkdayAccount(WorkdayVault):
+    def __init__(self, root: Path, host: str, email: str):
+        if not email:
+            raise ValueError('Workday sign-in needs a profile email.')
+        self.host = host.lower()
+        self.email = email
+        super().__init__(root)
+
+    @contextmanager
+    def signing_in(self):
+        # Concurrent applications at one employer share the same candidate account.
+        tenant = hashlib.sha256(self.host.encode()).hexdigest()
+        path = self.path.parent / (tenant + '.signin.lock')
+        fd = private_fd(path, os.O_RDWR | os.O_CREAT)
+        with os.fdopen(fd, 'r+', encoding='utf-8') as lock:
+            lock_exclusive(lock)
+            yield
+
+    @contextmanager
+    def _locked(self):
+        with super()._locked() as accounts:
             if self.host in accounts and accounts[self.host]['email'].casefold() != self.email.casefold():
                 raise ValueError('Candidate account belongs to a different profile email.')
             yield accounts
-
-    def _save(self, accounts):
-        token = self._cipher(create=True).encrypt(json.dumps(accounts).encode())
-        replace_private(self.path, json.dumps(dict(version=1, token=token.decode())).encode())
 
     def status(self):
         with self._locked() as accounts:
