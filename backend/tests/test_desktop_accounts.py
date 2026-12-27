@@ -12,6 +12,7 @@ from career_agent.accounts import verify
 from career_agent.cloud import MANIFESTS, OBJECTS, Supabase
 from career_agent.hosted import create_hosted
 from career_agent.store import Store
+from career_agent.workday_accounts import WorkdayAccount, WorkdayVault
 
 
 PKCE = {'auth_code': 'one-use', 'code_verifier': 'a' * 43}
@@ -97,6 +98,9 @@ def test_desktop_signup_migration_backup_and_fresh_install(tmp_path, monkeypatch
                 assert client.get('/profile').status_code == 409
                 assert client.post('/account/migrate', json={'name': 'daisy', 'password': 'wrong password'}).status_code == 400
                 assert not client.post('/account/migrate', json={'name': 'daisy', 'password': 'legacy password'}).json()['needs_profile']
+                workday = WorkdayAccount(accounts / owner / 'data', 'example.test', body['name'])
+                workday.fill_password([], creating=True)
+                initial = WorkdayVault(accounts / owner / 'data').snapshot()
                 assert client.post('/account/backup').status_code == 400
                 assert not objects
                 assert client.post('/account/backup', json=backup).json()['backup_enabled']
@@ -109,6 +113,8 @@ def test_desktop_signup_migration_backup_and_fresh_install(tmp_path, monkeypatch
                 assert client.post('/account/restore', json=wrong).status_code == 409
                 assert not (accounts / owner / 'data').exists()
                 assert not client.post('/account/restore', json=backup).json()['needs_profile']
+                matches = WorkdayVault(accounts / owner / 'data').snapshot() == initial
+                assert matches
             assert client.get('/profile').is_success
             settings = client.get('/settings').json()
             assert settings['gemini_key_set'] == (machine == 'original')
@@ -325,9 +331,9 @@ def test_desktop_backup_rejects_tampering_and_cross_account_restore():
 
     phrase = 'synthetic backup phrase'
     backup = Backup('one', phrase)
-    payload = backup.seal(b'private profile')
-    assert payload != backup.seal(b'private profile')
-    assert Backup.open('one', phrase, payload) == b'private profile'
+    payload = backup.seal(b'private profile', {})
+    assert payload != backup.seal(b'private profile', {})
+    assert Backup.open('one', phrase, payload) == (b'private profile', {})
     with pytest.raises(ValueError):
         Backup.open('two', phrase, payload)
     with pytest.raises(ValueError):

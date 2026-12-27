@@ -156,3 +156,37 @@ def test_interrupted_rotation_restarts_with_only_committed_secret(tmp_path, nati
             save_oauth_token(path.parent, second)
     assert credentials.read(path) == (second if after_commit else first)
     assert len(native) == 1
+
+
+def test_encrypted_transfer_rekeys_passwords_at_the_installed_path(tmp_path, native, monkeypatch):
+    from zipfile import ZipFile
+
+    from career_agent.backup import Backup
+    from career_agent.cloud import restore
+    from career_agent.portable import export_profile
+    from career_agent.store import Store
+    from career_agent.workday_accounts import WorkdayVault
+
+    original, restored = tmp_path / 'original', tmp_path / 'restored'
+    Store(original)
+    WorkdayAccount(original, 'example.test', 'test@example.invalid').fill_password([], creating=True)
+    archive = tmp_path / 'private.careerprofile'
+    export_profile(original, archive)
+    with ZipFile(archive) as profile_zip:
+        assert 'private/workday-accounts.json' not in profile_zip.namelist()
+    phrase = secrets.token_urlsafe()
+    cipher = Backup('owner', phrase)
+    encrypted = cipher.seal(archive.read_bytes(), WorkdayVault(original).snapshot())
+    profile, accounts = Backup.open('owner', phrase, encrypted)
+    assert profile == archive.read_bytes()
+    native.clear()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(credentials, 'backend', lambda: None)
+        with pytest.raises(credentials.CredentialError):
+            restore(archive, restored, accounts)
+    assert not restored.exists()
+    restore(archive, restored, accounts)
+    matches = WorkdayVault(restored).snapshot() == accounts
+    assert matches and native
+    assert not (restored / credentials.WORKDAY).exists()

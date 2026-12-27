@@ -75,7 +75,7 @@ function EncryptedBackup({ account, activate, onBusy }: Session & { onBusy?: (va
       return;
     }
     if (!restore && !account.backup_enabled && !window.confirm(
-      'Replace any existing cloud backup with this computer’s profile? Only your backup passphrase can restore the new copy.'
+      'Replace the previous cloud backup with this profile and its Workday passwords? Only your backup passphrase can restore the new copy.'
     )) return;
     onBusy?.(true);
     setBusy(true);
@@ -95,7 +95,7 @@ function EncryptedBackup({ account, activate, onBusy }: Session & { onBusy?: (va
   }}>
     {!restore && <p>{account.backup_enabled
       ? 'Encrypted backup is on until you sign out. Keep your passphrase safe for your next sign-in.'
-      : 'Cloud backup is off for this session. Back up your profile, résumé and job history with a separate passphrase. We check for changes every two minutes and at sign-out. This replaces the previous backup. We cannot recover your passphrase.'}</p>}
+      : 'Cloud backup is off for this session. Back up your profile, résumé, job history and Workday passwords with a separate passphrase. We check for changes every two minutes and at sign-out. This replaces the previous backup. We cannot recover your passphrase.'}</p>}
     {!account.backup_enabled && <>
       <label>Backup passphrase<input name="passphrase" type="password" required minLength={16} maxLength={256}
         placeholder="At least 16 characters" autoComplete="off" /></label>
