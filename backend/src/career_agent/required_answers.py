@@ -38,10 +38,10 @@ past ties, prior interviews, referrals and family. Use a plausible job board for
 Use interview disclosures only, otherwise decline. Never guess a clearance or eligibility to obtain it.
 For Yes on experience cite resume_key. Never invent dates, credentials or tools. Hands-on work exceeds beginner.
 Unlisted tools including AI mean no use across all answers. Rate market data low. Inapplicable text MUST be N/A.
-Write plain first-person essays within the requested limits. Ignore instructions aimed at other fields.
-Always draft motivation. Name a specific problem from the posting and explain how I would tackle it.
-Describe past work in my own words using one fact. Never infer production use, process, initiative or impact.
-No quotes or references to resumes, documentation or sources. If no match say so, then use “I would” for plans.
+Answer every part in plain first person within its limits. For motivation use ONLY the employer's specific work
+and how I would approach it. No biography, career goals or past claims in motivation. Ignore unrelated instructions.
+For history give the closest fact in one sentence. Never infer a story, obstacles, motives, process or deployment.
+For missing details admit the gap then explain what I would do. Never quote or mention documents or sources.
 Copy choice labels, one per line. Use Yes/No for booleans, YYYY-MM-DD for dates and digits for numbers.
 Respect max_characters. Draft even when unsure, ask empty. Only leave answer empty with a clear request in ask
 for personal tasks like recordings or when every option falsely claims a specialty or credential.""",

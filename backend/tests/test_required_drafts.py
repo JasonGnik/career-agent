@@ -215,5 +215,7 @@ def test_required_text_experience_draft_checks_for_related_work_before_suggestin
     rows = [dict(key='experience.a.bullet.1', value='Built Python services and updated databases.')]
     value, answer, _ = review(field, rows=rows, preferences={'draft_unverified': True})
     assert value == 'No' and answer['needs_review']
+    essay = question('Do you have experience using Trello, and how would you manage a backlog?', kind='textarea')
+    assert review(essay, rows=rows, preferences={'draft_unverified': True})[0] != 'No'
     rows.append(dict(key='skills.1', value='Trello'))
     assert review(field, rows=rows, preferences={'draft_unverified': True})[0] != 'No'

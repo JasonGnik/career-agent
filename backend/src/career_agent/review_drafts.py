@@ -135,7 +135,7 @@ def review_draft(field, profile, rows, today, category, *, company='') -> Answer
         return proposal
     focus = terms(field.label)
     if field.type in ('text', 'textarea', 'number') and not (
-            field.required and field.type != 'number' and not years and category in ('skill', 'experience')
+            field.required and field.type == 'text' and not years and category in ('skill', 'experience')
             and not any(focus & terms(row['value']) for row in rows)):
         return None
     skills = {normalize(row['value']): row for row in rows if row['key'].startswith('skills.')}
