@@ -8,11 +8,15 @@ import dynamic from 'next/dynamic';
 import type { Intake } from './intake-fields';
 import './intake.css';
 
-const SettingsPage = dynamic(() => import('../settings/page'));
-const Interview = dynamic(() => import('./questions').then(m => m.Interview));
-const Review = dynamic(() => import('./review').then(m => m.Review));
-const ApplicationControls = dynamic(() => import('./application-tools').then(m => m.ApplicationControls));
-const JobQuestions = dynamic(() => import('./application-tools').then(m => m.JobQuestions));
+function loading({ error }: { error?: Error | null }) {
+  return <LoadState subject="your profile" error={!!error} />;
+}
+
+const SettingsPage = dynamic(() => import('../settings/page'), { loading });
+const Interview = dynamic(() => import('./questions').then(m => m.Interview), { loading });
+const Review = dynamic(() => import('./review').then(m => m.Review), { loading });
+const ApplicationControls = dynamic(() => import('./application-tools').then(m => m.ApplicationControls), { loading });
+const JobQuestions = dynamic(() => import('./application-tools').then(m => m.JobQuestions), { loading });
 
 function IntakePage({ review }: { review: boolean }) {
   const [data, setData] = useState<Intake>();
@@ -45,7 +49,7 @@ export default function InterviewPage() {
     window.addEventListener('hashchange', readTopic);
     return () => window.removeEventListener('hashchange', readTopic);
   }, []);
-  if (topic === undefined) return <CommandBar current="Profile" />;
+  if (topic === undefined) return <><CommandBar current="Profile" /><main><LoadState subject="your profile" /></main></>;
   if (topic === 'provider') return <SettingsPage />;
   return <>
     <CommandBar current="Profile" />

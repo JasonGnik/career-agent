@@ -45,7 +45,7 @@ export function SearchPlan({criteria, options, run, view, deck, busy, warning, e
   const daily = weekly && Math.ceil(weekly.limit / 7);
   const saved = run?.outcome?.saved;
   const searching = run && active(run);
-  const reviewing = deck?.cards.some(reviewable);
+  const reviewing = deck?.cards.filter(reviewable).length ?? 0;
   const preparing = !!deck?.counts.preparing;
   return <section className="search-plan">
     <h1>{searching ? 'Finding jobs…' : 'Find jobs'}</h1>
@@ -78,8 +78,9 @@ export function SearchPlan({criteria, options, run, view, deck, busy, warning, e
         {(run.pool_count ?? saved) === 0 && <p>No new matches. Try widening your locations or posting dates.</p>}
       </div>}
       <div className="plan-actions">
-        {(reviewing || preparing) &&
+        {(reviewing > 0 || preparing) &&
           <Link className="primary-button" href={searchPath('/apply', searchId)}>{reviewing ? 'Review jobs' : 'See applications being prepared'} <ArrowRight size={17}/></Link>}
+        {missingRole && reviewing > 0 && <small>{reviewing} {reviewing === 1 ? 'job is' : 'jobs are'} already in your queue.</small>}
         {!missingRole && <button className={reviewing || preparing ? undefined : 'primary-button'} disabled={busy || !!warning} onClick={start}>
           {busy ? 'Starting…' : run ? 'Find new jobs' : 'Find jobs'}
         </button>}
