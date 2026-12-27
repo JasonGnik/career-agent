@@ -385,3 +385,28 @@ def test_close_account_requires_a_receipt_before_erasing_local_data(tmp_path, mo
         assert client.post('/account/erase', json=confirm).json()['account_deleted']
         assert not data.exists()
         assert client.get('/account').status_code == 401
+
+
+def test_lost_passphrase_requires_confirmed_cloud_deletion_to_start_fresh(tmp_path):
+    import time
+    from unittest.mock import AsyncMock
+
+    from career_agent.cloud import Login
+
+    origin = 'http://127.0.0.1:43453'
+    email = 'candidate@example.invalid'
+    cloud = AsyncMock()
+    cloud.authenticate.return_value = Login(str(UUID(int=1)), email, 'fixture', 'binding', time.monotonic() + 3600, None)
+    cloud.recover.return_value = None
+    cloud.delete_backup.side_effect = [ValueError(), None]
+    app = create_hosted(tmp_path, origin, None, cloud, legacy=tmp_path / 'legacy', worker=False)
+    with TestClient(app, base_url=origin) as client:
+        assert client.post('/account/login', json={}).json()['backup_locked']
+        client.headers['X-Career-Account'] = 'binding'
+        path = '/account/delete-backup'
+        assert client.post(path, json={'confirm': 'other@example.invalid'}).status_code == 400
+        cloud.delete_backup.assert_not_called()
+        assert client.post(path, json={'confirm': email}).status_code == 409
+        assert client.post('/account/start').status_code == 409
+        account = client.post(path, json={'confirm': email}).json()
+        assert account['needs_profile'] and not account['backup_locked']

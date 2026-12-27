@@ -39,10 +39,11 @@ export function ImportAccount({ account, activate }: Session) {
     }
   }
 
-  if (account.backup_locked) return <section className="account-form">
-    <h1>Restore your profile</h1>
-    <p>Your backup is encrypted. Use the separate passphrase you chose in Settings. Your sign-in password cannot unlock it.</p>
-    <EncryptedBackup account={account} activate={activate} />
+  if (account.backup_locked) return <Transfer />;
+  if (!account.local_accounts?.length) return <section className="account-form">
+    <h1>Start with an empty profile</h1>
+    {error && <p role="alert">{error}</p>}
+    <button disabled={busy} onClick={() => open()}>Start fresh</button>
   </section>;
 
   return <form className="account-form" onSubmit={event => {
@@ -125,7 +126,7 @@ export function Transfer() {
   const [removal, setRemoval] = useState<Removal | undefined>(session?.account.erase_pending ? 'erase' : undefined);
   const [message, setMessage] = useState('');
   if (!session || (!hosted && !desktop)) return null;
-  const { activate, account: { name, binding, needs_profile: setup } } = session;
+  const { activate, account: { name, binding, needs_profile: setup, backup_locked: locked } } = session;
 
   async function remove(action: Removal, confirm: string) {
     setBusy(true);
@@ -189,8 +190,15 @@ export function Transfer() {
     }
   }
 
+  if (locked && !removal) return <section className="account-form">
+    <h1>Restore your profile</h1>
+    <p>Your backup is encrypted. Use the separate passphrase you chose in Settings. Your sign-in password cannot unlock it.</p>
+    <EncryptedBackup {...session} onBusy={setBusy} />
+    <button disabled={busy} onClick={() => setRemoval('delete-backup')}>Lost your passphrase?</button>
+  </section>;
+
   return <section className={setup ? 'account-form' : 'settings-panel'}>
-    {setup && !session.account.erase_pending ? <>
+    {setup && !removal ? <>
       <h1>Set up your profile</h1>
       <p>Import your private file before starting. You can only import into an empty account.</p>
       <label>Import profile (up to 50 MB)<input type="file" accept=".careerprofile" disabled={busy}
@@ -212,7 +220,7 @@ export function Transfer() {
         <button disabled={busy} onClick={() => run('export')}>Download profile</button>
       </>}
       {desktop && <>
-        <h2>{session.account.erase_pending ? 'Local erase incomplete' : 'Delete data'}</h2>
+        <h2>{session.account.erase_pending ? 'Local erase incomplete' : removal ? titles[removal] : 'Delete data'}</h2>
         {removal ? <form className="private-backup" onSubmit={event => {
           event.preventDefault();
           const confirm = String(new FormData(event.currentTarget).get('confirm'));
@@ -221,12 +229,14 @@ export function Transfer() {
         }}>
           {session.account.account_deleted
             ? <p role="alert">Your cloud account was deleted. Keep the app open and unlock your credential store. Retrying only erases data on this computer.</p>
-            : <p>{consequences[removal]}</p>}
+            : <p>{locked
+              ? 'This permanently deletes your cloud backup, including saved Workday passwords. You cannot recover it. Check your other computers for a copy before deleting. Your account stays open.'
+              : consequences[removal]}</p>}
           <label>Type {name} to confirm
             <input type="email" aria-label="Confirm account email" required name="confirm" disabled={busy} autoComplete="off" />
           </label>
           <button disabled={busy}>{titles[removal]}</button>
-          {!session.account.erase_pending && <button type="button" disabled={busy} onClick={() => setRemoval(undefined)}>Cancel</button>}
+          {!session.account.erase_pending && <button type="button" disabled={busy} onClick={() => { setMessage(''); setRemoval(undefined); }}>Cancel</button>}
         </form> : (['delete-backup', 'erase', 'delete-account'] as const).map(action =>
           <button key={action} disabled={busy} onClick={() => { setMessage(''); setRemoval(action); }}>{titles[action]}</button>)}
       </>}
