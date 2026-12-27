@@ -74,5 +74,3 @@
   .api-key > button, .api-key .managed { grid-area: 1 / 2 / 3; width: 78px; }
   .api-key small { display: block; margin: 0; }
 }
-
-.private-backup { display: grid; gap: 12px; }

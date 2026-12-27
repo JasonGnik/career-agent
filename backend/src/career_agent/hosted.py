@@ -225,6 +225,7 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
                         await cloud.delete_backup(login.owner, login.bearer)
                     except (HTTPException, KeyError, ValueError, TypeError):
                         raise HTTPException(409, 'Automatic backup is off. Cloud deletion incomplete. Retry deletion.') from None
+                    login.backup_locked = False
                     return status(login)
         if action == 'logout' or erase:
             login = current(request)
