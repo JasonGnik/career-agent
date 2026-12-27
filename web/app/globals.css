@@ -157,7 +157,7 @@ a.primary-button:is(:hover, :focus-visible),
   font: 500 14px/20px var(--font-body); padding: 9px 12px;
   background: transparent; color: var(--color-copy); border: 1px solid var(--color-control-border);
 }
-.job-link small { display: block; margin-top: 6px; color: var(--color-muted); font-size: 13px; }
+.job-link small { display: block; margin-top: 6px; color: var(--color-muted); font-size: var(--text-sm); }
 .command-trigger { margin-left: auto; display: flex; align-items: center; gap: 8px; padding: 8px; border: 0; background: none; color: var(--color-muted); }
 .command-trigger kbd, .palette kbd { font: 500 var(--text-sm) var(--font-mono); }
 @media (max-width: 1050px) {
