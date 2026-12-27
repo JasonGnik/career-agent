@@ -49,11 +49,23 @@ _PERSONAL_DECISION = re.compile(
     r'(?:true|complete|accurate) and (?:accurate|complete|correct)|'
     r'(?:sms|text|email|whatsapp) (?:notifications|updates|alerts))\b'
 )
+_BIOMETRIC = re.compile(
+    r'\b(?:bio ?metric\w*|fac(?:e|ial) (?:scan|recognition|verification)|fingerprint(?:s|ing)?|voiceprints?|'
+    r'selfie (?:based )?(?:identity )?(?:verification|check|to verify)|'
+    r'verify (?:your|my) identity (?:using|with) (?:a )?selfie)\b'
+)
+
+
+def _biometric(text: str) -> bool:
+    for match in _BIOMETRIC.finditer(text):
+        if not re.search(r'\b(?:built|implemented|worked on|experience (?:implementing|with)) '
+                         r'(?:an? )?(?:browser )?$', text[:match.start()]):
+            return True
+    return False
 
 
 def biometric(field: FormField) -> bool:
-    text = _field_text(field) + ' ' + _plain(field.name + ' ' + field.id)
-    return bool(re.search(r'bio ?metric|fac(?:e|ial) (?:scan|recognition|verification)|fingerprint|voiceprint', text))
+    return _biometric(_field_text(field) + ' ' + _plain(field.name + ' ' + field.id))
 
 
 def human_only(field: FormField) -> bool:
@@ -255,10 +267,11 @@ def personal_choice(field: FormField) -> bool:
     """Approval of the rest of a card cannot authorize these controls."""
     if field.type in ('hidden', 'file', 'unsupported'):
         return False
+    if not field.required and 'consent[marketing]' in (field.name, field.id):
+        return True
     text = _field_text(field) + ' ' + _plain(field.name + ' ' + field.id)
-    return bool(_CERTIFICATION.search(text) or re.search(
-        r'\b(?:bio ?metric\w*|fac(?:e|ial) (?:scan|recognition|verification)|fingerprints?|voiceprints?|'
-        r'background (?:checks?|investigations?|screening)|criminal (?:record|history) checks?|'
+    return bool(_biometric(text) or _CERTIFICATION.search(text) or re.search(
+        r'\b(?:background (?:checks?|investigations?|screening)|criminal (?:record|history) checks?|'
         r'consumer reports?|drug (?:test|screen)\w*|arbitration|under penalty|'
         r'legal declaration|(?:i|you) (?:hereby )?(?:declare|attest|certify|affirm)|'
         r'(?:electronic|digital|applicant) signature|by (?:submitting|signing) (?:this|the) (?:application|form))\b',

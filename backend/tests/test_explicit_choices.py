@@ -35,12 +35,43 @@ def test_bulk_approval_cannot_accept_personal_choices(store):
     assert not store.all(SCOPE, 'apply_answer')
 
 
-def test_optional_background_screening_is_never_assumed(store):
-    question = field('I authorize background screening.', 'boolean', required=False)
+def test_selfie_verification_requires_a_choice(store):
+    question = field('Do you agree to ID and selfie verification?', 'single_select', options=[
+        dict(value='yes', label='Yes'), dict(value='no', label='No')])
+    store_axon_card(store, [question])
+    card, = deck(store, SCOPE)['cards']
+    assert card['personal_choice_ids'] == [question.id]
+    assert card['answers'][question.id]['value'] == 'no'
+    with pytest.raises(ValueError, match='Choose'):
+        decide(store, SCOPE, 1, action='accept', version=1)
+    result = decide(store, SCOPE, 1, action='accept', version=1, edits={question.id: 'yes'})
+    assert result['answers'][question.id]['value'] == 'yes'
+
+
+@pytest.mark.parametrize('label', [
+    'Have you implemented a selfie verification feature?',
+    'Have you automated interface verification?',
+    'Do you have experience with browser fingerprinting?',
+])
+def test_technical_experience_is_not_consent(store, label):
+    question = field(label, 'boolean', required=False)
+    store_axon_card(store, [question])
+    card, = deck(store, SCOPE)['cards']
+    assert not card['personal_choice_ids']
+
+
+@pytest.mark.parametrize('question', [
+    field('I authorize background screening.', 'boolean', required=False),
+    field('Yes, Example can contact me about future job opportunities.', 'boolean', required=False).model_copy(
+        update={'id': 'consent[marketing]', 'name': 'consent[marketing]'}),
+])
+def test_optional_personal_choices_are_never_assumed(store, question):
     store_axon_card(store, [question])
     row = store.get(SCOPE, 'apply_card', 'finder-1')
     row['answers'][question.id] = Answer(source='standing rule', value='Yes').model_dump()
     store.put(SCOPE, 'apply_card', 'finder-1', row)
+    card, = deck(store, SCOPE)['cards']
+    assert card['personal_choice_ids'] == [question.id]
     result = decide(store, SCOPE, 1, action='accept', version=1)
     assert result['answers'][question.id]['value'] is None
 
