@@ -1,5 +1,6 @@
 'use client';
 
+import { LoadState } from './load-state';
 import { useEffect, useState, type ReactNode } from 'react';
 
 export function LocalAccess({ children }: { children: ReactNode }) {
@@ -11,19 +12,20 @@ export function LocalAccess({ children }: { children: ReactNode }) {
   }, []);
 
   if (ready) return children;
-  if (ready === undefined) return null;
+  if (ready === undefined) return <main><LoadState subject="your workspace" /></main>;
   return <main className="landing"><form className="account-form" onSubmit={async event => {
     event.preventDefault();
     const code = String(new FormData(event.currentTarget).get('code'));
     try {
       const response = await fetch('/api/local/unlock', { method: 'POST', headers: { 'x-career-bootstrap': code } });
       if (response.ok) setReady(true);
-      else setError('Check the passphrase. After five tries or ten minutes, restart scripts/dev.py.');
+      else setError('Check your passphrase. After five tries or ten minutes, restart Career Agent for a new one.');
     } catch {
-      setError('Cannot reach the local API. Check that scripts/dev.py is running.');
+      setError('Can’t reach your workspace. Make sure Career Agent is running on this computer and try again.');
     }
   }}>
-    <h1>Open local workspace</h1>
+    <title>Open workspace · Career Agent</title>
+    <h1>Open Career Agent</h1>
     <label>One-time passphrase from your terminal
       <input name="code" type="password" autoComplete="one-time-code" required />
     </label>

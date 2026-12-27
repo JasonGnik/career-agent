@@ -38,7 +38,8 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
   });
   const gaps = fields.filter(([id]) => pending.has(id));
   const requiredCount = gaps.filter(([id]) => required.has(id)).length;
-  const priority = gaps.filter(([id]) => ['linkedin_url', 'date_of_birth', 'eeo_pronouns'].includes(id));
+  const priority = requiredCount ? gaps.filter(([id]) => required.has(id) && id !== 'picks').slice(0, 3)
+    : gaps.filter(([id]) => ['linkedin_url', 'date_of_birth', 'eeo_pronouns'].includes(id));
   for (const [id, field] of fields) {
     if (filter === 'unanswered' && !pending.has(id)) continue;
     const group = id === 'picks' ? 'Weekly target' : id === 'application_story' ? 'Work examples' : field.group;
@@ -126,6 +127,7 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
       {data.fields.willing_any_location && <p>Confirming activates the selected standing answers{data.values.agree_acknowledgements
         ? ', including consent and certification answers' : ''}. <button type="button"
         onClick={() => { setFilter('all'); setSearch('Standing answers'); }}>Check rules</button></p>}
+      {!!requiredCount && <small>Complete {requiredCount} required {requiredCount === 1 ? 'answer' : 'answers'} to confirm.</small>}
       <button className="primary-button" disabled={busy || letterDirty || !!required.size} onClick={() => save()}>
         Confirm profile &amp; see plan <ArrowRight size={16} />
       </button>
