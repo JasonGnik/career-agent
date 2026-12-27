@@ -297,6 +297,6 @@ section.retry-notices, .retry-row { display: flex; align-items: baseline; gap: 1
 @media (prefers-reduced-motion: no-preference) {
   .graphite-card { animation: card-in 160ms ease-out; }
   .dossier-panel { animation: panel-in 180ms ease-out; }
-  @keyframes card-in { from { opacity: 0; transform: translateY(5px); } }
+  @keyframes card-in { from { opacity: 0; } }
   @keyframes panel-in { from { opacity: 0; transform: translateX(8px); } }
 }
