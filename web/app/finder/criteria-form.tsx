@@ -13,6 +13,8 @@ export function CriteriaForm({criteria, options, onBack, status, profile, busy, 
   onBack: (criteria: FinderCriteria) => void; searchId?: string;
 }) {
   const [s, set] = useState(criteria);
+  const [board, setBoard] = useState('');
+  const boards = s.seed_boards ?? [];
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -25,10 +27,15 @@ export function CriteriaForm({criteria, options, onBack, status, profile, busy, 
     setSaving(true); setSaved(false); setSaveError('');
     try {
       const current = await api<FinderCriteria>(searchPath('/finder/criteria', searchId), {method: 'PUT', body: JSON.stringify(next)});
-      set(current); setSaved(true);
+      set(current); setSaved(true); return true;
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Could not save your changes.');
     } finally { writePending.current = false; setSaving(false); }
+  }
+  async function follow() {
+    if (!board.trim() || saving) return;
+    const routes = s.routes.includes('ats_board_seed') ? s.routes : [...s.routes, 'ats_board_seed'];
+    if (await persist({...s, routes, seed_boards: [...boards, board.trim()]})) setBoard('');
   }
   const warning = selectionWarning(s, !!profile.facts.length) || status.message;
   const disabled = busy || saving || uploading || !!warning || !status.ready;
@@ -65,6 +72,19 @@ export function CriteriaForm({criteria, options, onBack, status, profile, busy, 
               onClick={() => persist({...s, routes: toggle(s.routes, key)})} />)}
             <label className="finder-inline"><input type="checkbox" checked={s.auto_apply_only}
               onChange={e => void persist({...s, auto_apply_only:e.target.checked})} /> Only jobs on supported application boards</label>
+          </Group>
+          <Group label="Company boards">
+            {boards.map(key => <RemovableChip key={key} label={key}
+              onRemove={() => persist({...s, seed_boards: boards.filter(item => item !== key)})} />)}
+            <div className="finder-rule-row">
+              <input type="url" maxLength={2048} aria-label="Company board link" placeholder="Paste a company board link"
+                value={board} onChange={e => setBoard(e.target.value)}
+                onKeyDown={e => {if (e.key === 'Enter') {e.preventDefault(); void follow();}}} />
+              <button type="button" disabled={!board.trim()} onClick={follow}>Follow board</button>
+            </div>
+            <small>{boards.length && !s.routes.includes('ats_board_seed')
+              ? 'Paused. Turn on Startup ATS boards to resume daily checks.'
+              : 'Follow Greenhouse, Lever or Ashby boards. Finder checks them first in daily ATS searches.'}</small>
           </Group>
           {!showSetup && profileSection}
         </details>

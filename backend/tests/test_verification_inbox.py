@@ -287,3 +287,77 @@ def test_greenhouse_preserves_word_boundaries(tmp_path, monkeypatch, fake_gmail,
     since = datetime.now(timezone.utc)
     fake_gmail.add(SENDER, SUBJECT.replace('to Example', 'to\r\n Example'), body, mime='text/html')
     assert VerificationInbox(tmp_path).greenhouse('Example Studio', since) == (CODE, '')
+
+
+AUTH = 'mx.google.com; dkim=pass; dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=mailer.us.greenhouse-mail.io'
+
+
+@pytest.mark.parametrize('results,expected', [
+    ([AUTH], True), ([], False), ([AUTH, AUTH], False),
+    ([AUTH.replace('mx.google.com', 'example.org')], False),
+    ([AUTH.replace('dmarc=pass', 'dmarc=fail')], False),
+    ([AUTH.replace('header.from=', 'header.from=other.')], False),
+    (['mx.google.com; dkim=pass (dmarc=pass header.from=mailer.us.greenhouse-mail.io)'], False),
+])
+def test_verification_authentication(tmp_path, monkeypatch, fake_gmail, results, expected):
+    monkeypatch.setattr(verification_inbox, 'MAIL_TIMEOUT', .2)
+    stamp = datetime.now(timezone.utc) - timedelta(seconds=1)
+    fake_gmail.add(SENDER, SUBJECT, TEXT)
+    payload = fake_gmail.messages['0']['payload']
+    payload['headers'] = [h for h in payload['headers'] if h['name'] != 'Authentication-Results']
+    payload['headers'][2:2] = [dict(name='Authentication-Results', value=v) for v in results]
+    value, _ = VerificationInbox(tmp_path).greenhouse('Example Studio', stamp)
+    assert bool(value) == expected
+
+
+def test_verification_single_use(tmp_path, monkeypatch, fake_gmail):
+    monkeypatch.setattr(verification_inbox, 'MAIL_TIMEOUT', .2)
+    stamp = datetime.now(timezone.utc) - timedelta(seconds=1)
+    fake_gmail.add(SENDER, SUBJECT, TEXT)
+    for expected in (True, False):
+        value, _ = VerificationInbox(tmp_path).greenhouse('Example Studio', stamp)
+        assert bool(value) == expected
+
+
+def test_verification_stopped_during_poll(tmp_path, fake_gmail):
+    stamp = datetime.now(timezone.utc) - timedelta(seconds=1)
+    fake_gmail.add(SENDER, SUBJECT, TEXT)
+    inbox = VerificationInbox(tmp_path, active=lambda: not fake_gmail.queries)
+    assert inbox.greenhouse('Example Studio', stamp)[0] is None
+
+
+def test_verification_authentication_without_receiving_trace(tmp_path, fake_gmail, monkeypatch):
+    monkeypatch.setattr(verification_inbox, 'MAIL_TIMEOUT', .2)
+    stamp = datetime.now(timezone.utc) - timedelta(seconds=1)
+    fake_gmail.add(SENDER, SUBJECT, TEXT)
+    payload = fake_gmail.messages['0']['payload']
+    payload['headers'] = [h for h in payload['headers'] if h['name'] != 'Received']
+    assert VerificationInbox(tmp_path).greenhouse('Example Studio', stamp)[0] is None
+
+
+def test_concurrent_verification_claims(tmp_path, fake_gmail, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setattr(verification_inbox, 'MAIL_TIMEOUT', 1)
+    stamp = datetime.now(timezone.utc) - timedelta(seconds=1)
+    fake_gmail.add(SENDER, SUBJECT, TEXT)
+    trace = fake_gmail.messages['0']['payload']['headers']
+    trace[1]['value'] = 'from example.org\r\n by mx.google.com with ESMTPS'
+    trace.insert(2, dict(name='Received-SPF', value='pass'))
+    trace.insert(0, dict(name='Received', value='by internal.example with SMTP'))
+
+    def poll(_):
+        return bool(VerificationInbox(tmp_path).greenhouse('Example Studio', stamp)[0])
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sum(pool.map(poll, range(2))) == 1
+
+
+@pytest.mark.parametrize('prefix', ['from ', ' FROM\t', 'from\r\n '])
+def test_verification_authentication_rejects_second_inbound_hop(tmp_path, fake_gmail, monkeypatch, prefix):
+    monkeypatch.setattr(verification_inbox, 'MAIL_TIMEOUT', .2)
+    stamp = datetime.now(timezone.utc) - timedelta(seconds=1)
+    fake_gmail.add(SENDER, SUBJECT, TEXT)
+    trace = fake_gmail.messages['0']['payload']['headers']
+    trace.insert(0, dict(name='Received', value=prefix + 'unrelated.example by other.example with SMTP'))
+    assert VerificationInbox(tmp_path).greenhouse('Example Studio', stamp)[0] is None

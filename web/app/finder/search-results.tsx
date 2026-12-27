@@ -1,3 +1,4 @@
+import { useSearchParams } from 'next/navigation';
 import { LoadState } from '../load-state';
 import Link from 'next/link';
 import { useEffect, useState, useRef } from 'react';
@@ -25,12 +26,13 @@ export function SearchResults({searchId}: {searchId: string}) {
   const [queued, setQueued] = useState<{job:FinderJob; feedback:Decision; note?:string}>();
   const pending = jobs?.filter(job => !job.feedback && job.id !== queued?.job.id) ?? [];
   const saved = jobs?.filter(job => job.feedback === 'yes') ?? [];
-  const job = pending[0];
+  const linked = Number(useSearchParams().get('job'));
+  const job = pending.find(item => item.id === linked) ?? pending[0];
   useEffect(() => {
-    if (!queued) return;
+    if (!queued || busy) return;
     const timer = setTimeout(() => void commit(queued), 7000);
     return () => clearTimeout(timer);
-  }, [queued]);
+  }, [queued, busy]);
   function decide(feedback: Decision, note?: string) {
     if (!job || locked.current) return;
     if (queued) void commit(queued);
@@ -69,9 +71,14 @@ export function SearchResults({searchId}: {searchId: string}) {
     {job ? <JobCard key={job.id} job={job} busy={busy} error={error} onDecide={decide}
       counter={`${pending.length} ${pending.length === 1 ? 'job' : 'jobs'} to review`} /> :
       !jobs ? <LoadState subject="search results" error={error} retry={() => {setError(''); setRetry(v => v + 1);}} /> :
-      <section className="rv-card"><h1>No jobs to review.</h1></section>}
+      queued ? <p role="status">Finishing your last review…</p> :
+      !saved.length && <section className="rv-card"><h1>No new matches</h1>
+        <p>Adjust your search plan to find more roles.</p></section>}
     {!!saved.length && <section className="rv-card finder-saved" aria-label="Saved jobs">
-      <h2>Saved in this search</h2>
+      {job || queued ? <h2>Saved in this search</h2> : <>
+        <h1>{saved.length} saved {saved.length === 1 ? 'job' : 'jobs'}</h1>
+        <p>You’ve reviewed every match. Open a posting below or continue to application review.</p>
+      </>}
       <ul>{saved.map(item => <li key={item.id}>
         <a href={item.employer_url || item.url} target="_blank" rel="noreferrer">{item.title}</a> · {item.company}
         {item.saved_in_other_searches?.map(name => <span key={name}> · Saved in {name}</span>)}

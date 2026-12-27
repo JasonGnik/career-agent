@@ -148,6 +148,14 @@ a.primary-button:is(:hover, :focus-visible),
 .load-state.skeleton i:first-child { height: 32px; width: 64%; margin-bottom: 8px; }
 .load-state.skeleton i:last-child { width: 80%; }
 
+.job-link { width: min(100%, 460px); margin-top: 12px; }
+.job-link > div { display: flex; gap: 8px; }
+.job-link input, .finder-rule-row input[type=url] { min-width: 0; flex: 1; }
+.job-link input, .job-link button, .finder-rule-row input[type=url] {
+  font: 500 14px/20px var(--font-body); padding: 9px 12px;
+  background: transparent; color: var(--color-copy); border: 1px solid var(--color-control-border);
+}
+.job-link small { display: block; margin-top: 6px; color: var(--color-muted); font-size: 13px; }
 .command-trigger { margin-left: auto; display: flex; align-items: center; gap: 8px; padding: 8px; border: 0; background: none; color: var(--color-muted); }
 .command-trigger kbd, .palette kbd { font: 500 13px var(--font-mono); }
 @media (max-width: 1050px) {

@@ -10,7 +10,6 @@ import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal, TypedDict
-from zoneinfo import ZoneInfo
 from pydantic import Field, StrictBool, field_validator
 from .models import StrictModel
 from .search_policy import posting_identity
@@ -478,38 +477,43 @@ def tracker_summary(store, scope, no_response_days=21, *, rows=None):
     totals = {k: 0 for k in MILESTONES}
     current, increments = {}, {}
     instant = datetime.now(timezone.utc)
-    tz = ZoneInfo(store.preferences(scope).get('timezone', 'America/Chicago'))
     daily = {}
-    no_response = 0
+    no_response = []
     for row in rows:
         status = row.get('status', 'needs_input')
         current[status] = current.get(status, 0) + 1
         seen = set()
-        for event in row.get('events', []):
+        events = row.get('events', [])
+        submitted_at = row.get('submitted_at')
+        if submitted_at:
+            events = [dict(status='submitted', occurred_at=submitted_at), *events]
+        elif status in (*MILESTONES, 'applied') and row.get('created_at'):
+            events = [*events, dict(status='submitted', occurred_at=row['created_at'])]
+        if status in MILESTONES and (last_update := row.get('updated_at') or row.get('created_at')):
+            events = [*events, dict(status=status, occurred_at=last_update)]
+        for event in events:
             if event.get('origin') == 'gmail' and (event.get('evidence') or {}).get('classification') not in GMAIL_OUTCOME:
                 continue
             milestone = event.get('status')
-            if milestone in ('submitted','dry_run_filled') and milestone not in seen:
-                day = datetime.fromisoformat(event['occurred_at']).astimezone(tz).date().isoformat()
-                daily.setdefault(day, dict(submitted=0, dry_run_filled=0))[milestone] += 1
-                if milestone == 'dry_run_filled':
-                    seen.add(milestone)
-            if milestone not in totals or milestone in seen: continue
+            if milestone in seen or (milestone not in totals and milestone != 'dry_run_filled'):
+                continue
             seen.add(milestone)
-            stamp = datetime.fromisoformat(event['occurred_at']).astimezone(tz).date().isoformat()
+            if milestone == 'submitted':
+                submitted_at = event['occurred_at']
+            stamp = datetime.fromisoformat(event['occurred_at']).astimezone().date().isoformat()
+            if milestone in ('submitted', 'dry_run_filled'):
+                daily.setdefault(stamp, dict(submitted=0, dry_run_filled=0))[milestone] += 1
+                if milestone == 'dry_run_filled':
+                    continue
             increments.setdefault(stamp, {k: 0 for k in MILESTONES})[milestone] += 1
             totals[milestone] += 1
-        submitted_at = row.get('submitted_at')
-        if submitted_at and 'submitted' not in seen:
-            day = datetime.fromisoformat(submitted_at).astimezone(tz).date().isoformat()
-            daily.setdefault(day, dict(submitted=0, dry_run_filled=0))['submitted'] += 1
-        if status in ('submitted', 'applied') and submitted_at and datetime.fromisoformat(submitted_at) <= instant - timedelta(days=no_response_days):
-            no_response += 1
+        if status in ('submitted', 'applied') and submitted_at and datetime.fromisoformat(submitted_at).astimezone() <= instant - timedelta(days=no_response_days):
+            no_response.append(row['id'])
     running, series = {k: 0 for k in MILESTONES}, []
     for date in sorted(increments):
         for key in running: running[key] += increments[date][key]
         series.append({'date': date, **running})
     return {'daily': [dict(date=k, **daily[k]) for k in sorted(daily)],
-            'cost_usd': sum(r.get('cost_usd', 0) for r in rows), 'totals': totals, 'current': current, 'no_response': no_response,
-            'no_response_days': no_response_days, 'series': series, 'timezone': str(tz),
+            'cost_usd': sum(r.get('cost_usd', 0) for r in rows), 'totals': totals, 'current': current, 'no_response': len(no_response), 'no_response_ids': no_response,
+            'no_response_days': no_response_days, 'series': series, 'timezone': 'local',
             'counting': 'First milestone per application. Submissions use employer confirmation or a manual report. No response counts aged pending applications.'}

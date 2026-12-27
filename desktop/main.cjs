@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, shell, Tray } = require('electron')
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell, Tray } = require('electron')
 const path = require('node:path')
 
 if (process.env.CAREER_DESKTOP_TEST === '1') {
@@ -17,12 +17,13 @@ function show() {
   window?.focus()
 }
 
-function makeTray() {
+function makeTray(feedback) {
   const tray = new Tray(path.join(__dirname, 'icons', 'tray.png'))
   app.careerTray = tray
   tray.setToolTip('Career Agent')
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Career Agent', click: show },
+    { label: 'Report a problem…', click: feedback },
     { label: 'Quit Career Agent', click: () => app.quit() },
   ]))
   tray.on('click', show)
@@ -73,8 +74,9 @@ function failed() {
 }
 
 async function launch() {
-  makeTray()
-  const { origin, key } = await runtime.start(failed)
+  let stopWatching
+  let restarted = false
+  let engine = await runtime.start(onEngineExit)
   if (stopping) return
   window = new BrowserWindow({
     icon: path.join(__dirname, 'icons', 'app-icon-1024.png'),
@@ -84,7 +86,7 @@ async function launch() {
       nodeIntegration: false, preload: path.join(__dirname, 'preload.cjs') },
   })
   const contents = window.webContents
-  const trusted = event => event.senderFrame === contents.mainFrame && new URL(contents.getURL()).origin === origin
+  const trusted = event => event.senderFrame === contents.mainFrame && new URL(contents.getURL()).origin === engine?.origin
   const google = runtime.test
     ? {
         clientId: process.env.CAREER_TEST_GOOGLE_ID,
@@ -108,7 +110,7 @@ async function launch() {
   app.once('before-quit', () => pending?.cancel())
 
   contents.session.webRequest.onBeforeSendHeaders((details, done) => {
-    if (new URL(details.url).origin === origin) details.requestHeaders['X-Career-Desktop'] = key
+    if (new URL(details.url).origin === engine?.origin) details.requestHeaders['X-Career-Desktop'] = engine.key
     done({ requestHeaders: details.requestHeaders })
   })
   contents.session.setPermissionRequestHandler((_, permission, done) => done(permission === 'clipboard-sanitized-write'))
@@ -117,7 +119,7 @@ async function launch() {
     return { action: 'deny' }
   })
   contents.on('will-navigate', (event, url) => {
-    if (new URL(url).origin !== origin) event.preventDefault()
+    if (new URL(url).origin !== engine?.origin) event.preventDefault()
   })
   window.on('close', event => {
     save({ bounds: window.getNormalBounds() })
@@ -136,14 +138,18 @@ async function launch() {
   })
   const report = () => contents.send('browser-progress', ...status)
   contents.on('did-finish-load', report)
-  await window.loadURL(origin)
+  let reporting = false
+  ipcMain.on('report-problem', event => { if (trusted(event)) void feedback() })
+  await window.loadURL(engine.origin)
+  makeTray(feedback)
   show()
   function navigate(route) {
     show()
-    void window.loadURL(origin + route)
+    if (engine) void window.loadURL(engine.origin + route)
   }
   menu(window, navigate, updates())
-  watchMatches(window, origin, navigate)
+  stopWatching = watchMatches(window, engine.origin, navigate)
+  app.once('before-quit', () => stopWatching?.())
   function install() {
     runtime.install((...state) => {
       status = state
@@ -152,6 +158,75 @@ async function launch() {
   }
   ipcMain.on('retry-browser', event => { if (trusted(event) && status[1]) install() })
   install()
+
+  function screen() {
+    const route = new URL(contents.getURL() || 'about:blank').pathname.replace(/\/$/, '')
+    return new Map([
+      ['', 'Home or account'], ['/apply', 'Application review'], ['/finder', 'Finder'],
+      ['/tracker', 'Tracker'], ['/interview', 'Interview'], ['/settings', 'Settings'],
+      ['/costs', 'Costs'], ['/preferences', 'Preferences'], ['/finder/label', 'Job labeling'],
+    ]).get(route) ?? 'Other'
+  }
+
+  async function feedback() {
+    if (stopping || !engine || reporting) return
+    reporting = true
+    try {
+      show()
+      await preview(screen(), 'Engine started')
+    } finally {
+      reporting = false
+    }
+  }
+
+  async function preview(page, event) {
+    const browser = status[1] ? 'setup failed' : !status.length || status[0] ? 'setup in progress' : 'setup completed'
+    const detail = [
+      'Career Agent ' + app.getVersion() + ' · ' + process.platform + ' ' + process.arch,
+      'Screen · ' + page, event, 'Browser ' + browser,
+    ].join('\n')
+    const { response } = await dialog.showMessageBox(window, {
+      message: 'Copy this report to share with support?',
+      detail, buttons: ['Copy report', 'Cancel'], cancelId: 1, defaultId: 1,
+    })
+    if (response === 0 && !stopping) {
+      clipboard.writeText(detail)
+      await dialog.showMessageBox(window, {
+        message: 'Report copied. Nothing was sent.',
+        detail: 'Paste it into a message with what happened. Find the support address under Contact in the privacy policy on the download site. Leave out passwords and personal details.',
+        buttons: ['Done'],
+      })
+    }
+  }
+
+  async function onEngineExit(code, signal) {
+    if (stopping) return
+    if (!window) return failed()
+    engine = null
+    stopWatching?.()
+    stopWatching = undefined
+    if (restarted) return failed()
+    restarted = true
+    pending?.cancel()
+    try {
+      const page = screen()
+      await window.loadURL('about:blank')
+      if (stopping) return
+      engine = await runtime.start(onEngineExit)
+      if (stopping) return
+      await window.loadURL(engine.origin)
+      if (stopping) return
+      stopWatching = watchMatches(window, engine.origin, navigate)
+      const { response } = await dialog.showMessageBox(window, {
+        message: 'The local engine stopped and restarted.',
+        detail: 'Check your saved work before trying again. Unsaved edits may be lost. You can review a crash report before deciding whether to share it.',
+        buttons: ['Continue', 'Review report'], cancelId: 0, defaultId: 0,
+      })
+      if (response === 1 && !stopping) await preview(page, 'Engine restarted after exit ' + (signal ?? code))
+    } catch {
+      failed()
+    }
+  }
 }
 
 if (!app.requestSingleInstanceLock()) app.quit()

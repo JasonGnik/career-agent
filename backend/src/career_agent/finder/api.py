@@ -7,13 +7,18 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import Field, StrictBool, StringConstraints
 
+from .. import employer_boards
+from ..ats_schema import parse_posting
+from ..job_identity import canonical_posting
 from ..models import StrictModel
-from .backlog import Backlog, skip_label
-from .criteria import Criteria, record, rejection
+from ..posting_guard import clean_posting
+from .backlog import Backlog, company_key, review_decision, skip_label
+from .criteria import Criteria, checks_for, record, rejection
 from .levels import posting_level
 from .dossier import dossier
 from .outcome import feed_warning, finished_outcome
-from .profile import NO_PROFILE, profile_summary
+from .preferences import eligibility, load_preferences
+from .profile import NO_PROFILE, profile_summary, ranking_profile
 from .options import ROUTES, Selections, migrate, options
 from .pool import active_ids, pool_target, progress_count
 from .queue import refill, engine_criteria, enqueue, latest_run, saved_settings, stored_settings
@@ -31,6 +36,10 @@ class SignalSwitch(StrictModel):
 
 class StartRun(StrictModel):
     criteria: Criteria | Selections | None = None
+
+
+class JobLink(StrictModel):
+    url: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2048)]
 
 
 class SearchName(StrictModel):
@@ -168,7 +177,7 @@ def finder_router(store, scope):
         return engine_criteria(saved)
 
     @router.put('/criteria')
-    def save(body: Criteria | Selections, search_id: SearchId):
+    def save(body: Selections | Criteria, search_id: SearchId):
         engine = engine_criteria(body)
         validate_routes(engine)
         settings = engine if isinstance(body, Criteria) else body
@@ -227,6 +236,38 @@ def finder_router(store, scope):
             return {'cleared': clear_found_jobs(store, scope, search_id, confirmed_count)}
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
+
+    @router.post('/jobs', status_code=201)
+    def add_job(body: JobLink, search_id: SearchId):
+        posting = parse_posting(body.url)
+        if not posting or not employer_boards.SLUG.fullmatch(posting.board):
+            raise HTTPException(422, 'Use a Greenhouse, Lever or Ashby job link.')
+        if not live_status()['live_enabled']:
+            raise HTTPException(409, 'Live employer lookups are disabled.')
+        key = canonical_posting(posting.apply_url)
+        rows, errors = employer_boards.read_board(posting.ats, posting.board, eu='.eu.' in posting.host)
+        if errors:
+            raise HTTPException(503, 'Could not check this employer’s board. Try again later.')
+        row = next((row for row in rows if canonical_posting(row['url']) == key), None)
+        if not row or not row.get('title') or not row.get('company'):
+            raise HTTPException(404, 'This job is no longer listed on the employer’s board.')
+        description, flagged = clean_posting(row.get('description') or '')
+        job = record({**row, 'url': posting.apply_url, 'route': 'job_link', 'board': posting.board,
+                      'company_token': posting.board, 'posted_at': row.get('source_posted_at'),
+                      'description': description, 'posting_flag': flagged or bool(row.get('posting_flag')),
+                      'detail_verified': True})
+        criteria = engine_criteria(saved_settings(store, scope, search_id))
+        profile = ranking_profile(criteria.profile, profile_summary(store, scope)['facts'])
+        decision, excluded = review_decision(asdict(job), criteria, datetime.now(timezone.utc).date(), profile)
+        reason, unverified = eligibility(job, load_preferences(store, scope), criteria.rule_profile)
+        if excluded or reason:
+            raise HTTPException(409, reason or 'This job falls outside your search filters.')
+        backlog = Backlog(store, scope, search_id)
+        job_id = backlog.save('job_link', job, key, company_key(job.company), checks_for(decision),
+                              eligibility_unverified=unverified, employer={'employer_url': job.url, 'ats': posting.ats})
+        if not job_id:
+            raise HTTPException(409, 'You already added, skipped or applied to this job.')
+        return {'id': job_id}
 
     @router.get('/backlog')
     def jobs(search_id: SearchId):

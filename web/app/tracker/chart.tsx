@@ -18,7 +18,7 @@ function Node({ node }: { node: SankeyNode }) {
           <tspan x={cx} y={cy + (source ? 22 : 16)} fontSize={source ? 18 : 16}>{label}</tspan>
         </> :
           <tspan x={cx} y={thin ? y + height + 13 : cy} dominantBaseline={thin ? 'auto' : 'central'}
-            fontSize={height >= 48 ? 16 : !thin && height < 16 ? 11 : 13}>
+            fontSize={height >= 48 ? 16 : !thin && height < 16 ? 12 : 13}>
             {count} {label}
           </tspan>
         }
@@ -38,34 +38,15 @@ export function TrackerChart({ rows, noResponse }: { rows: TrackerRow[]; noRespo
   }, []);
   const { current, nodes, bands } = layoutSankey(rows, noResponse, compact);
   const width = nodes.at(-1)!.x + nodes.at(-1)!.width + 10;
-  const offers = current.Offer;
-  const title = `${rows.length} application${rows.length === 1 ? '' : 's'}`
-    + (offers ? `, ${offers === 1 ? 'one offer' : `${offers} offers`}.` : '.');
-  const description = bands.map(band => {
-    const from = nodes.find(node => node.id === band.from)!.label;
-    const to = nodes.find(node => node.id === band.to)!.label;
-    return `${from} to ${to.toLowerCase()}, ${band.count}.`;
-  }).join(' ');
+  const description = Object.entries(current).filter(([, count]) => count)
+    .map(([stage, count]) => `${count} ${stage === 'No response' ? 'with no reply after 21 days' : stage.toLowerCase()}`).join(', ');
   return (
-    <section className="tracker-chart" aria-labelledby="tracker-chart-title">
-      <div className="tracker-chart-heading">
-        <div>
-          <h2 id="tracker-chart-title">{title}</h2>
-          <p>How this hunt branched.</p>
-        </div>
-        <ul className="tracker-legend" aria-label="Current outcomes">
-          {Object.entries(current).filter(([, count]) => count > 0).map(([label, count]) =>
-            <li className={`tracker-${label.toLowerCase().replace(' ', '-')}`} key={label}>
-              {label} {count}
-            </li>
-          )}
-        </ul>
-      </div>
+    <figure className="tracker-chart">
+      <figcaption className="sr-only">{rows.length} applications. {description}</figcaption>
       <div className="tracker-plot">
         <svg viewBox={`0 0 ${width} 330`}
-          role="img" aria-labelledby="tracker-plot-title tracker-plot-description">
+          role="img" aria-labelledby="tracker-plot-title">
           <title id="tracker-plot-title">Application outcomes</title>
-          <desc id="tracker-plot-description">{description}</desc>
           <defs>
             <pattern id="rejected" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
               <rect width="8" height="8" fill="#3f3f3f" />
@@ -76,6 +57,6 @@ export function TrackerChart({ rows, noResponse }: { rows: TrackerRow[]; noRespo
           {nodes.map(node => <Node key={node.id} node={node} />)}
         </svg>
       </div>
-    </section>
+    </figure>
   );
 }

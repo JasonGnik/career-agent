@@ -7,7 +7,7 @@ from .searches import DEFAULT_SEARCH, setting_key
 
 
 def pool_target(db, scope, search_id):
-    from ..apply_deck import weekly_target
+    from ..review_capacity import weekly_target
 
     limit = weekly_target(db, scope, search_id)['limit']
     return (limit + 6) // 7

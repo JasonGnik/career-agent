@@ -97,7 +97,10 @@ def test_request_diagnostics_do_not_emit_values_unknown_keys_or_url_identifiers(
 def mail(body, sender='noreply@oracle.com'):
     return {
         'mimeType': 'text/html',
-        'headers': [{'name': 'From', 'value': sender}, {'name': 'Subject', 'value': 'Your Oracle Identity Verification'}],
+        'headers': [{'name': 'From', 'value': sender},
+                    dict(name='Received', value='from example.org by mx.google.com with ESMTPS'),
+                    dict(name='Authentication-Results', value='mx.google.com; dmarc=pass header.from=oracle.com'),
+                    {'name': 'Subject', 'value': 'Your Oracle Identity Verification'}],
         'body': {'data': base64.urlsafe_b64encode(body.encode()).decode()},
     }
 
@@ -241,7 +244,7 @@ def test_email_gate_then_wizard_without_final_click(browser, monkeypatch, tmp_pa
                     payload=mail('Your code is: <b>012345</b>'))
 
     gmail = SimpleNamespace(message=message, search=lambda *_: {'messages': [{'id': 'id'}]})
-    inbox = VerificationInbox(None, tools=SimpleNamespace(messages=lambda: gmail),
+    inbox = VerificationInbox(tmp_path, tools=SimpleNamespace(messages=lambda: gmail),
                               event=lambda kind, **fields: polls.append(fields))
     with browser.new_context(service_workers='block') as context:
         guard['install'](context, 'oracle', events.append, JOB, candidate=True)

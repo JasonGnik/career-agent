@@ -27,6 +27,7 @@ from .research_models import known_employer
 from .registry import catalog, inspect_agent
 from .costs import costs_router
 from .store import Store
+from .tracker_import import HistoryImport, import_history
 from .tracing import redact
 from .profile_facts import (MEDIA_TYPES, candidate_profile, edit_fact, import_document,
                             profile_facts, record_answer, record_onboarding_answer, refresh_imports)
@@ -85,7 +86,7 @@ ROOT = Path(__file__).resolve().parents[3]
 LOCAL_SCOPE = "local-candidate"
 
 
-def create_app(data_dir=None):
+def create_app(data_dir):
     store = Store(Path(data_dir or os.getenv("CAREER_DATA_DIR", ROOT / ".data")))
     @asynccontextmanager
     async def lifespan(app):
@@ -124,6 +125,13 @@ def create_app(data_dir=None):
     @app.get("/health")
     def health():
         return {"status": "ok", "mode": "local-only"}
+
+    @app.post("/applications/import")
+    def import_applications(body: HistoryImport):
+        try:
+            return import_history(store, LOCAL_SCOPE, body)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @app.get("/applications/history")
     def history():
@@ -182,6 +190,13 @@ def create_app(data_dir=None):
             raise HTTPException(422, "Remote required conflicts with selected workplace types")
         return store.put(LOCAL_SCOPE, "settings", "preferences", body.model_dump())
 
+    _profile_routes(app, store)
+    _application_routes(app, store)
+    _run_routes(app, store)
+    return app
+
+
+def _profile_routes(app, store):
     def import_upload(file, data, source_kind):
         filename = file.filename or ''
         suffix = Path(filename).suffix.lower()
@@ -389,6 +404,8 @@ def create_app(data_dir=None):
     def versions(id: str):
         return material_versions(store, LOCAL_SCOPE, id)
 
+
+def _application_routes(app, store):
     @app.post("/jobs/{id:path}/feedback")
     def feedback(id: str, body: Feedback):
         if not store.get(LOCAL_SCOPE, "job", id):
@@ -449,6 +466,8 @@ def create_app(data_dir=None):
     def application_trace(id: str):
         return store.events(LOCAL_SCOPE, id)
 
+
+def _run_routes(app, store):
     def require_experiment_capacity():
         budget = store.experiment_budget()
         if budget and (budget['status'] != 'active' or budget['remaining_usd'] <= 0):
@@ -586,8 +605,9 @@ def create_app(data_dir=None):
         store.event(LOCAL_SCOPE, id, "quality_review", result)
         return result
 
-    return app
-
 
 if os.getenv('CAREER_DESKTOP') != '1':
-    app = create_app()
+    from .local_access import protect_local_api
+
+    app = create_app(None)
+    protect_local_api(app)

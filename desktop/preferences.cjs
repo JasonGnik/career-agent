@@ -75,6 +75,7 @@ function menu(window, navigate, check) {
 function watchMatches(window, origin, navigate) {
   const session = window.webContents.session
   let revision = 0
+  let stopped = false
   let notice
   function clear() {
     revision++
@@ -113,13 +114,17 @@ function watchMatches(window, origin, navigate) {
     } catch { return }
   }
   session.webRequest.onCompleted({ urls: [origin + '/api/account/*'] }, ({ url, method, statusCode }) => {
-    if (method !== 'POST' || !url.startsWith(origin + '/api/account/')) return
+    if (stopped || method !== 'POST' || !url.startsWith(origin + '/api/account/')) return
     if (url.endsWith('/logout')) clear()
     else if (statusCode === 200) void check()
   })
   void check()
   const timer = setInterval(check, 30000)
-  app.once('before-quit', () => { revision++; clearInterval(timer) })
+  return () => {
+    stopped = true
+    clear()
+    clearInterval(timer)
+  }
 }
 
 module.exports = { settings, save, windowBounds, menu, watchMatches }

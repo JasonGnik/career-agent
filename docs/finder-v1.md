@@ -31,7 +31,7 @@ From the repository root, start or restart the API, worker and web server togeth
 python3 scripts/dev.py
 ```
 
-Open [Finder](http://127.0.0.1:3000/finder). The [API docs](http://127.0.0.1:8000/docs) include `GET /finder/status`. Readiness depends on whether the server allows live calls. Source selection never requires a search key. Ctrl-C stops the stack.
+Open [Finder](http://127.0.0.1:3000/finder). Automated clients can call `GET /finder/status` with the [local API credential](../README.md#start-the-workspace). Readiness depends on whether the server allows live calls. Source selection never requires a search key. Ctrl-C stops the stack.
 
 1. Add a résumé or profile facts. Résumé extraction can use a configured model.
 2. Select a role, location, and [rules](finder-rules.md). Expand **Search settings** to choose sources. Freehire starts enabled. Choose **Startup ATS boards** to read known Greenhouse, Ashby, and Lever boards.

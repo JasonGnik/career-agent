@@ -189,6 +189,7 @@ test('existing search links still scope results, feedback, and the review link',
 
   await page.goto('/finder?view=results&search_id=full');
   await expect(page.getByRole('region', {name: 'Saved jobs'})).toContainText(fullTime.title);
+  await expect(page.getByRole('heading', {name:'1 saved job'})).toBeVisible();
   await expect(page.getByRole('link', {name: 'Open application review'})).toHaveAttribute('href', '/apply?search_id=full');
   await expect(page.getByRole('navigation', {name: 'Primary'}).getByRole('link', {name: 'Review'})).toHaveAttribute('href', '/apply?search_id=full');
   await page.goto('/finder?view=results&search_id=part');

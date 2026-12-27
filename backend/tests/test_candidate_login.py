@@ -46,6 +46,8 @@ def test_candidate_registration_code_and_reuse(browser, tmp_path, monkeypatch, i
     def message(_):
         return dict(internalDate=str(int(datetime.now(timezone.utc).timestamp()) * 1000), payload={
             'headers': [{'name': 'From', 'value': 'noreply@' + host},
+                        dict(name='Received', value='from example.org by mx.google.com with ESMTPS'),
+                        dict(name='Authentication-Results', value='mx.google.com; dmarc=pass header.from=' + host),
                         {'name': 'Subject', 'value': 'Candidate verification code'}],
             'mimeType': 'text/plain', 'body': {'data': urlsafe_b64encode(b'Your code is 012345').decode()}})
 
@@ -95,7 +97,7 @@ def test_candidate_registration_code_and_reuse(browser, tmp_path, monkeypatch, i
             flow = account_gate.Wizard(store, scope, card, form, lambda *a, **kw: None, lambda *a: None)
             flow.profile['email'] = email
             flow.page = page
-            flow.inbox = VerificationInbox(None, tools=SimpleNamespace(messages=lambda: api))
+            flow.inbox = VerificationInbox(tmp_path, tools=SimpleNamespace(messages=lambda: api))
             with account_gate.local_account(store.app_path.parent, posting, email) as flow.account:
                 gate.run(flow)
                 assert flow.account.status() == 'signed_in'

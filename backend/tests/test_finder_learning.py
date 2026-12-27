@@ -188,7 +188,8 @@ def test_expired_jobs_do_not_start_preparation_but_dated_cards_precede_undated(s
     ('No software engineering roles', 'Senior Software Engineer'),
 ])
 def test_role_preferences_reorder_only_and_rejections_stay_in_history(store, reason, match, score):
-    from career_agent.apply_deck import saved_ids, week_start, chicago_today
+    from career_agent.apply_deck import saved_ids
+    from career_agent.review_capacity import week_start, chicago_today
     from career_agent.profile_facts import profile_facts
 
     for i, title in enumerate(['First vacancy', match, 'Researcher'], 1):
@@ -377,7 +378,7 @@ def test_positive_ranking_reason_names_the_liked_job(store):
 
 
 def test_only_top_five_current_reviewable_nonpoor_picks_are_highlighted(store):
-    from career_agent.apply_deck import chicago_today, week_start
+    from career_agent.review_capacity import chicago_today, week_start
     for n in range(1, 9):
         job = add(store, n, score=90 - n if n != 8 else 29)
         form = dict(ats='workday' if n == 4 else 'greenhouse', board='orbit', job_id=str(n), title=job['title'],

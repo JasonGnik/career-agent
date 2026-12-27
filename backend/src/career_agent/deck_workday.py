@@ -144,9 +144,14 @@ def authenticate(page, guard, account, event, *, draft_only=False, inbox=None):
                     stamp = account.registration_requested_at()
                     requested_at = datetime.fromisoformat(stamp) if stamp else datetime.now(timezone.utc)
                     link_file = os.getenv('CAREER_WORKDAY_LINK_FILE')
+                    def pending():
+                        state = page.evaluate(AUTH_STATE)
+                        # A blocked registration redirect leaves the original form visible.
+                        return state in ('', 'verify', 'login') or (state == 'create' and guard.registration_login_redirect)
+
                     link, reason = inbox.workday(
                         guard.origin, requested_at, link_file=link_file,
-                        pending=lambda: page.evaluate(AUTH_STATE) in ('', 'verify', 'login'))
+                        pending=pending)
                     if link:
                         # Visiting the link can replace this tab. Resume the same approved posting
                         # in the same context, and confirm verification by signing in successfully.

@@ -153,6 +153,24 @@ if len(sys.argv) > 3:
     const idle = processes(pid)
     console.log(JSON.stringify({ mode, usableMs, idleTreeKiB: idle.length ? idle.reduce((s, row) => s + row[2], 0) : null, updateChecks }))
     assert(updateChecks > before)
+    if (mode === 'smoke' || mode === 'email') {
+      await page.evaluate(() => history.replaceState({}, '', '/?private=exclude-this#exclude-this'))
+      await electron.evaluate(({ dialog }) => {
+        const original = dialog.showMessageBox
+        global.preview = new Promise(resolve => {
+          dialog.showMessageBox = async (_, options) => {
+            dialog.showMessageBox = original
+            resolve(options)
+            return { response: options.cancelId }
+          }
+        })
+      })
+      await button('Report a problem').click()
+      const preview = await electron.evaluate(() => global.preview)
+      assert.equal(preview.buttons[preview.cancelId], 'Cancel')
+      assert.match(preview.detail, /Screen · Home or account/)
+      assert.doesNotMatch(preview.detail, /exclude-this|127\.0\.0\.1/)
+    }
     if (mode === 'email') {
       const settings = page.getByRole('link', { name: 'Settings' })
       for (const action of ['Create account', 'Sign in']) {
@@ -213,6 +231,8 @@ if len(sys.argv) > 3:
       assert.equal(fs.existsSync(path.join(local, 'provider.json')), mode === 'migrate')
       if (mode === 'migrate') {
         assert.equal(fs.readFileSync(path.join(legacy, 'data/letter-template.md'), 'utf8'), 'Synthetic letter')
+        await page.getByRole('link', { name: 'Advanced', exact: true }).click()
+        await button('Report a problem').waitFor()
         await field('Backup passphrase').fill(phrase)
         await field('Repeat passphrase').fill(phrase)
         page.once('dialog', dialog => dialog.accept())

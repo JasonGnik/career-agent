@@ -26,8 +26,11 @@ def counts(work):
 
 
 def run(page, work, out, search, report):
+    def request(path):
+        return page.request.get(path, headers={'x-career-desktop': os.environ['CAREER_LOCAL_KEY']}, max_redirects=0)
+
     def get(path):
-        response = page.request.get('/api/' + path)
+        response = request('/api/' + path)
         assert response.ok, (path, response.status)
         return response.json()
 
@@ -154,7 +157,7 @@ def run(page, work, out, search, report):
         link = expand(name).get_by_role('link', name='Screenshot')
         url = link.get_attribute('href')
         assert url.startswith('/api/apply-deck/')
-        image = page.request.get(url)
+        image = request(url)
         assert image.ok and image.headers['content-type'].startswith('image/')
         (out / (name + '.png')).write_bytes(image.body())
     expect(expand('Intercom')).to_contain_text('Location')
@@ -254,6 +257,8 @@ def main():
         context.tracing.start(screenshots=True, snapshots=True)
         context.route('**/*', lambda route: route.continue_() if route.request.url.startswith(base + '/')
                       else route.abort())
+        context.route(base + '/api/**', lambda route: route.fulfill(response=route.fetch(
+            headers={**route.request.headers, 'x-career-desktop': os.environ['CAREER_LOCAL_KEY']}, max_redirects=0)))
         context.add_init_script("addEventListener('click', () => sessionStorage.clicks = Number(sessionStorage.clicks || 0) + 1, true)")
         page = context.new_page()
         page.set_default_timeout(10_000)

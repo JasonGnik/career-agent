@@ -16,7 +16,7 @@ When the employer requests a code or Workday activation link, Career Agent check
 
 For a CAPTCHA, choose **Show security check**, solve it in the open employer window and leave the window open. Filling resumes automatically.
 
-The app encrypts credentials in `private/workday-accounts.json` under the current user's data directory. On macOS and Windows, Keychain or Credential Manager holds the vault key, Gmail tokens, Monid credentials and provider API keys. Opening a workspace moves legacy credentials into the system store and removes plaintext copies after readback. Older backups may still contain them. Keep the system credentials and local workspace together. Cloud backup excludes the password vault. If you lose the key, reset your passwords with the employers.
+The app encrypts credentials in `private/workday-accounts.json` under the current user's data directory. On macOS and Windows, Keychain or Credential Manager holds the vault key, Gmail tokens, Monid credentials and provider API keys. Opening a workspace moves legacy credentials into the system store and removes plaintext copies after readback. Older backups may still contain them. Keep the system credentials and local workspace together. A [desktop backup](portable.md#desktop-backup-and-erase) can carry Workday passwords to a new computer. Downloaded profiles exclude them. If you lose access to both the vault and its encrypted backup, reset your passwords with the employers.
 
 Linux installations keep the key in `.secrets/candidate-accounts.key`. Anyone who can read both files can decrypt the vault.
 

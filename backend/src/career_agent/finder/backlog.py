@@ -307,7 +307,8 @@ class Backlog:
             if row:
                 db.execute("""UPDATE records SET payload=json_insert(payload,'$.ids[#]',?)
                     WHERE scope=? AND kind='settings' AND id=?
-                    AND json_extract(payload,'$.run_id')=?""", (row[0], self.scope, setting_key('finder_pool', self.search_id), run_id))
+                    AND (? OR json_extract(payload,'$.run_id')=?)""",
+                    (row[0], self.scope, setting_key('finder_pool', self.search_id), job.route == 'job_link', run_id))
                 return row[0]
 
     def resolve(self, job_id, *, transport=None):

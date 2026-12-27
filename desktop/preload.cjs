@@ -1,5 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
+contextBridge.exposeInMainWorld('reportProblem', () => ipcRenderer.send('report-problem'))
+
 contextBridge.exposeInMainWorld('careerGoogle', {
   signIn: () => ipcRenderer.invoke('google-sign-in'),
   cancel: () => ipcRenderer.send('google-cancel'),

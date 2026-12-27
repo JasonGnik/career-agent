@@ -1,8 +1,11 @@
 """Return only the expected verification value, never a message or provider error."""
 import base64
+import hashlib
 import logging
+import os
 import re
-from contextlib import ExitStack
+import sqlite3
+from contextlib import ExitStack, closing
 from datetime import datetime, timedelta, timezone
 from email.utils import parseaddr
 from html.parser import HTMLParser
@@ -11,6 +14,7 @@ from time import monotonic, sleep
 from urllib.parse import parse_qs, urlsplit
 
 from .ats_schema import parse_deck_posting
+from .file_io import private_fd
 from .google_tools import GoogleTools
 from .private_handoff import waiting_file
 from .security_code import extract_greenhouse_code, waiting_path
@@ -101,9 +105,45 @@ def mail_parts(payload, *, separator='', inline_links=False):
             yield from mail_parts(child, separator=separator, inline_links=inline_links)
 
 
-def gmail_value(api, query, since, extract, seen, deadline, counts):
+def authenticated(payload):
+    trace = [(h['name'].lower(), h['value'].lower()) for h in payload.get('headers', [])]
+    results = [i for i, (name, _) in enumerate(trace) if name == 'authentication-results']
+    if len(results) != 1:
+        return False
+    index = results[0]
+    hop = index - 1
+    if hop >= 0 and trace[hop][0] == 'received-spf':
+        hop -= 1
+    if hop < 0 or trace[hop][0] != 'received':
+        return False
+    if any(name == 'received' and re.match(r'from\s+', value.strip()) for name, value in trace[:hop]):
+        return False
+    if not re.match(r'from\s+.+?\sby mx\.google\.com\s+with (?:e?smtp|lmtp)', trace[hop][1].strip(), re.S):
+        return False
+    server, *checks = trace[index][1].split(';')
+    sender = parseaddr(headers(payload)[0])[1].lower()
+    if server.strip() != 'mx.google.com' or '@' not in sender:
+        return False
+    domain = re.escape(sender.rsplit('@', 1)[1])
+    dmarc = [c.strip() for c in checks if c.strip().startswith('dmarc=')]
+    return len(dmarc) == 1 and bool(re.fullmatch(r'dmarc=pass(?:\s+\([^();]*\))?\s+header\.from=' + domain, dmarc[0]))
+
+
+def claim_message(root, message_id):
+    # Concurrent challenges share only a short-lived digest, never a code or link.
+    key = hashlib.sha256(message_id.encode()).digest()
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = root / 'verification.db'
+    os.close(private_fd(path, os.O_RDWR | os.O_CREAT))
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute('CREATE TABLE IF NOT EXISTS claimed (id BLOB PRIMARY KEY, used INTEGER)')
+        db.execute('DELETE FROM claimed WHERE used < unixepoch() - 3601')
+        return db.execute('INSERT OR IGNORE INTO claimed VALUES (?, unixepoch())', (key,)).rowcount == 1
+
+
+def gmail_value(api, query, since, extract, seen, deadline, counts, claim):
     after = int(since.timestamp())
-    query = f'{query} after:{after - 1}'
+    query = f'{query} after:{after - 1} -in:sent -in:drafts'
     token = None
     while monotonic() < deadline:
         rows = api.search(query, 20, page_token=token) if token else api.search(query, 20)
@@ -122,8 +162,10 @@ def gmail_value(api, query, since, extract, seen, deadline, counts):
                 # Gmail can truncate internalDate to the start of the dispatch second.
                 if received < int(since.timestamp() * 1000) and received != after * 1000:
                     counts['stale'] += 1
-                elif value := extract(mail.get('payload', {})):
-                    return value
+                elif authenticated(mail['payload']) and (value := extract(mail['payload'])):
+                    if claim(row['id']):
+                        return value
+                    counts['rejected'] += 1
                 else:
                     counts['rejected'] += 1
                 seen.add(row['id'])
@@ -147,6 +189,7 @@ def headers(payload):
 
 class VerificationInbox:
     def __init__(self, data_dir, *, tools=None, event=None, active=None):
+        self.root = Path(data_dir)
         self.active = active
         self.event = event
         self.tools = tools if tools is not None else GoogleTools(data_dir)
@@ -205,10 +248,13 @@ class VerificationInbox:
             if self.event:
                 self.event('verification_poll', **summary)
 
+        def stopped():
+            return (self.active and not self.active()) or (pending and not pending())
+
         with ExitStack() as stack:
             read = stack.enter_context(waiting_file(path, marker, {**details, 'requested_at': requested_at.isoformat()}))
             while (read and monotonic() < file_deadline) or monotonic() < gmail_deadline:
-                if (self.active and not self.active()) or (read and pending and not pending()):
+                if stopped():
                     record('stopped')
                     return None, 'The verification challenge is no longer active.'
                 if read and (value := read(validate)):
@@ -221,7 +267,12 @@ class VerificationInbox:
                         if api is None:
                             api = self.tools.messages()
                         deadline = min(gmail_deadline, monotonic() + MAIL_TIMEOUT)
-                        value = gmail_value(api, query, since, extract, seen, deadline, counts)
+                        cutoff = max(since, datetime.now(timezone.utc) - max_age)
+                        value = gmail_value(api, query, cutoff, extract, seen, deadline, counts,
+                                            lambda mid: not stopped() and claim_message(self.root, mid))
+                        if value and stopped():
+                            record('stopped')
+                            return None, 'The verification challenge is no longer active.'
                     except FileNotFoundError:
                         record('disconnected')
                         reason = 'Gmail is not connected.'

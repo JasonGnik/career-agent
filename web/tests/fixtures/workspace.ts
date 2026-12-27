@@ -46,7 +46,7 @@ export async function mockWorkspace(page: Page) {
     if (!['GET', 'HEAD'].includes(method)) writes.push(rawPath);
 
     if (method === 'GET' && path === '/api/applications/history') {
-      return reply({ applications: history });
+      return reply({ applications: history, application_tracker: { no_response: 0, no_response_ids: [] } });
     }
     if (method === 'GET' && path === '/api/profile/intake/status') return reply({ started: false });
     if (method === 'GET' && path === '/api/profile/intake') {

@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import secrets
 import shutil
 import socket
 import subprocess
@@ -10,7 +11,6 @@ import time
 from pathlib import Path
 from threading import Thread
 from unittest.mock import patch
-from urllib.request import urlopen
 
 import httpx
 import httpx2
@@ -349,7 +349,7 @@ def walkthrough(page, store, evidence, flow):
     shot('06-finder')
     draft('anthropic')
     page.goto(BASE + '/tracker')
-    expect(page.get_by_role('heading', name='What’s moving.', exact=True, level=1)).to_be_visible()
+    expect(page.get_by_role('heading', name='Tracker', exact=True, level=1)).to_be_visible()
     assert not store.all(SCOPE, 'submission_attempt')
     assert not any(r.get('status') == 'submitted' for r in store.all(SCOPE, 'application'))
     shot('08-tracker')
@@ -370,6 +370,8 @@ def run():
     evidence = Path(sys.argv[1]).resolve()
     evidence.mkdir(parents=True, exist_ok=True)
     os.environ.update(CAREER_WEB_PORT='3012', CAREER_API_PORT='8012')
+    key = secrets.token_hex(32)
+    os.environ['CAREER_LOCAL_KEY'] = key
     from career_agent.api import app
 
     cli = data / 'codex'
@@ -397,10 +399,10 @@ else:
         for _ in range(80):
             assert web.poll() is None and thread.is_alive()
             try:
-                with urlopen(BASE + '/api/health', timeout=1) as response:
-                    if response.status == 200:
-                        break
-            except OSError:
+                response = httpx.get(BASE + '/api/health', headers={'x-career-desktop': key}, timeout=1, trust_env=False)
+                if response.status_code == 200:
+                    break
+            except httpx.TransportError:
                 time.sleep(.1)
         else:
             raise RuntimeError('Build web with CAREER_API_ORIGIN=http://127.0.0.1:8012')
@@ -415,6 +417,8 @@ else:
                                           has_touch=flow == 'mobile', is_mobile=flow == 'mobile',
                                           record_video_dir=evidence if flow else None, record_video_size=viewport)
             context.tracing.start(screenshots=True, snapshots=True)
+            context.route(BASE + '/api/**', lambda route: route.fulfill(response=route.fetch(
+                headers={**route.request.headers, 'x-career-desktop': key}, max_redirects=0)))
             page = context.new_page()
             try:
                 walkthrough(page, app.state.store, evidence, flow)

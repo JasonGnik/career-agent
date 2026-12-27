@@ -66,9 +66,13 @@ def fake_gmail(monkeypatch):
     messages, queries = {}, []
 
     def add(sender, subject, body, *, mime='text/plain', received=None):
+        from email.utils import parseaddr
+        domain = parseaddr(sender)[1].split('@')[-1]
         received = datetime.now(timezone.utc) if received is None else received
         messages[str(len(messages))] = dict(internalDate=str(int(received.timestamp() * 1000)), payload={
             'mimeType': 'multipart/alternative', 'headers': [{'name': 'From', 'value': sender},
+                {'name': 'Received', 'value': 'from example.org by mx.google.com with ESMTPS'},
+                {'name': 'Authentication-Results', 'value': f'mx.google.com; dmarc=pass header.from={domain}'},
                 {'name': 'Subject', 'value': subject}], 'parts': [{'mimeType': mime,
                     'body': {'data': urlsafe_b64encode(body.encode()).decode().rstrip('=')}}]})
 
