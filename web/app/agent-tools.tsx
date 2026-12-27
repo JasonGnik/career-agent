@@ -11,7 +11,7 @@ import { reviewStack, type Deck } from './apply/state';
 const agent = typeof document === 'undefined' ? null : createAgent();
 const screens = {
   interview: '/interview', deck: '/apply', preferences: '/preferences',
-  finder: '/finder', labels: '/finder/label',
+  finder: '/finder',
 };
 const views = ['screen', 'profile', 'interview', 'deck', 'preferences'];
 

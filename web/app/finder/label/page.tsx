@@ -2,6 +2,7 @@
 
 import { LoadState } from '../../load-state';
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
 import { CommandBar } from '../../shell';
@@ -15,6 +16,11 @@ type Batch = { total: number; labeled: number; remaining: number; jobs: FinderJo
 const errorText = (e: unknown) => e instanceof Error ? e.message : 'Could not reach the labeling deck.';
 
 export default function LabelPage() {
+  if (process.env.NEXT_PUBLIC_CAREER_LABEL_JOBS !== '1') redirect('/finder?view=applications');
+  return <LabelDeck />;
+}
+
+function LabelDeck() {
   const [batch, setBatch] = useState<Batch | null>(null);
   const [index, setIndex] = useState(0);
   const [error, setError] = useState('');

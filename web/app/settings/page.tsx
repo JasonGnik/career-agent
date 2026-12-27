@@ -77,6 +77,7 @@ export default function SettingsPage() {
                   </div>
                 </details>}
               {submitError && <p role="alert">{submitError}</p>}
+              <Link href="/preferences">Search preferences <ArrowUpRight size={16} aria-hidden /></Link>
               <Link href="/interview#target">Daily cap and cover letter in Profile <ArrowUpRight size={16} aria-hidden /></Link>
             </section>
             <section className="settings-panel" id="cover-letters" aria-label="Cover letters">
