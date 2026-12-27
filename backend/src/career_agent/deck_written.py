@@ -5,6 +5,7 @@ from .application_judgment import eligibility_question, normalize
 from .ats_drafting import outside_applicant_section, residence_conflict
 from .ats_education import ashby_education_part
 from .claim_checker import sentence_texts
+from .deck_answers import status_dates
 from .deck_writing import narrative_issue, prohibits_writing
 from .intake_claims import valid_value
 from .posting_guard import clean_posting
@@ -312,6 +313,10 @@ def written_drafts(form, job, answers, candidate, *, before_writing=False):
                 or field.type not in ('text', 'textarea', 'number') or field.alternative_group in filled
                 or outside_applicant_section(field) or ashby_education_part(field) or field.survey
                 or clean_posting(field.label + ' ' + field.description)[1]):
+            continue
+        if status_dates(field):
+            result[field.id] = draft(None, 'List your countries of citizenship or permanent residence and the date '
+                                           'you acquired each status.').model_dump()
             continue
         q = normalize(field.label)
         if eligibility_question(field):

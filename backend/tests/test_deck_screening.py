@@ -231,3 +231,38 @@ def test_active_clearance_warning_distinguishes_required_and_optional(descriptio
     assert len(card['flags']) == int(expected)
     if expected:
         assert 'dealbreaker' in card['flags'][0] and 'active security clearance' in card['flags'][0]
+
+
+def test_status_dates_are_requested_separately_and_only_confirmed_status_is_drafted():
+    field = prompt('List each country where you hold citizenship or permanent residence '
+                   'and the date you acquired that status.', kind='textarea')
+    citizen = {'interview': {'work_authorization.status': 'us_citizen'}}
+    resident = {'interview': {'work_authorization.status': 'us_permanent_resident'}}
+    previous = Answer(value='Citizen since birth', source='required draft')
+    draft = review(field, {}, citizen, previous=previous)
+    assert draft['value'] == 'United States (citizen)'
+    assert draft['needs_review'] and 'date' in draft['reason'] and 'other' in draft['reason']
+    cached = Answer.model_validate(draft)
+    assert review(field, {}, resident, previous=cached)['value'] == 'United States (permanent resident)'
+    assert not review(field, {}, previous=cached)['value']
+    edit = Answer(value='Applicant edit', source='job_answer')
+    assert review(field, {}, citizen, previous=edit)['value'] == edit.value
+
+
+def test_status_dates_with_conflicting_facts_stay_out_of_model_drafts():
+    from career_agent.apply_deck import complete_review, draft_questions
+
+    field = prompt('List your countries of citizenship or permanent residence and the date you obtained each status.',
+                   kind='text')
+    form = ApplicationForm(ats='lever', board='fake', job_id='1', title='Test', apply_url='', source_url='',
+                           fields=[field])
+    evidence = dict(interview={'work_authorization.status': 'us_citizen'}, draft_required=True,
+                    disclosures={}, rule_rows=[])
+    for conflict in (dict(work_authorization={'US': False, 'United States': True}),
+                     dict(answers={'Are you currently a citizen of the United States?': 'No'})):
+        profile = dict(conflict, answer_preferences={})
+        candidate = profile, ApplyProfile(), evidence
+        card = dict(job={'company': 'Example'}, answers={'q': review(field, profile, evidence)})
+        assert not draft_questions(form, card, candidate)
+        complete_review(form, card, card['job'], candidate, False)
+        assert not card['answers']['q']['value'] and 'date' in card['answers']['q']['reason']
