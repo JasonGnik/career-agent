@@ -24,7 +24,7 @@ from .finder.preferences import CLEARANCE_REQUIRED, mandatory
 from .ats_consent import biometric, policy_read_confirmation
 from .deck_writing import prohibits_writing
 from .required_answers import draft_required
-from .deck_written import ACCOMPLISHMENT, work_sample, written_drafts, writing_sample
+from .deck_written import work_sample, written_drafts, writing_sample
 from .answer_rules import CATALOG, biometric_review, category, disclosure_fallback, rule_answer, reusable_edit
 from .review_drafts import required_draft, review_draft, unanswered_prompt
 from .profile_projection import project_application, usable
@@ -1282,14 +1282,14 @@ def draft_questions(form, card, candidate=None):
             if project_outcome_parent(form, index) not in questions:
                 continue
         questions.append(field)
-    if candidate and not general and len(questions) == 1:
-        field = questions[0]
-        if field.required and ACCOMPLISHMENT.search(field.label):
-            proposal = written_drafts(form, job, answers, candidate).get(field.id)
-            if proposal and len(proposal['evidence']) == 1:
+    if candidate and any(f.required and f.type in ('text', 'textarea') for f in questions):
+        local = written_drafts(form, job, answers, candidate)
+        for field in questions.copy():
+            proposal = local.get(field.id)
+            if field.required and proposal and len(proposal['evidence']) == 1:
                 quote = proposal['evidence'][0].get('quote', '')
                 if normalize(proposal['value'].removeprefix('I ')) == normalize(quote):
-                    return []
+                    questions.remove(field)
     return questions
 
 

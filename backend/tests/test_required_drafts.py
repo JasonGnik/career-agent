@@ -173,3 +173,23 @@ def test_broad_experience_choice_uses_a_unique_job_title_match():
     assert answer['needs_review'] and answer['evidence'][0]['quote'] == 'Software Engineer'
     rows.append(dict(key='experience.b.title', value='Hardware Engineer'))
     assert review(field, rows=rows, preferences={'draft_unverified': True})[0] is None
+
+
+def test_mixed_batch_keeps_cited_work_and_asks_for_confirmation():
+    from career_agent.apply_deck import draft_questions
+
+    work = question('What is the most exceptional thing you have done that nobody asked you to do?', kind='textarea')
+    other = question('What would you like to learn here?', kind='textarea').model_copy(update={'id': 'other'})
+    form = ApplicationForm(ats='greenhouse', board='sample', job_id='1', title='Analyst',
+                           apply_url='', source_url='', fields=[work, other])
+    quote = 'Built a scheduler and reduced delays for dispatchers.'
+    row = dict(id='a', key='experience.a.bullet.1', status='active', confidence=1, value=quote, quote=quote)
+    candidate = (dict(answer_preferences={}), ApplyProfile(),
+                 dict(draft_required=True, experience=[row], rule_rows=[row], interview=INTERVIEWED, disclosures={}))
+    job = dict(company='Example', title=form.title)
+    card = dict(job=job, answers={f.id: Answer().model_dump() for f in form.fields})
+    assert draft_questions(form, card, candidate) == [other]
+    complete_review(form, card, job, candidate, False)
+    answer = card['answers'][work.id]
+    assert answer['value'] == 'I built a scheduler and reduced delays for dispatchers.'
+    assert answer['needs_review'] and 'initiative' in answer['reason']
