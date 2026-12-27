@@ -12,7 +12,7 @@ def dry_run(tmp_path, monkeypatch):
         pages = []
         events = []
 
-        def open_browser(pw, *, live):
+        def open_browser(pw, *, live, proxy=None):
             assert not live
             browser = pw.chromium.launch(headless=True)
             context = browser.new_context()
