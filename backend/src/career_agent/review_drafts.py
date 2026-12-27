@@ -14,12 +14,6 @@ from .posting_guard import clean_posting
 DRAFT_CATEGORIES = {'experience', 'skill', 'proficiency', 'language', 'tenure'}
 STARTUP = re.compile(r'\b(?:start[ -]?up|(?:co[ -]?)?founder|co[ -]?founded)\b', re.I)
 TRAINING = re.compile(r'\b(?:intern(?:ship)?|summer|part.time)\b', re.I)
-EXPERIENCE_CHOICES = (
-    ('how often do you write or review code', 'Occasionally',
-     r'\b(?:built|developed|wrote|implemented)\b.*\b(?:code|python|javascript|typescript|sql)\b'),
-    ('which best describes your strongest experience', 'New customer implementations',
-     r'\b(?:led|directed|managed)\b.*\bimplementations?\b.*\b(?:clients?|customers?|hospitals?)\b'),
-)
 PROMPTS = {
     'sponsorship': 'For the country where you’d work, do you need sponsorship now or later?',
     'essential functions': 'Can you do the duties listed for this role, with or without reasonable accommodations?',
@@ -125,12 +119,11 @@ def review_draft(field, profile, rows, today, category, *, company='') -> Answer
         return draft(value, 'Check whether you’ve interviewed with this company before.')
     rows = [r for r in rows if r['key'].startswith(('experience.', 'skills.'))
             and isinstance(r['value'], str) and r['value'].strip()]
-    if choices:
-        for prefix, label, pattern in EXPERIENCE_CHOICES:
-            if question.startswith(prefix) and (value := _choice(field, label)):
-                related = [r for r in rows if '.bullet.' in r['key'] and re.search(pattern, r['value'], re.I)]
-                if related:
-                    return draft(value, 'Check this estimate against your current responsibilities.', related[:2])
+    if choices and question.startswith('how often do you write or review code') and (value := _choice(field, 'Occasionally')):
+        pattern = r'\b(?:built|developed|wrote|implemented)\b.*\b(?:code|python|javascript|typescript|sql)\b'
+        related = [r for r in rows if '.bullet.' in r['key'] and re.search(pattern, r['value'], re.I)]
+        if related:
+            return draft(value, 'Check this estimate against your current responsibilities.', related[:2])
     if category not in DRAFT_CATEGORIES:
         return None
     years = category == 'tenure' or re.search(r'\byears?\b', question)
@@ -141,10 +134,17 @@ def review_draft(field, profile, rows, today, category, *, company='') -> Answer
     skills = {normalize(row['value']): row for row in rows if row['key'].startswith('skills.')}
     matches = [(o.value, skills[skill]) for o in field.options if o.value
                for skill in map(normalize, o.label.split('/')) if skill in skills]
+    if choices and category == 'experience' and field.type == 'single_select':
+        for option in field.options:
+            name, _, rest = normalize(option.label).partition(' / ')
+            topic = terms(name.removeprefix('new '))
+            matches.extend((option.value, row) for row in rows if option.value and topic and topic <= terms(row['value'])
+                           and ('.bullet.' in row['key'] and len(topic) > 1
+                                or row['key'].endswith('.title') and terms(rest) & terms(question)))
     values = list(dict.fromkeys(value for value, _ in matches))
     if values and (len(values) == 1 or field.type == 'multi_select'):
         return draft(values if field.type == 'multi_select' else values[0],
-                     'Matched skill names. Confirm how you used each one.', [row for _, row in matches])
+                     'Check this match against your experience.', [row for _, row in matches])
     focus = terms(field.label)
     if not focus:
         return None

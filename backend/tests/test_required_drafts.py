@@ -162,3 +162,14 @@ def test_batch_only_receives_questions_unresolved_by_the_review_rules():
     complete_review(form, card, card['job'], candidate, False)
     assert card['answers'][tools.id]['value'] == [tools.options[-1].value]
     assert card['answers'][tools.id]['needs_review']
+
+
+def test_broad_experience_choice_uses_a_unique_job_title_match():
+    field = question('What type of implementations have you primarily managed?',
+                     'Software / SaaS implementations', 'Hardware / device implementations', 'Internal projects only')
+    rows = [dict(key='experience.a.title', value='Software Engineer', quote='Software Engineer')]
+    value, answer, _ = review(field, rows=rows, preferences={'draft_unverified': True})
+    assert value == 'Software / SaaS implementations'
+    assert answer['needs_review'] and answer['evidence'][0]['quote'] == 'Software Engineer'
+    rows.append(dict(key='experience.b.title', value='Hardware Engineer'))
+    assert review(field, rows=rows, preferences={'draft_unverified': True})[0] is None
