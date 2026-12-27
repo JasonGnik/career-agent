@@ -146,6 +146,26 @@ def test_incomplete_batch_recovers_only_unanswered_fields():
     assert all(a.needs_review for a in answers.values())
 
 
+def test_unfinished_text_is_retried_and_never_placed_in_review():
+    story = field('Describe your last role.', 'textarea')
+    choice = field('Team', 'single_select', options=[dict(value='a', label='Engineering [remote]')])
+    unfinished = 'I built a reporting tool. I disliked [please add a detail].'
+    complete = 'I built a reporting tool.'
+    for replacement in (complete, unfinished):
+        calls = []
+
+        def propose(step, context):
+            calls.append([q['id'] for q in context['questions']])
+            texts = [unfinished, 'Engineering [remote]'] if len(calls) == 1 else [replacement]
+            return dict(answers=[dict(field_id=k, answer=v, ask='') for k, v in zip(calls[-1], texts, strict=True)])
+
+        answers = draft_required(propose, [story, choice], {}, {}, {}, date.today())
+        assert calls == [['1', '2'], ['1']]
+        assert answers[choice.id].value == 'a'
+        assert answers[story.id].value == (complete if replacement == complete else None)
+        assert answers[story.id].needs_review and answers[story.id].reason
+
+
 def test_interrupted_answer_can_recover_once_without_retrying_provider_limits():
     import pytest
     from career_agent.providers import ProviderLimit, ProviderTimeout

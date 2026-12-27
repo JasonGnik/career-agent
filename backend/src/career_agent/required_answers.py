@@ -93,7 +93,8 @@ def draft_required(call, fields, job, profile, evidence, today) -> dict[str, Ans
         if not unresolved:
             break
         pending = unresolved
-        context['retry_instruction'] = 'Supply the missing answers. Use the closest resume example, zero for absent experience.'
+        context['retry_instruction'] = ('Finish each answer without placeholders. Use the closest resume example, '
+                                        'zero for absent experience. If no specific preference is known, say so directly.')
     return answers
 
 
@@ -101,6 +102,8 @@ def reviewed_answer(field, proposal, limit, context):
     interview = context['interview']
     never = context['profile'].get('answer_preferences', {}).get('ever_held_clearance') is False
     text = normalize_edit(field, proposal.answer)
+    if field.type in ('text', 'textarea') and re.search(r'\[[^\]\n]+\]|\{[^{}\n]+\}|<[^<>\n]+>|\b(?:TODO|TBD)\b', text, re.I):
+        text = ''
     if (re.match(r'yes\b', text, re.I) and category(field) in ('skill', 'experience', 'proficiency')
             and not re.search(r"\b(?:not|never|without|lack|no|unable|willing|open to|would|will|can|comfortable)\b|n['’]t\b",
                               field.label, re.I)
