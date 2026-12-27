@@ -1,6 +1,40 @@
 import {expect, test} from '@playwright/test';
 import type {Card} from '../../app/apply/state';
 
+test('a required personal draft is visible until the applicant chooses', async ({page}) => {
+  const card: Card = {
+    finder_id: 1, version: 1, status: 'needs_you', reason: '',
+    job: {company: 'Studio', title: 'Engineer', location: 'Remote', ats: 'greenhouse', url: 'https://job-boards.greenhouse.io/example/jobs/1'},
+    form: {fields: [
+      {id: 'check', type: 'single_select', label: 'Identity verification', required: true,
+        options: [{value: '0', label: 'I decline'}, {value: '1', label: 'I agree'}]},
+      {id: 'screen', type: 'boolean', label: 'Optional screening', required: false, options: []},
+    ]},
+    review_question_ids: ['check', 'screen'],
+    personal_choice_ids: ['check', 'screen'],
+    answers: {
+      check: {source: 'review draft', value: '0', needs_review: true, reason: 'Review this check.'},
+      screen: {source: 'standing rule', value: 'Yes', needs_review: true, reason: ''},
+    },
+  };
+  await page.route('**/api/apply-deck/version', route => route.fulfill({json: {version: '1'}}));
+  await page.route('**/api/apply-deck', route => route.fulfill({json: {
+    version: '1', cards: [card], counts: {}, cost_usd: 0, unprepared: 0, submit_enabled: false,
+  }}));
+  await page.goto('/apply');
+  await page.getByRole('button', {name: /Needs review/}).click();
+  const approval = page.getByRole('button', {name: 'Yes — Dry run', exact: true});
+  const draft = page.getByText(/Suggested answer/);
+  await expect(draft).toHaveText('Suggested answer · I decline');
+  await expect(page.getByLabel('Optional screening')).toHaveValue('');
+  const choice = page.getByLabel('Identity verification');
+  await expect(choice).toHaveValue('');
+  await expect(approval).toBeDisabled();
+  await choice.selectOption('0');
+  await expect(draft).toHaveCount(0);
+  await expect(approval).toBeEnabled();
+});
+
 test('highlighted proposals can be approved unchanged and a missing attachment explains what to add', async ({page}) => {
   const card: Card = {
     finder_id: 1, version: 1, status: 'needs_you', reason: '',

@@ -143,8 +143,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     if (value === 'cover_letter') return 'Cover letter';
     return card.attachments?.[value];
   }
-  function savedValue(field: Field) {
-    const value = values[field.id];
+  function savedValue(field: Field, value = values[field.id]) {
     if (letterFields.includes(field.id) && card.letter_mode) {
       if (!hasValue(value)) return <span>Optional · Left blank</span>;
       if (field.type === 'file' && value === 'cover_letter' && card.letter_mode !== 'none') {
@@ -177,9 +176,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const eligibility = new Set(card.eligibility_handoffs);
   const personalMissing = summary.missing.find(f => personal.has(f.id));
   const missingAnswer = personalMissing ?? summary.missing.find(f => !eligibility.has(f.id));
-  const reviewIds = new Set(card.review_question_ids);
+  const reviewIds = new Set([...(card.review_question_ids ?? []), ...personal, ...eligibility]);
   for (const field of fields) {
-    if (personal.has(field.id) || eligibility.has(field.id)) reviewIds.add(field.id);
     const answer = card.answers?.[field.id];
     if (!field.required && !field.survey && !field.alternative_group && !letterFields.includes(field.id) &&
         field.type !== 'unsupported' && answer?.needs_review && !hasValue(answer.value)) {
@@ -353,6 +351,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
               {field.required && <small>Required</small>}
             </h2>
             {field.description && <QuestionInstructions description={field.description}/>}
+            {field.required && personal.has(field.id) && needsReview(field) && hasValue(card.answers?.[field.id]?.value) &&
+              <p className="graphite-detail personal-draft">Suggested answer · {savedValue(field, card.answers?.[field.id]?.value)}</p>}
             {card.answers?.[field.id]?.source !== 'recording required' && <fieldset className="graphite-answer" disabled={busy}>
               {answerInput(field)}
               {!personal.has(field.id) && card.note_draft_ids?.includes(field.id) && <DraftButton finderId={card.finder_id} version={card.version}
