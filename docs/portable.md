@@ -2,6 +2,19 @@
 
 Version 1 uses a ZIP archive with the extension `.careerprofile`. Keep it private. It has checksums for corruption detection and **no encryption or signature**. Transfer it over an authenticated, encrypted channel. Anyone who can read it can see your documents, answers and local history. Only import trusted archives.
 
+## Desktop backup and erase
+
+In the desktop app, open **Settings → Advanced**.
+
+- **Download profile** saves the readable ZIP described above. It excludes Workday passwords.
+- To opt in to encrypted cloud backup for this session, choose a separate passphrase of 16–256 characters and select **Back up now**. Confirm replacement of the previous backup. The app encrypts your profile and Workday passwords on this computer before upload. It checks for changes every two minutes and at sign-out.
+- To restore on a new computer, sign in to the same account and enter the backup passphrase when prompted. Your sign-in password cannot unlock the backup. Career Agent cannot recover a lost passphrase. Update all installations before switching computers and use one at a time.
+- **Delete cloud backup** removes the backup and keeps this computer’s profile. **Erase this computer** removes this account’s local profile, passwords and keys. Neither action closes your account or deletes downloads.
+
+Hosted web backups do not have desktop end-to-end encryption. Use the desktop app to restore an encrypted backup.
+
+## Offline commands
+
 Run these commands from `backend` with the app stopped. For registered users use the [account commands](mac.md).
 
 ```sh
