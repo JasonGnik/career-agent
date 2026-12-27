@@ -1,6 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
+import { LoadState } from '../load-state';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
@@ -172,6 +173,7 @@ export default function TrackerPage() {
       <main className="tracker-main" id="main-content">
         <div className="tracker-heading">
           <h1>Tracker</h1>
+          <Link className="tracker-chip" href="/apply/activity">Review activity</Link>
           {history?.gmail_connected && (!!rows?.length || lookups.some(row => row.contacts.length)) &&
             <button className="tracker-chip" disabled={busy} onClick={() => void update()}>Sync Gmail</button>}
           {filter === 'All' && !!receipts.length && <a className="tracker-chip" href="#receipts">Receipts {receipts.length} ↓</a>}
@@ -186,10 +188,8 @@ export default function TrackerPage() {
         {!error && history && filter === 'Offer' && <OfferReview applications={history.applications} />}
         {!error && !!history?.followups?.length &&
           <ApplicationFollowups items={history.followups} refresh={() => setAttempt(value => value + 1)} />}
-        {error ? <div className="tracker-message" role="alert">
-          <p>{error}</p>
-          <button type="button" className="tracker-chip" onClick={() => { setError(''); setAttempt(value => value + 1); }}>Try again</button>
-        </div> : rows === null ? <p role="status">Loading application activity…</p> :
+        {error || rows === null ? <LoadState subject="application history" error={error}
+          retry={() => { setError(''); setAttempt(value => value + 1); }} /> :
           rows.length === 0 && !receipts.length ? <section className="tracker-message"><h2>No applications yet.</h2>
             <p>Your first recorded submission will appear here.</p>
             <Link className="primary-button" href="/finder?view=applications">Find jobs</Link></section> : <>
