@@ -153,3 +153,12 @@ test('No reply starts at 21 days and clears with an outcome', () => {
   pending.status = 'interview';
   assert.equal(trackerRows([pending])[0].label, 'Interview');
 });
+
+test('manual acceptance after browser confirmation uses the latest source and no stale receipt', () => {
+  const job = application('later', 'accepted', ['submitted', 'offer', 'accepted']);
+  job.events[0].origin = 'browser_confirmation';
+  job.events[0].evidence = { kind: 'browser_confirmation', text: 'Received', url: 'https://example.test/receipt' };
+  const rows = trackerRows([job]);
+  assert.deepEqual(rows.map(row => [row.label, row.source, row.sourceUrl, row.date]),
+    [['Offer accepted', 'Manual', undefined, job.events[2].occurred_at]]);
+});
