@@ -172,3 +172,23 @@ def test_directory_miss_retains_candidate_school_for_review():
     transport = httpx.MockTransport(lambda _: httpx.Response(200, json={'items': [{'text': 'Other'}]}))
     prepare_education(posting, [school], answers, transport)
     assert answers[school.id].value == 'Example University' and answers[school.id].needs_review
+
+
+def test_moving_checkbox_changes_only_the_approved_selection():
+    field = FormField(id='skills', name='skills', label='Skills', required=True, type='multi_select',
+                      raw_type='multi_value_multi_select', options=[Option(value='sql', label='SQL'),
+                                                                   Option(value='go', label='Go')])
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.set_content("""<style>@keyframes move {to { transform: translateX(200px) }}
+          input { animation: move 1s linear infinite alternate }</style>
+          <input name="skills" type="checkbox" value="sql" onchange="changes++">
+          <input name="skills" type="checkbox" value="go" disabled>
+          <script>window.changes=0</script>""")
+        boxes = page.locator('input')
+        for _ in range(2):
+            assert _set(page, boxes, 'checkbox', field, ['sql']) == ['sql']
+        assert page.evaluate('changes') == 1
+        assert not boxes.last.is_checked()
+        browser.close()

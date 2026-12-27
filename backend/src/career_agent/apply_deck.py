@@ -24,7 +24,7 @@ from .finder.preferences import CLEARANCE_REQUIRED, mandatory
 from .ats_consent import biometric, policy_read_confirmation
 from .deck_writing import prohibits_writing
 from .required_answers import draft_required
-from .deck_written import ACCOMPLISHMENT, work_sample, written_drafts, writing_sample
+from .deck_written import work_sample, written_drafts, writing_sample
 from .answer_rules import CATALOG, biometric_review, category, disclosure_fallback, rule_answer, reusable_edit
 from .review_drafts import required_draft, review_draft, unanswered_prompt
 from .profile_projection import project_application, usable
@@ -832,8 +832,7 @@ def complete_review(form, card, job, candidate, applied, *, drafting=False):
                 filled.add(field.alternative_group)
     if form.ats != 'workday':
         resolve_follow_ups(form, answers, job=job, cfg=candidate[1] if candidate else None)
-    if candidate and not drafting:
-        answers.update(written_drafts(form, job, answers, candidate))
+    answers.update(written_drafts(form, job, answers, candidate, before_writing=drafting))
     for field in form.fields:
         answer = answers[field.id]
         if (not field.required or field.type == 'hidden' or answer.get('value') or field.alternative_group
@@ -1282,15 +1281,9 @@ def draft_questions(form, card, candidate=None):
             if project_outcome_parent(form, index) not in questions:
                 continue
         questions.append(field)
-    accomplishments = [f for f in questions if f.required and ACCOMPLISHMENT.search(f.label)]
-    if candidate and accomplishments:
-        local = written_drafts(form, job, answers, candidate)
-        for field in accomplishments:
-            proposal = local.get(field.id)
-            if proposal and len(proposal['evidence']) == 1:
-                quote = proposal['evidence'][0].get('quote', '')
-                if normalize(proposal['value'].removeprefix('I ')) == normalize(quote):
-                    questions.remove(field)
+    if candidate and questions and not general:
+        local = written_drafts(form, job, answers, candidate, before_writing=True)
+        return [field for field in questions if field.id not in local]
     return questions
 
 

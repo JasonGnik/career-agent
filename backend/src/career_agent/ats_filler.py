@@ -474,7 +474,7 @@ def _set(page: Page, controls: Locator, kind: str, field: FormField, value: str 
         expected = _choices(options, kind, field, values)
         for item, option in zip(controls.all(), options, strict=True):
             token = option['key']
-            if kind in ('checkbox', 'radio') and option['styled']:
+            if kind in ('checkbox', 'radio') and (option['styled'] or kind == 'checkbox' and item.is_visible()):
                 if (kind == 'checkbox' or token in expected) and option['checked'] != (token in expected):
                     item.evaluate("e=>{if(e.matches('input[type=radio],input[type=checkbox]')) e.click()}")
             elif kind == 'checkbox':

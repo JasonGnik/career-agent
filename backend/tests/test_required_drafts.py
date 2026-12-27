@@ -219,3 +219,21 @@ def test_required_text_experience_draft_checks_for_related_work_before_suggestin
     assert review(essay, rows=rows, preferences={'draft_unverified': True})[0] != 'No'
     rows.append(dict(key='skills.1', value='Trello'))
     assert review(field, rows=rows, preferences={'draft_unverified': True})[0] != 'No'
+
+
+def test_selected_job_board_resolves_required_detail_before_batch():
+    from career_agent.apply_deck import draft_questions
+
+    source = question('How did you hear about Example?', 'Online job board (specify below)', 'Referral', kind='multi_select')
+    detail = question('Please share additional detail for each option you selected above', kind='text').model_copy(
+        update={'id': 'detail'})
+    essay = question('What would you like to learn here?', kind='textarea').model_copy(update={'id': 'essay'})
+    form = ApplicationForm(ats='greenhouse', board='sample', job_id='1', title='Analyst',
+                           apply_url='', source_url='', fields=[source, detail, essay])
+    candidate = (dict(answer_preferences={}), ApplyProfile(),
+                 dict(draft_required=True, interview=INTERVIEWED, rule_rows=[], disclosures={}))
+    card = dict(job=dict(company='Example', title=form.title), answers={f.id: Answer().model_dump() for f in form.fields})
+    assert draft_questions(form, card, candidate) == [essay]
+    complete_review(form, card, card['job'], candidate, False)
+    assert card['answers']['detail']['value'] == 'Indeed'
+    assert card['answers']['detail']['needs_review']

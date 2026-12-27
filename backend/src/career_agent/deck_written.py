@@ -315,7 +315,7 @@ def eligibility_draft(field, question, job):
                          'Your profile doesn’t answer this question. This draft asks to discuss it with the employer.')
 
 
-def written_drafts(form, job, answers, candidate):
+def written_drafts(form, job, answers, candidate, *, before_writing=False):
     if not candidate or job.get('posting_flag'):
         return {}
     profile, _, evidence = candidate
@@ -336,6 +336,8 @@ def written_drafts(form, job, answers, candidate):
                 or clean_posting(field.label + ' ' + field.description)[1]):
             continue
         if eligibility_question(field):
+            if before_writing:
+                continue
             proposal = eligibility_draft(field, normalize(field.label), job)
             if proposal and valid_value(field, proposal.value):
                 result[field.id] = proposal.model_dump()
@@ -345,11 +347,13 @@ def written_drafts(form, job, answers, candidate):
         q = normalize(field.label)
         if re.search(r'\b(?:postal code|post ?code|zip(?: code)?|(?:start|end|graduation) (?:date )?(?:month|year))\b', q):
             continue
-        proposed = logistics(q, profile, job) if field.type != 'number' else None
+        proposed = logistics(q, profile, job) if not before_writing and field.type != 'number' else None
         if not proposed and parent and parent.section == field.section:
             proposed = follow_up(q, parent, result.get(parent.id, answers[parent.id]).get('value'),
                                  field.required, evidence)
         if not proposed:
+            if before_writing and not (field.required and ACCOMPLISHMENT.search(q)):
+                continue
             if q.startswith('if ') and not field.required:
                 continue
             if field.type == 'number':
@@ -364,6 +368,9 @@ def written_drafts(form, job, answers, candidate):
                     used = {row['id'] for a in result.values() for row in a['evidence'] if 'id' in row}
                     available = [item for item in work if item[1]['id'] not in used]
                 proposed = story(q, job, available, evidence.get('rule_rows', []))
+                if before_writing and proposed and (len(proposed.evidence) != 1 or
+                        normalize(proposed.value.removeprefix('I ')) != normalize(proposed.evidence[0].get('quote', ''))):
+                    continue
         if proposed and valid_value(field, proposed.value):
             result[field.id] = proposed.model_dump()
             if field.alternative_group:
