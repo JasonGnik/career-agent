@@ -13,6 +13,7 @@ export type Account = {
   checkpoint_pending?: boolean;
   backup_locked?: boolean;
   erase_pending?: boolean;
+  account_deleted?: boolean;
   backup_enabled?: boolean;
 };
 
@@ -106,8 +107,17 @@ function EncryptedBackup({ account, activate, onBusy }: Session & { onBusy?: (va
   </form>;
 }
 
-type Removal = 'erase' | 'delete-backup';
-const titles = { erase: 'Erase this computer', 'delete-backup': 'Delete cloud backup' };
+type Removal = 'erase' | 'delete-backup' | 'delete-account';
+const titles = {
+  erase: 'Erase this computer',
+  'delete-backup': 'Delete cloud backup',
+  'delete-account': 'Delete account',
+};
+const consequences = {
+  erase: 'Permanently remove this account’s local profile, passwords and keys, then sign out. Cloud backups, downloads and other accounts stay intact.',
+  'delete-backup': 'Permanently delete this account’s cloud backup. Your local profile stays intact. Backups stay off here until you enable them again.',
+  'delete-account': 'Permanently close your Career Agent account and erase its profile, passwords and keys on this computer. Delete any cloud backup first. Other devices, downloads and employer accounts stay intact. You must have signed in within the last ten minutes.',
+};
 
 export function Transfer() {
   const [busy, setBusy] = useState(false);
@@ -122,8 +132,8 @@ export function Transfer() {
     setMessage('');
     try {
       const account = await api<Account>('/account/' + action, { method: 'POST', body: JSON.stringify({ confirm }) });
-      if (action === 'erase') {
-        window.location.replace('/?sign-in');
+      if (action !== 'delete-backup') {
+        window.location.replace(account.account_deleted ? '/?sign-in&account-deleted' : '/?sign-in');
         return;
       }
       activate(account);
@@ -209,15 +219,15 @@ export function Transfer() {
           event.currentTarget.reset();
           void remove(removal, confirm);
         }}>
-          <p>{removal === 'erase'
-            ? 'Permanently remove this account’s local profile, passwords and keys, then sign out. Cloud backups, downloads and other accounts stay intact.'
-            : 'Permanently delete this account’s cloud backup. Your local profile stays intact. Backups stay off here until you enable them again.'}</p>
+          {session.account.account_deleted
+            ? <p role="alert">Your cloud account was deleted. Keep the app open and unlock your credential store. Retrying only erases data on this computer.</p>
+            : <p>{consequences[removal]}</p>}
           <label>Type {name} to confirm
             <input type="email" aria-label="Confirm account email" required name="confirm" disabled={busy} autoComplete="off" />
           </label>
           <button disabled={busy}>{titles[removal]}</button>
           {!session.account.erase_pending && <button type="button" disabled={busy} onClick={() => setRemoval(undefined)}>Cancel</button>}
-        </form> : (['delete-backup', 'erase'] as const).map(action =>
+        </form> : (['delete-backup', 'erase', 'delete-account'] as const).map(action =>
           <button key={action} disabled={busy} onClick={() => { setMessage(''); setRemoval(action); }}>{titles[action]}</button>)}
       </>}
     </>}

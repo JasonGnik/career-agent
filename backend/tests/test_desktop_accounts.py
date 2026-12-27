@@ -338,3 +338,50 @@ def test_desktop_backup_rejects_tampering_and_cross_account_restore():
         Backup.open('two', phrase, payload)
     with pytest.raises(ValueError):
         Backup.open('one', phrase, payload[:-1] + bytes([payload[-1] ^ 1]))
+
+
+def test_close_account_requires_a_receipt_before_erasing_local_data(tmp_path, monkeypatch):
+    origin = 'http://127.0.0.1:43453'
+    owner = str(UUID(int=1))
+    email = 'candidate@example.invalid'
+    data = tmp_path / owner / 'data'
+    Store(data)
+    replies = iter([None, 'delete_backup', 'reauthenticate', 'denied', 'deleted'])
+
+    def upstream(request):
+        if request.url.path == '/auth/v1/token':
+            return httpx.Response(200, json=dict(access_token='fixture', expires_in=3600))
+        if request.url.path == '/auth/v1/user':
+            return httpx.Response(200, json={'id': owner, 'email': email})
+        assert request.url.path == '/rest/v1/rpc/delete_my_account'
+        assert json.loads(request.content) == {'confirm_email': email}
+        result = next(replies)
+        return httpx.Response(200 if result else 404, json=result)
+
+    monkeypatch.setenv('CAREER_ISOLATED_PROFILE', '1')
+    monkeypatch.setenv('CAREER_DATA_DIR', str(tmp_path / 'test'))
+    cloud = Supabase('https://example.test', 'fixture', httpx.MockTransport(upstream))
+    app = create_hosted(tmp_path, origin, None, cloud, legacy=tmp_path / 'legacy', worker=False)
+    confirm = {'confirm': email}
+    with TestClient(app, base_url=origin) as client:
+        account = client.post('/account/login', json=dict(name=email, password='sample password')).json()
+        close = '/account/delete-account'
+        assert client.post(close, json=confirm).status_code == 409
+        client.headers['X-Career-Account'] = account['binding']
+        assert client.post(close, json={'confirm': 'another@example.invalid'}).status_code == 400
+        for status in [503, 409, 409, 409]:
+            assert client.post(close, json=confirm).status_code == status
+            assert (data / 'application.db').is_file()
+            assert not client.get('/account').json()['erase_pending']
+
+        def locked(_):
+            raise OSError
+
+        with monkeypatch.context() as patch:
+            patch.setattr(credentials, 'erase', locked)
+            assert client.post(close, json=confirm).status_code == 409
+        assert client.post('/account/logout').status_code == 409
+        assert client.get('/account').json()['account_deleted']
+        assert client.post('/account/erase', json=confirm).json()['account_deleted']
+        assert not data.exists()
+        assert client.get('/account').status_code == 401
