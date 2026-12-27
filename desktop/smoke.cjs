@@ -231,6 +231,8 @@ if len(sys.argv) > 3:
       assert.equal(fs.existsSync(path.join(local, 'provider.json')), mode === 'migrate')
       if (mode === 'migrate') {
         assert.equal(fs.readFileSync(path.join(legacy, 'data/letter-template.md'), 'utf8'), 'Synthetic letter')
+        await page.getByRole('link', { name: 'Advanced', exact: true }).click()
+        await button('Report a problem').waitFor()
         await field('Backup passphrase').fill(phrase)
         await field('Repeat passphrase').fill(phrase)
         page.once('dialog', dialog => dialog.accept())
