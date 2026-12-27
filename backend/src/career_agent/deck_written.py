@@ -324,7 +324,8 @@ def written_drafts(form, job, answers, candidate, *, before_writing=False):
                 proposed = follow_up(q, parent, result.get(parent.id, answers[parent.id]).get('value'), field.required, evidence)
             if not proposed:
                 if (field.type == 'number' or q.startswith('if ') and not field.required
-                        or before_writing and not (field.required and ACCOMPLISHMENT.search(q))
+                        or before_writing and not (field.required and ACCOMPLISHMENT.search(q)
+                                                  and len(list(sentence_texts(q))) == 1)
                         or prohibits_writing(job.get('description') or '', [field.label, field.description])):
                     continue
                 if work is None:

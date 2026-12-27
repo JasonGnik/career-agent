@@ -180,15 +180,17 @@ def test_mixed_batch_keeps_cited_work_and_asks_for_confirmation():
 
     work = question('What is the most exceptional thing you have done that nobody asked you to do?', kind='textarea')
     other = question('What would you like to learn here?', kind='textarea').model_copy(update={'id': 'other'})
+    reflection = question('What has been your favorite project or proudest accomplishment? Why?',
+                          kind='textarea').model_copy(update={'id': 'reflection'})
     form = ApplicationForm(ats='greenhouse', board='sample', job_id='1', title='Analyst',
-                           apply_url='', source_url='', fields=[work, other])
+                           apply_url='', source_url='', fields=[work, other, reflection])
     quote = 'Built a scheduler and reduced delays for dispatchers.'
     row = dict(id='a', key='experience.a.bullet.1', status='active', confidence=1, value=quote, quote=quote)
     candidate = (dict(answer_preferences={}), ApplyProfile(),
                  dict(draft_required=True, experience=[row], rule_rows=[row], interview=INTERVIEWED, disclosures={}))
     job = dict(company='Example', title=form.title)
     card = dict(job=job, answers={f.id: Answer().model_dump() for f in form.fields})
-    assert draft_questions(form, card, candidate) == [other]
+    assert draft_questions(form, card, candidate) == [other, reflection]
     complete_review(form, card, job, candidate, False)
     answer = card['answers'][work.id]
     assert answer['value'] == 'I built a scheduler and reduced delays for dispatchers.'
