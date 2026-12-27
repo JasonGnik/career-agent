@@ -1383,7 +1383,7 @@ def prepared_review_form(card, job, candidate, memories, *, drafting=None):
                             card['answers'][key] = short.model_dump()
             questions = [f for f in form.fields
                          if (answer := card['answers'][f.id]) and not answer.get('value')
-                         and (answer['source'] == 'draft unavailable'
+                         and (answer['source'] in ('draft unavailable', 'required draft')
                               or not answer['source'] and (card.get('offline') or not writing))
                          and model_question(f, job, {})]
             if questions:

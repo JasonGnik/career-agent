@@ -111,3 +111,17 @@ def test_positive_experience_requires_a_relevant_resume_fact_not_the_posting():
     answers = draft_required(propose, fields, job, {}, evidence, date.today())
     assert [a.value for a in answers.values()] == ['No', 'Yes', '1', 'No', 'Yes', 'Yes']
     assert all(a.needs_review for a in answers.values())
+
+
+def test_review_note_does_not_discard_a_valid_essay_or_replace_a_personal_task():
+    story = field('What made you apply to this role?', 'textarea')
+    recording = field('Provide a link to your voice recording.')
+
+    def propose(step, context):
+        return dict(answers=[dict(field_id=story.id, answer='I want to improve delivery tracking.', ask='Add details?'),
+                             dict(field_id=recording.id, answer='N/A', ask='Please record your response.')])
+
+    answers = draft_required(propose, [story, recording], {}, {}, {}, date.today())
+    assert answers[story.id].value == 'I want to improve delivery tracking.'
+    assert answers[story.id].needs_review and answers[story.id].reason == 'Add details?'
+    assert not answers[recording.id].value and 'record' in answers[recording.id].reason
