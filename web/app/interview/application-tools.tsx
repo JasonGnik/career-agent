@@ -185,13 +185,13 @@ export function JobQuestions({ individual }: { individual: boolean }) {
         {!individual && <RepeatedConfirmations disabled={busy} queue={repeated}
           onSaved={item => setRepeated(current => current.filter(q => q.token !== item.token))} />}
       </div>
-      <footer>
+      {(fact || individual || !!individualFacts?.length) && <footer>
         {fact && <button disabled={busy} onClick={() => setIndex(index + 1)}>Skip question</button>}
         {individual && <a href="#missing">
           Needs review {sharedFacts && '· ' + (sharedFacts.length > roundSize ? 'Top ' + roundSize : sharedFacts.length)}</a>}
         {!individual && !!individualFacts?.length && <a href="#individual">
           Job-specific questions · {individualFacts.length}</a>}
-      </footer>
+      </footer>}
     </section>
   </main>;
 }

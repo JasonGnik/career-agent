@@ -1,12 +1,15 @@
 .finder-muted, .finder-new { color: var(--color-muted); }
+.rv-stage:has(.finder-searches) { justify-content: flex-start; }
 .finder-searches {
-  width: min(760px, 100%); display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px;
+  width: min(var(--container-card), 100%); display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px;
   margin: 0 auto 12px; font-size: var(--text-sm);
 }
 .finder-searches a { color: var(--color-muted); }
 .finder-cap { font-size: var(--text-sm); }
-.finder-saved { margin-top: 12px; }
-.finder-saved a { color: inherit; }
+.finder-saved ul { list-style: none; padding: 0; margin: 24px 0 0; }
+.finder-saved li { padding: 14px 0; border-top: 1px solid var(--color-border); color: var(--color-muted); }
+.finder-saved a { color: var(--color-ink); font-weight: 500; text-decoration: none; }
+.finder-saved a:is(:hover, :focus-visible) { color: var(--color-hover); text-decoration: underline; }
 .finder-new { background: transparent; border: 0; padding: 6px 0; margin-left: 16px; text-decoration: underline; text-underline-offset: 3px; font-size: var(--text-sm); }
 .finder-steps { display: flex; gap: 4px; list-style: none; padding: 0; margin: 28px 0 12px; }
 .finder-steps li { flex: 1; padding: 10px 6px 0 0; border-top: 3px solid var(--color-border); color: var(--color-muted); font: 500 var(--text-sm)/var(--leading-sm) var(--font-display); }
