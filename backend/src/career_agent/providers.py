@@ -8,6 +8,10 @@ from dataclasses import dataclass
 from .store import ident
 
 
+class ProviderTimeout(RuntimeError):
+    """A model request exceeded its time limit."""
+
+
 class ProviderLimit(Exception):
     def __init__(self, retry_after=None):
         super().__init__('Provider usage limit reached')

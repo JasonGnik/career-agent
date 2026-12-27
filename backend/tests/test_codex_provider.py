@@ -213,7 +213,7 @@ def test_codex_records_only_app_usage_even_on_failure(config, monkeypatch, tmp_p
         db.execute('INSERT INTO runs VALUES (?,?,?,?,?)',
                    ('run', 'one', 'running', json.dumps({'finder_id': 42}), datetime.now().isoformat()))
     provider = providers.create_provider(store, 'one', 'run')
-    with pytest.raises(RuntimeError):
+    with pytest.raises(providers.ProviderTimeout if failure == 'timeout' else RuntimeError):
         provider.generate([], [], 'Draft.', stage='application_navigation')
     events = store.events('one', 'run')
     request, = [e['payload'] for e in events if e['kind'] == 'model_request']

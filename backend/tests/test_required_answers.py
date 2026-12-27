@@ -47,7 +47,8 @@ def test_unsafe_invalid_and_missing_answers_prompt_the_applicant_individually():
 
     def propose(step, context):
         return dict(answers=[dict(field_id=f['id'], answer=text, ask='' if text else 'Provide your recording.')
-                             for f, text in zip(context['questions'], ['Yes', 'Yes', 'Advanced', 'abc', '', None, 'No']) if text is not None])
+                             for f in context['questions']
+                             if (text := ['Yes', 'Yes', 'Advanced', 'abc', '', None, 'No'][int(f['id']) - 1]) is not None])
 
     answers = draft_required(propose, fields, {}, {}, {}, date.today())
     assert answers.pop('Available?').value == 'No'
@@ -125,3 +126,49 @@ def test_review_note_does_not_discard_a_valid_essay_or_replace_a_personal_task()
     assert answers[story.id].value == 'I want to improve delivery tracking.'
     assert answers[story.id].needs_review and answers[story.id].reason == 'Add details?'
     assert not answers[recording.id].value and 'record' in answers[recording.id].reason
+
+
+def test_incomplete_batch_recovers_only_unanswered_fields():
+    fields = [field('Give an example of exceptional performance.', 'textarea'), field('Years of relevant work?'),
+              field('Available to relocate?', 'boolean'), field('Provide a link to your voice recording.')]
+    calls = []
+
+    def propose(step, context):
+        calls.append([q['label'] for q in context['questions']])
+        values = [('', 'Give an example.'), ('', ''), ('Yes', ''), ('', 'Attach your recording.')] if len(calls) == 1 else [
+            ('I reduced query latency.', ''), ('0', '')]
+        return dict(answers=[dict(field_id=q['id'], answer=value, ask=ask)
+                             for q, (value, ask) in zip(context['questions'], values, strict=True)])
+
+    answers = draft_required(propose, fields, {}, {}, {}, date.today())
+    assert [a.value for a in answers.values()] == ['I reduced query latency.', '0', 'Yes', None]
+    assert calls == [[f.label for f in group] for group in (fields, fields[:2])]
+    assert all(a.needs_review for a in answers.values())
+
+
+def test_interrupted_answer_can_recover_once_without_retrying_provider_limits():
+    import pytest
+    from career_agent.providers import ProviderLimit, ProviderTimeout
+
+    question = field('What would your biggest challenge be?', 'textarea')
+    calls = []
+
+    def propose(step, context):
+        calls.append(context)
+        if len(calls) == 1:
+            raise ProviderTimeout()
+        return dict(answers=[dict(field_id='1', answer='I would start with delayed feeds.', ask='')])
+
+    answer = draft_required(propose, [question], {}, {}, {}, date.today())[question.id]
+    assert answer.value == 'I would start with delayed feeds.' and answer.needs_review
+    assert len(calls) == 2
+    for exception, expected in [(ProviderTimeout, 2), (ProviderLimit, 1)]:
+        calls.clear()
+
+        def fail(step, context):
+            calls.append(context)
+            raise exception()
+
+        with pytest.raises(exception):
+            draft_required(fail, [question], {}, {}, {}, date.today())
+        assert len(calls) == expected

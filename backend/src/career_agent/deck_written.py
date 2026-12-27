@@ -139,12 +139,6 @@ def story(question, job, work, rows):
         focus.update({'vendor', 'contractor', 'contract'})
     if 'matter to you' in question or 'customer facing' in question:
         focus.update({'clinical', 'hospital', 'customer', 'client', 'staff'})
-    if 'disliked' in question or 'least like' in question:
-        current = {r['key'].removesuffix('.end') for r in rows if r['key'].endswith('.end')
-                   and normalize(r['value']) in ('present', 'current', 'now', 'ongoing')}
-        latest = [item for item in work if item[1]['key'].removesuffix('.bullet') in current]
-        work = latest or work
-
     related = {
         'agency': ({'marketing', 'campaign'}, 'My marketing experience is in-house.'),
         'fundraising': ({'marketing', 'campaign'}, 'I’m new to nonprofit fundraising. My closest work is in outreach.'),
@@ -229,22 +223,6 @@ def story(question, job, work, rows):
             return example(f'I don’t have a production framework to name. {first}')
         if 'shipped' in focus and 'production' in focus and 'production' not in words:
             return example(f'{first} That’s the closest example I can give. I can’t claim a production rollout.')
-    if 'disliked' in question or 'least like' in question:
-        if {'record', 'email', 'campaign'} <= words:
-            reflection = ('I liked making it easier for the team to reach the right people. '
-                          'The frustrating part was how much cleanup stood between them and a simple email campaign.')
-        else:
-            reflection = ('I liked solving a concrete problem for people. The part I enjoy least is repetitive work '
-                          'that takes time away from that problem.')
-        return example((f'{first} {reflection} At {job["company"]}, I’d like to help the team spot what’s '
-                        'holding a project up and get the right people together to fix it.').strip())
-    if 'security product' in question:
-        if words & {'security', 'soc', 'mdr'}:
-            return example(text)
-        return example('I haven’t worked closely enough with a SOC product to give a first-hand review. '
-                       'I’d start with the alert queue. Grouping repeated alerts can save an analyst time, '
-                       'but it can also hide the one event that matters. I’d show what changed since the '
-                       'last alert and let the analyst open the original events side by side.')
     if 'voice' in focus or 'speech' in focus:
         if words & {'voice', 'speech'}:
             return example(text)
@@ -335,39 +313,24 @@ def written_drafts(form, job, answers, candidate, *, before_writing=False):
                 or outside_applicant_section(field) or ashby_education_part(field) or field.survey
                 or clean_posting(field.label + ' ' + field.description)[1]):
             continue
-        if eligibility_question(field):
-            if before_writing:
-                continue
-            proposal = eligibility_draft(field, normalize(field.label), job)
-            if proposal and valid_value(field, proposal.value):
-                result[field.id] = proposal.model_dump()
-                if field.alternative_group:
-                    filled.add(field.alternative_group)
-            continue
         q = normalize(field.label)
-        if re.search(r'\b(?:postal code|post ?code|zip(?: code)?|(?:start|end|graduation) (?:date )?(?:month|year))\b', q):
+        if eligibility_question(field):
+            proposed = None if before_writing else eligibility_draft(field, q, job)
+        elif re.search(r'\b(?:postal code|post ?code|zip(?: code)?|(?:start|end|graduation) (?:date )?(?:month|year))\b', q):
             continue
-        proposed = logistics(q, profile, job) if not before_writing and field.type != 'number' else None
-        if not proposed and parent and parent.section == field.section:
-            proposed = follow_up(q, parent, result.get(parent.id, answers[parent.id]).get('value'),
-                                 field.required, evidence)
-        if not proposed:
-            if before_writing and not (field.required and ACCOMPLISHMENT.search(q)):
-                continue
-            if q.startswith('if ') and not field.required:
-                continue
-            if field.type == 'number':
-                continue
-            elif prohibits_writing(job.get('description') or '', [field.label, field.description]):
-                continue
-            else:
+        else:
+            proposed = logistics(q, profile, job) if not before_writing and field.type != 'number' else None
+            if not proposed and parent and parent.section == field.section:
+                proposed = follow_up(q, parent, result.get(parent.id, answers[parent.id]).get('value'), field.required, evidence)
+            if not proposed:
+                if (field.type == 'number' or q.startswith('if ') and not field.required
+                        or before_writing and not (field.required and ACCOMPLISHMENT.search(q))
+                        or prohibits_writing(job.get('description') or '', [field.label, field.description])):
+                    continue
                 if work is None:
                     work = list(examples(evidence.get('experience', [])))
-                available = work
-                if not field.required:
-                    used = {row['id'] for a in result.values() for row in a['evidence'] if 'id' in row}
-                    available = [item for item in work if item[1]['id'] not in used]
-                proposed = story(q, job, available, evidence.get('rule_rows', []))
+                used = set() if field.required else {r['id'] for a in result.values() for r in a['evidence'] if 'id' in r}
+                proposed = story(q, job, [item for item in work if item[1].get('id') not in used], evidence.get('rule_rows', []))
                 if before_writing and proposed and (len(proposed.evidence) != 1 or
                         normalize(proposed.value.removeprefix('I ')) != normalize(proposed.evidence[0].get('quote', ''))):
                     continue
