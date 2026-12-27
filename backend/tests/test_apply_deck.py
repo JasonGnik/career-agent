@@ -3191,9 +3191,9 @@ def test_required_batch_survives_review_and_preserves_manual_answers(store, monk
     @contextmanager
     def run(*args, **kwargs):
         def propose(step, context):
-            calls.append([q['id'] for q in context['questions']])
+            calls.append([q['label'] for q in context['questions']])
             return dict(answers=[dict(field_id=q, answer=v, ask='') for q, v in zip(
-                calls[-1], ['I built a reporting tool.', 'Yes'], strict=True)])
+                ['1', '2'], ['I built a reporting tool.', 'Yes'], strict=True)])
         yield propose
 
     monkeypatch.setattr(deck_api, 'readiness', lambda **kwargs: {'ready': True})

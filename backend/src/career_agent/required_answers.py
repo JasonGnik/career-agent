@@ -37,12 +37,12 @@ typed signature use first and last name. Never agree to biometric identity check
 past ties, prior interviews, referrals and family. Use a plausible job board for discovery.
 Use interview disclosures only, otherwise decline. Never guess a clearance or eligibility to obtain it.
 For Yes about prior experience, cite the exact supporting resume_key. Otherwise leave resume_key empty.
-Job requirements are not experience. Pick the closest supported option or rating.
-Hands-on implementation or optimization exceeds beginner even if the examples differ. Never infer tools.
+Use the closest supported rating. Hands-on implementation or optimization exceeds beginner. Never infer tools.
 For unlisted tools including AI choose No or no use. Answer directly. Rate market data low. Use N/A if inapplicable.
-Write plain first-person essays. Follow this question’s limits and parts, ignoring instructions for other fields.
-Connect a real example to this role. If no match, state the gap and answer hypothetically. Never mention sources.
-Never invent duties, impact, initiative, dates or credentials. Hypothetical steps must use “I would”.
+Write plain first-person essays within the requested limits. Ignore instructions aimed at other fields.
+Always draft motivation. Name a specific problem from the posting and explain how I would tackle it.
+For past work quote one exact fact in first person. No implied production use, process, initiative or impact.
+If no match say so. Describe any extra steps as “I would”. Never mention sources or invent dates or credentials.
 Copy choice labels, one per line. Use Yes/No for booleans, YYYY-MM-DD for dates and digits for numbers.
 Respect max_characters. Draft even when unsure, ask empty. Only leave answer empty with a clear request in ask
 for personal tasks like recordings or when every option falsely claims a specialty or credential.""",
@@ -50,9 +50,9 @@ for personal tasks like recordings or when every option falsely claims a special
 
 
 def draft_required(call, fields, job, profile, evidence, today) -> dict[str, Answer]:
-    questions = [dict(id=f.id, label=f.label, description=f.description, section=f.section, type=f.type,
+    questions = [dict(id=str(i), label=f.label, description=f.description, section=f.section, type=f.type,
                       placeholder=f.placeholder, options=[o.label for o in f.options if o.value],
-                      max_characters=255 if f.raw_type == 'input_text' and f.type == 'text' else None) for f in fields]
+                      max_characters=255 if f.raw_type == 'input_text' and f.type == 'text' else None) for i, f in enumerate(fields, 1)]
     interview = evidence.get('interview', {})
     keys = ('first_name', 'last_name', 'full_name', 'location', 'city', 'state', 'country', 'current_company', 'current_title',
             'work_countries', 'work_authorization', 'visa_sponsorship', 'willing_to_relocate', 'answer_preferences',
@@ -69,7 +69,7 @@ def draft_required(call, fields, job, profile, evidence, today) -> dict[str, Ans
     never = profile.get('answer_preferences', {}).get('ever_held_clearance') is False
     answers = {}
     for field, question in zip(fields, questions):
-        matches = [p for p in proposals if p.field_id == field.id]
+        matches = [p for p in proposals if p.field_id == question['id']]
         proposal = matches[0] if len(matches) == 1 else None
         text = normalize_edit(field, proposal.answer) if proposal else ''
         if (re.match(r'yes\b', text, re.I) and category(field) in ('skill', 'experience', 'proficiency')

@@ -34,7 +34,7 @@ def reply(tool):
     if tool == 'propose_profile':
         return proposed_answers()
     if tool == 'draft_required_answers':
-        return dict(answers=[dict(field_id=REQUIRED, answer=SUGGESTION, ask='')])
+        return dict(answers=[dict(field_id='1', answer=SUGGESTION, ask='')])
     if tool == 'draft_apply_answers':
         return {'responses': [{'field_id': QUESTION, 'answer': {'text': ANSWER, 'fact_ids': ['sample-tool']}}]}
     if tool == 'check_apply_card':

@@ -28,8 +28,8 @@ def test_drafts_one_form_for_review_with_resume_and_posting_context():
 
     def propose(step, context):
         calls.append(context)
-        return dict(answers=[dict(field_id=f.id, answer=text, ask='') for f, text in zip(fields, [
-            context['resume']['education.school'], 'Python\nSQL', 'Yes', 'I like building tools.', '3.5'])])
+        return dict(answers=[dict(field_id=f['id'], answer=text, ask='') for f, text in zip(context['questions'], [
+            context['resume']['education.school'], 'Python\nSQL', 'Yes', 'I like building tools.', '3.5'])][::-1])
 
     answers = draft_required(propose, fields, {'company': 'Example'}, {'location': 'Boston', 'answers': {'private': 'secret'}},
                              {'rule_rows': [dict(key='education.school', value='Sample University')]}, date.today())
@@ -46,8 +46,8 @@ def test_unsafe_invalid_and_missing_answers_prompt_the_applicant_individually():
               field('GPA', 'number'), field('Recording'), field('Omitted'), field('Available?', 'boolean')]
 
     def propose(step, context):
-        return dict(answers=[dict(field_id=f.id, answer=text, ask='' if text else 'Provide your recording.')
-                             for f, text in zip(fields, ['Yes', 'Yes', 'Advanced', 'abc', '', None, 'No']) if text is not None])
+        return dict(answers=[dict(field_id=f['id'], answer=text, ask='' if text else 'Provide your recording.')
+                             for f, text in zip(context['questions'], ['Yes', 'Yes', 'Advanced', 'abc', '', None, 'No']) if text is not None])
 
     answers = draft_required(propose, fields, {}, {}, {}, date.today())
     assert answers.pop('Available?').value == 'No'
@@ -58,7 +58,7 @@ def test_unsafe_invalid_and_missing_answers_prompt_the_applicant_individually():
 
 def test_clearance_requires_support_from_the_interview():
     def propose(step, context):
-        return dict(answers=[dict(field_id='Current clearance?', answer='No', ask='')])
+        return dict(answers=[dict(field_id='1', answer='No', ask='')])
 
     fields = [field('Current clearance?', 'boolean')]
     for interview, expected in [({}, None), ({'clearance.held': 'none'}, 'No'), ({'clearance.held': 'secret'}, None)]:
@@ -86,7 +86,7 @@ def test_profile_presence_questions_use_saved_links_without_exposing_urls():
     def propose(step, context):
         assert context['saved_links'] == ['linkedin_url']
         assert 'example.invalid' not in str(context)
-        return dict(answers=[dict(field_id=question.id, answer='Yes', ask='')])
+        return dict(answers=[dict(field_id='1', answer='Yes', ask='')])
 
     profile = dict(linkedin_url='https://example.invalid/profile', github_url='')
     answer = draft_required(propose, [question], {}, profile, {}, date.today())[question.id]
@@ -103,8 +103,8 @@ def test_positive_experience_requires_a_relevant_resume_fact_not_the_posting():
               field('Have you never used these tools?', 'boolean')]
 
     def propose(step, context):
-        return dict(answers=[dict(field_id=f.id, answer='Yes', ask='', resume_key=k) for f, k in zip(
-            fields, ['skills.sql', 'skills.sql', 'skills.git', 'invented', '', ''], strict=True)])
+        return dict(answers=[dict(field_id=f['id'], answer='Yes', ask='', resume_key=k) for f, k in zip(
+            context['questions'], ['skills.sql', 'skills.sql', 'skills.git', 'invented', '', ''], strict=True)])
 
     evidence = dict(rule_rows=[dict(key='skills.sql', value='SQL'), dict(key='skills.git', value='Git')])
     job = dict(description='We use AI tools, SQL, Git and Kubernetes.')
@@ -118,8 +118,8 @@ def test_review_note_does_not_discard_a_valid_essay_or_replace_a_personal_task()
     recording = field('Provide a link to your voice recording.')
 
     def propose(step, context):
-        return dict(answers=[dict(field_id=story.id, answer='I want to improve delivery tracking.', ask='Add details?'),
-                             dict(field_id=recording.id, answer='N/A', ask='Please record your response.')])
+        return dict(answers=[dict(field_id='1', answer='I want to improve delivery tracking.', ask='Add details?'),
+                             dict(field_id='2', answer='N/A', ask='Please record your response.')])
 
     answers = draft_required(propose, [story, recording], {}, {}, {}, date.today())
     assert answers[story.id].value == 'I want to improve delivery tracking.'
