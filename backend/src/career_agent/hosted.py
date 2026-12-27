@@ -96,7 +96,7 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
             await asyncio.sleep(BACKUP_INTERVAL)
             deferred = set()
             for token, session in list(sessions.items()):
-                if token not in sessions:
+                if token not in sessions or session.account_deleted:
                     continue
                 if desktop and session.refresh and session.expires <= time.monotonic() + 180:
                     try:
@@ -160,8 +160,9 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
         session = sessions.get(request.cookies.get(cookie))
         if not session or (session.expires <= time.monotonic() and not (desktop and session.refresh)):
             raise HTTPException(401, 'Sign in to continue.')
-        if session.erase_pending and request.url.path not in ('/account', '/account/erase', '/account/logout'):
-            raise HTTPException(409, 'Local erase incomplete. Retry in Settings.')
+        if session.erase_pending and request.url.path not in ('/account', '/account/erase'):
+            if session.account_deleted or request.url.path != '/account/logout':
+                raise HTTPException(409, 'Local erase incomplete. Retry in Settings.')
         binding = request.headers.get('x-career-account')
         if request.method == 'GET' and not binding:
             binding = request.query_params.get('career_account')
@@ -176,7 +177,7 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
                   'checkpoint_pending': tenant.warning}
         if desktop:
             result.update(backup_locked=session.backup_locked, backup_enabled=bool(session.backup),
-                          erase_pending=session.erase_pending)
+                          erase_pending=session.erase_pending, account_deleted=session.account_deleted)
         if desktop and needs_profile:
             result['local_accounts'] = legacy_accounts(legacy)
         return result
@@ -204,7 +205,8 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
                     except (OSError, ValueError, sqlite3.Error):
                         raise HTTPException(409, 'Cannot export. Finish pending runs and check your attachments.') from None
                     return Response(archive.read_bytes(), media_type='application/octet-stream')
-        if desktop and action in ('erase', 'delete-backup'):
+        erase = desktop and action in ('erase', 'delete-account')
+        if erase or desktop and action == 'delete-backup':
             login = current(request)
             try:
                 body = await request.json()
@@ -224,22 +226,34 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
                     except (HTTPException, KeyError, ValueError, TypeError):
                         raise HTTPException(409, 'Automatic backup is off. Cloud deletion incomplete. Retry deletion.') from None
                     return status(login)
-        if action == 'logout' or desktop and action == 'erase':
+        if action == 'logout' or erase:
             login = current(request)
             response.delete_cookie(cookie, secure=not desktop, httponly=True, samesite='strict')
             if desktop:
                 async with sign_in:
                     current(request)
                     tenant = tenants[login.owner]
-                    if action == 'erase':
+                    if erase:
+                        if action == 'delete-account' and login.backup:
+                            raise HTTPException(409, 'Delete your cloud backup first, then retry.')
                         login.erase_pending = True
                         login.backup = None
                         try:
                             await asyncio.wait_for(tenant.stop(), timeout=30)
+                            if action == 'delete-account':
+                                try:
+                                    await cloud.delete_account(login)
+                                except HTTPException:
+                                    login.erase_pending = False
+                                    raise
+                                login.account_deleted = True
                             data = account_path(root, login.owner) / 'data'
                             await asyncio.to_thread(credentials.erase, data)
                             await asyncio.to_thread(shutil.rmtree, data)
                         except (OSError, ValueError):
+                            if action == 'delete-account' and not login.account_deleted:
+                                login.erase_pending = False
+                                raise HTTPException(409, 'Could not stop this workspace. Your account and local profile are intact.') from None
                             raise HTTPException(409, 'Local erase incomplete. Unlock your credential store and retry.') from None
                         sessions.pop(token, None)
                         tenants.pop(login.owner)
@@ -253,6 +267,8 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
                             logger.warning('Signed out with pending changes. Local copy retained.')
             else:
                 sessions.pop(token, None)
+            if login.account_deleted:
+                return {'account_deleted': True}
             try:
                 await cloud.request('POST', '/auth/v1/logout?scope=local', login.bearer)
             except (HTTPException, httpx.HTTPError):

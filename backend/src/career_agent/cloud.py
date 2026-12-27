@@ -71,6 +71,7 @@ class Login:
     backup: Backup | None = field(default=None, repr=False)
     backup_locked: bool = False
     erase_pending: bool = False
+    account_deleted: bool = False
 
 
 def account_email(value):
@@ -322,3 +323,17 @@ class Supabase:
             await self.request('DELETE', OBJECTS, token, json={'prefixes': paths[index:index + 1000]})
         if (await self.request('POST', listing, token, json=query)).json():
             raise HTTPException(409, 'Cloud files remain. Retry deletion.')
+
+    async def delete_account(self, login):
+        try:
+            result = await self.request('POST', '/rest/v1/rpc/delete_my_account', login.bearer,
+                                        json={'confirm_email': login.email}, timeout=15)
+            receipt = result.json()
+        except (HTTPException, ValueError):
+            raise HTTPException(503, 'Could not verify account deletion. Your local profile is intact.') from None
+        if receipt == 'delete_backup':
+            raise HTTPException(409, 'Delete your cloud backup first, then retry.')
+        if receipt == 'reauthenticate':
+            raise HTTPException(409, 'Sign out and sign in again, then retry within ten minutes.')
+        if receipt != 'deleted':
+            raise HTTPException(409, 'Account deletion was not confirmed. Your local profile is intact.')

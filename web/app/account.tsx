@@ -76,7 +76,8 @@ export function AccountGate({ children }: { children: ReactNode }) {
     const tabs = desktop ? null : new BroadcastChannel('career-account');
     if (tabs) tabs.onmessage = () => window.location.replace(signInPage);
     const query = new URLSearchParams(location.search);
-    if (desktop && query.has('sign-in')) choose('login', query.has('backup-pending')
+    if (desktop && query.has('account-deleted')) choose('login', 'Account deleted. This computer’s profile has been erased.');
+    else if (desktop && query.has('sign-in')) choose('login', query.has('backup-pending')
       ? 'Signed out. The latest changes are only on this computer. Sign in here and retry backup in Settings when searches finish.'
       : '');
     api<Account>('/account').then(activate).catch(e => {
@@ -88,7 +89,7 @@ export function AccountGate({ children }: { children: ReactNode }) {
   if (profile) return <Active.Provider value={{ account: profile, activate }}>{profile.needs_profile || profile.erase_pending ?
     <main className="landing">{desktop && !profile.erase_pending ?
       <ImportAccount account={profile} activate={activate} /> : <Transfer />}
-      <AccountMenu />
+      {!profile.account_deleted && <AccountMenu />}
     </main> :
     <>
       {profile.checkpoint_pending && <p role="alert">Backup pending. Retry in Settings.</p>}
