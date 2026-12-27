@@ -47,7 +47,8 @@ def _prompt(form, field):
 
 
 def open_questions(store, scope, values):
-    from .apply_deck import answered_fields, prepared_review_form, released_picks, review_profile
+    from .apply_deck import answered_fields, prepared_review_form, review_profile
+    from .review_capacity import released_picks
     from .ats_drafting import Answer
     from .deck_answers import answer_memory, narrative_question, selected_country_label
     from .finder.searches import searches, setting_key

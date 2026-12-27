@@ -9,7 +9,8 @@ from fastapi.responses import FileResponse
 from pydantic import Field
 
 from .finder.pool import active_ids
-from .apply_deck import (KIND, answer_handoff, app_id, attachment, decide, undo_skip, enqueue_prep, queue_found_jobs, save_weekly_target)
+from .apply_deck import (KIND, answer_handoff, app_id, attachment, decide, undo_skip, enqueue_prep, queue_found_jobs)
+from .review_capacity import save_weekly_target
 from .finder.queue import refill
 from .finder.card_extract import enrich_card
 from .finder.searches import DEFAULT_SEARCH, job_search_id, require_search, searches, setting_key

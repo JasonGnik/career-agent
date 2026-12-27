@@ -190,6 +190,13 @@ def create_app(data_dir):
             raise HTTPException(422, "Remote required conflicts with selected workplace types")
         return store.put(LOCAL_SCOPE, "settings", "preferences", body.model_dump())
 
+    _profile_routes(app, store)
+    _application_routes(app, store)
+    _run_routes(app, store)
+    return app
+
+
+def _profile_routes(app, store):
     def import_upload(file, data, source_kind):
         filename = file.filename or ''
         suffix = Path(filename).suffix.lower()
@@ -397,6 +404,8 @@ def create_app(data_dir):
     def versions(id: str):
         return material_versions(store, LOCAL_SCOPE, id)
 
+
+def _application_routes(app, store):
     @app.post("/jobs/{id:path}/feedback")
     def feedback(id: str, body: Feedback):
         if not store.get(LOCAL_SCOPE, "job", id):
@@ -457,6 +466,8 @@ def create_app(data_dir):
     def application_trace(id: str):
         return store.events(LOCAL_SCOPE, id)
 
+
+def _run_routes(app, store):
     def require_experiment_capacity():
         budget = store.experiment_budget()
         if budget and (budget['status'] != 'active' or budget['remaining_usd'] <= 0):
@@ -593,8 +604,6 @@ def create_app(data_dir):
         })
         store.event(LOCAL_SCOPE, id, "quality_review", result)
         return result
-
-    return app
 
 
 if os.getenv('CAREER_DESKTOP') != '1':
