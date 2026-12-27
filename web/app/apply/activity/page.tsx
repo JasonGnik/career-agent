@@ -15,7 +15,7 @@ import './activity.css';
 
 export default function ReviewActivity() {
   const router = useRouter();
-  const { lookups, findRecruiter, recruiterDialog, busy } = useRecruiterLookups();
+  const { lookups, findRecruiter, recruiterControls, recruiterDialog, busy } = useRecruiterLookups();
   const [items, setItems] = useState<PipelineItem[]>();
   const [error, setError] = useState('');
   const [revision, reload] = useState(0);
@@ -51,7 +51,7 @@ export default function ReviewActivity() {
       {error ? <p role="alert">{error}{' '}
         <button onClick={() => reload(value => value + 1)}>Reload</button></p>
         : !items && <p role="status">Loading review activity…</p>}
-      {items && <ApplicationPipeline items={items}
+      {items && <ApplicationPipeline items={items} recruiterControls={recruiterControls}
         review={(id, searchId) => router.push(searchPath('/apply?card=' + id, searchId))}
         retry={async id => {
           try {
@@ -62,7 +62,7 @@ export default function ReviewActivity() {
           }
         }} />}
       {recruiterDialog}
-      <TrackedRecruiters lookups={lookups} jobs={[]} findRecruiter={findRecruiter} busy={busy} />
+      <TrackedRecruiters lookups={lookups} findRecruiter={findRecruiter} busy={busy} />
     </main>
   </>;
 }

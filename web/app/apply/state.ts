@@ -161,8 +161,14 @@ export function reviewStack(cards: Card[]) {
   return [...ready.filter(card => card.status !== 'awaiting_answer'), ...waiting];
 }
 
-export function preparationIssue(item: PipelineItem) {
+export function activityReason(item: PipelineItem) {
   const reason = item.reason ?? '';
+  if (/\b(?:CAREER_|[A-Z_]+_API_KEY|uv run|npm run|npx |python3? |playwright install|Traceback |HTTP 5\d\d\b)/.test(reason)) return '';
+  return reason;
+}
+
+export function preparationIssue(item: PipelineItem) {
+  const reason = activityReason(item);
   if (reason.includes('HTTP 429')) return 'The job board limited requests. Try again later.';
   if (reason.includes('Dry run blocked the Ashby upload')) return 'The dry run couldn’t check the attachment. Retry to refresh the form.';
   if (reason.includes('upload or resume parsing failure')) return 'The employer couldn’t read the résumé. Check the PDF before retrying.';
@@ -172,16 +178,15 @@ export function preparationIssue(item: PipelineItem) {
 }
 
 export function followUpStep(item: PipelineItem) {
-  if (item.status === 'captcha_pending') return item.reason || 'Solve the CAPTCHA in the open browser. This application will resume automatically.';
+  if (item.status === 'captcha_pending') return activityReason(item) || 'Solve the CAPTCHA in the open browser. This application will resume automatically.';
   if (item.status === 'submission_unconfirmed') return 'Check for an employer receipt before applying again.';
-  if (item.status === 'awaiting_verification') return item.reason || 'Complete verification to continue this application.';
+  if (item.status === 'awaiting_verification') return activityReason(item) || 'Complete verification to continue this application.';
   if (item.status === 'verification_pending' && boardName(item.job) === 'Greenhouse') {
     return 'Check your email for a submission receipt before continuing on Greenhouse.';
   }
   if (item.status === 'verification_pending') return 'Check the employer’s confirmation before taking further action.';
   if (incompleteCheck(item)) {
-    return item.reason && !item.reason.includes('CAREER_') ? item.reason
-      : 'The security check stopped. Check for a receipt before trying again.';
+    return activityReason(item) || 'The security check stopped. Check for a receipt before trying again.';
   }
   if (item.can_retry_preparation) return preparationIssue(item);
   if (!postingLink(item.job)) return 'Find this role on the employer’s careers site to continue manually.';

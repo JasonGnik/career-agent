@@ -4,9 +4,11 @@ import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
+import { useListPage } from '../list-page';
+import { AddApplication } from './import';
 import { CommandBar } from '../shell';
 import type { AppState } from '../types';
-import { trackerRows, type TrackerRow, type TrackerStatus } from './activity';
+import { trackerRows, type TrackerRow } from './activity';
 import { ReceiptList, ReceiptPanel, type Summary } from './receipts';
 import { OfferReview } from './offers';
 import { ApplicationFollowups, type Followup } from './followups';
@@ -14,19 +16,22 @@ import { TrackedRecruiters, useRecruiterLookups, type RecruiterControls } from '
 import '../recruiters/contacts.css';
 import './tracker.css';
 
+const filters = ['All', 'Applied', 'Interview', 'Offer', 'Rejected', 'Withdrawn', 'No reply'] as const;
+const month = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' });
+const stage = (row: TrackerRow) => row.label === 'No reply' ? row.label : row.status;
+const group = (row: TrackerRow) => row.date ? month.format(new Date(row.date)) : 'Undated';
 const TrackerChart = dynamic(() => import('./chart').then(m => m.TrackerChart));
-const filters = ['All', 'Applied', 'No reply', 'Interview', 'Offer', 'Rejected'] as const;
 const formatDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
 
-type TrackerState = AppState & { followups?: Followup[]; receipts?: Summary[]; application_tracker?: { no_response?: number }; gmail_connected?: boolean };
+type TrackerState = AppState & { followups?: Followup[]; receipts?: Summary[]; application_tracker?: { no_response?: number; no_response_ids?: string[] }; gmail_connected?: boolean };
 type SyncResult = { connected?: number; updated: number; skipped: number; unmatched: string[]; truncated: boolean };
 type Mark = (row: TrackerRow, outcome: string) => void;
 
 function Outcome({ row, mark, busy }: { row: TrackerRow; mark: Mark; busy: boolean }) {
   const choices = row.status === 'Applied' ? ['Interview', 'Offer', 'Rejected', 'Withdrawn']
     : row.status === 'Interview' ? ['Offer', 'Rejected', 'Withdrawn']
-    : row.label === 'Offer' ? ['Rejected', 'Withdrawn'] : [];
-  const chip = `tracker-chip tracker-${row.status.toLowerCase()}`;
+    : row.label === 'Offer' ? ['Accepted', 'Rejected', 'Withdrawn'] : [];
+  const chip = `tracker-chip tracker-${stage(row).toLowerCase().replace(' ', '-')}`;
   return choices.length ? (
     <select className={chip} aria-label={`Status for ${row.company}, ${row.role}`}
       value="" disabled={busy} onChange={event => mark(row, event.target.value)}>
@@ -36,8 +41,8 @@ function Outcome({ row, mark, busy }: { row: TrackerRow; mark: Mark; busy: boole
   ) : <span className={chip}>{row.label}</span>;
 }
 
-function ApplicationList({ rows, mark, busy, recruiterControls, receipts, open }: {
-  receipts: Summary[]; open: (item: Summary) => void;
+function ApplicationList({ rows, grouped, mark, busy, recruiterControls, receipts, open }: {
+  grouped: boolean; receipts: Summary[]; open: (item: Summary) => void;
   rows: TrackerRow[]; mark: Mark; busy: boolean; recruiterControls: RecruiterControls;
 }) {
   return (
@@ -45,30 +50,34 @@ function ApplicationList({ rows, mark, busy, recruiterControls, receipts, open }
       <colgroup><col className="company-col" /><col /><col className="date-col" /><col className="status-col" /><col className="source-col" /><col className="recruiter-col" /></colgroup>
       <thead>
         <tr>{['Company', 'Role', 'Last update', 'Status', 'Source', 'Recruiter'].map(label =>
-          <th key={label} scope="col"><span className="sr-only">{label}</span></th>)}</tr>
+          <th key={label} scope="col">{label}</th>)}</tr>
       </thead>
-      <tbody>{rows.map(row => {
-        const receipt = receipts.find(item => item.application_id === row.id);
-        return <tr key={row.id} className={receipt ? 'has-receipt' : undefined}
-          onClick={event => {
-            if (receipt && !(event.target as Element).closest('button,select,a')) open(receipt);
-          }}>
-          <th scope="row">{receipt ? <button aria-haspopup="dialog" onClick={() => open(receipt)}>
-            {row.company}<small>{receipt.flag_count ? 'Flagged' : 'View receipt'}</small>
-          </button> : row.company}</th>
-          <td className="tracker-role">{row.role}</td>
-          <td className="tracker-date">
-            {row.date ? <time dateTime={row.date} title={row.date}>{formatDate.format(new Date(row.date))}</time> : '—'}
-          </td>
-          <td className="tracker-status"><Outcome row={row} mark={mark} busy={busy} /></td>
-          <td className="tracker-source">{row.sourceUrl
-            ? <a href={row.sourceUrl} target="_blank" rel="noopener noreferrer" aria-label={`${row.source} evidence for ${row.company}`}>{row.source}</a>
-            : row.source}</td>
-          <td className="tracker-recruiter">
-            {recruiterControls({id: row.id, job: {company: row.company, title: row.role}})}
-          </td>
-        </tr>;
-      })}</tbody>
+      {Object.entries(grouped ? Object.groupBy(rows, group) : { all: rows }).map(([name, items]) =>
+        <tbody key={name}>
+          {grouped && <tr className="tracker-month"><th scope="rowgroup" colSpan={6}>{name}</th></tr>}
+          {items!.map(row => {
+            const receipt = receipts.find(item => item.application_id === row.id);
+            return <tr key={row.id} className={receipt ? 'has-receipt' : undefined}
+              onClick={event => {
+                if (receipt && !(event.target as Element).closest('button,select,a')) open(receipt);
+              }}>
+              <th scope="row">{receipt ? <button aria-haspopup="dialog" onClick={() => open(receipt)}>
+                {row.company}<small>{receipt.flag_count ? 'Flagged' : 'View receipt'}</small>
+              </button> : row.company}</th>
+              <td className="tracker-role">{row.role}</td>
+              <td className="tracker-date">
+                {row.date ? <time dateTime={row.date} title={row.date}>{formatDate.format(new Date(row.date))}</time> : '—'}
+              </td>
+              <td className="tracker-status"><Outcome row={row} mark={mark} busy={busy} /></td>
+              <td className="tracker-source">{row.sourceUrl
+                ? <a href={row.sourceUrl} target="_blank" rel="noopener noreferrer" aria-label={`${row.source} evidence for ${row.company}`}>{row.source}</a>
+                : row.source}</td>
+              <td className="tracker-recruiter">
+                {(row.status === 'Applied' || row.status === 'Interview') && recruiterControls({id: row.id, job: {company: row.company, title: row.role}}, false)}
+              </td>
+            </tr>;
+          })}
+        </tbody>)}
     </table>
   );
 }
@@ -83,7 +92,9 @@ export default function TrackerPage() {
   const busy = phase !== 'idle';
   const [notice, setNotice] = useState('');
   const [updateError, setUpdateError] = useState('');
-  const [filter, setFilter] = useState<TrackerStatus | 'No reply' | 'All'>('All');
+  const [filter, setFilter] = useState<typeof filters[number]>('All');
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState('recent');
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
 
@@ -140,26 +151,35 @@ export default function TrackerPage() {
     return () => { controller.abort(); clearTimeout(timer); };
   }, [attempt, saving]);
 
-  const rows = useMemo(() => history ? trackerRows(history.applications ?? []) : null, [history]);
-  const visible = rows?.filter(row => filter === 'All' || (filter === 'No reply' ? row.label === filter : row.status === filter)) ?? [];
+  const rows = useMemo(() => history ? trackerRows(history.applications ?? [], history.application_tracker?.no_response_ids) : null, [history]);
+  const search = query.trim().toLocaleLowerCase();
+  const visible = rows?.filter(row =>
+    (filter === 'All' || stage(row) === filter)
+    && (row.company + ' ' + row.role).toLocaleLowerCase().includes(search)) ?? [];
+  if (sort === 'oldest') visible.reverse();
+  if (sort === 'company') visible.sort((a, b) => a.company.localeCompare(b.company));
+  const {page, pager, reset} = useListPage(visible);
+  function clearFilters() {
+    reset();
+    setFilter('All');
+    setQuery('');
+  }
   return (
     <div className="tracker">
       {recruiterDialog}
       {selected && <ReceiptPanel item={selected} close={() => select(undefined)} refresh={() => setAttempt(v => v + 1)} />}
-      <CommandBar current="Tracker">
-        {history?.gmail_connected && (!!rows?.length || lookups.some(row => row.contacts.length)) &&
-          <button className="tracker-sync" disabled={busy} onClick={() => void update()}>Sync Gmail</button>}
-      </CommandBar>
+      <CommandBar current="Tracker" />
       <main className="tracker-main" id="main-content">
         <div className="tracker-heading">
-          <div><p className="tracker-eyebrow">Tracker</p><h1>What’s moving.</h1></div>
-          {!!rows?.length && <div role="group" aria-label="Filter applications" className="tracker-filters">
-            {filter === 'All' && !!receipts.length && <a className="tracker-chip" href="#receipts">Receipts {receipts.length} ↓</a>}
-            {filters.map(option => <button type="button" key={option} aria-pressed={filter === option}
-              className="tracker-chip" onClick={() => setFilter(option)}>
-              {option === 'All' ? `All ${rows.length}` : option}
-            </button>)}
-          </div>}
+          <h1>Tracker</h1>
+          {history?.gmail_connected && (!!rows?.length || lookups.some(row => row.contacts.length)) &&
+            <button className="tracker-chip" disabled={busy} onClick={() => void update()}>Sync Gmail</button>}
+          {filter === 'All' && !!receipts.length && <a className="tracker-chip" href="#receipts">Receipts {receipts.length} ↓</a>}
+          <AddApplication added={count => {
+            setNotice(count ? `${count} ${count === 1 ? 'application' : 'applications'} added.` : 'Already in Tracker. No new applications added.');
+            setAttempt(value => value + 1);
+            clearFilters();
+          }} />
         </div>
         {notice && <p className="tracker-notice" role="status">{notice}</p>}
         {updateError && <p className="tracker-notice" role="alert">{updateError}</p>}
@@ -174,16 +194,37 @@ export default function TrackerPage() {
             <p>Your first recorded submission will appear here.</p>
             <Link className="primary-button" href="/finder?view=applications">Find jobs</Link></section> : <>
             {!!rows.length && <>
-              <TrackerChart rows={rows} noResponse={history?.application_tracker?.no_response ?? 0} />
+              {rows.length >= 10 && <TrackerChart rows={rows} noResponse={history?.application_tracker?.no_response ?? 0} />}
+              <div className="tracker-toolbar">
+                <div role="group" aria-label="Filter applications" className="tracker-filters">
+                  {filters.map(option => {
+                    const count = rows.filter(row => stage(row) === option).length;
+                    if ((option === 'No reply' || option === 'Withdrawn') && !count && filter !== option) return null;
+                    return <button type="button" key={option} aria-pressed={filter === option}
+                      className="tracker-chip" onClick={() => {setFilter(option); reset();}}>
+                      {option === 'All' ? `All ${rows.length}` : option}
+                      {option !== 'All' && <span aria-hidden>{count}</span>}
+                    </button>;
+                  })}
+                </div>
+                <input type="search" aria-label="Search applications" placeholder="Search company or role"
+                  value={query} onChange={e => {setQuery(e.target.value); reset();}} />
+                <select aria-label="Sort applications" value={sort} onChange={e => {setSort(e.target.value); reset();}}>
+                  <option value="recent">Newest first</option>
+                  <option value="oldest">Oldest first</option>
+                  <option value="company">Company A–Z</option>
+                  <option value="month" aria-label="Group by month">Group by month</option>
+                </select>
+                {pager}
+              </div>
               <p className="sr-only" role="status">{visible.length} {visible.length === 1 ? 'application' : 'applications'} shown.</p>
-              {visible.length > 0 ? <ApplicationList receipts={receipts} open={select} rows={visible}
+              {visible.length > 0 ? <ApplicationList receipts={receipts} open={select} rows={page} grouped={sort === 'month'}
                 mark={update} busy={busy || finding} recruiterControls={recruiterControls} /> : <p className="tracker-no-results">No matching applications.{' '}
-              <button className="tracker-chip" onClick={() => { setFilter('All'); }}>Clear filters</button></p>}
+              <button className="tracker-chip" onClick={clearFilters}>Clear filters</button></p>}
             </>}
             {filter === 'All' && !!receipts.length && <ReceiptList items={receipts} open={select} />}
           </>}
-        <TrackedRecruiters lookups={lookups} findRecruiter={findRecruiter} busy={finding}
-          jobs={history?.applications.filter(item => ['ready', 'needs_you', 'needs_manual'].includes(item.status)) ?? []} />
+        <TrackedRecruiters lookups={lookups} findRecruiter={findRecruiter} busy={finding} />
       </main>
     </div>
   );

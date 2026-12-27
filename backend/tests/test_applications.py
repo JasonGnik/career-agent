@@ -121,6 +121,9 @@ def test_tracker_counts_first_interview_and_no_response_separately(tmp_path):
     record_application_event(store, SCOPE, first['id'], 'accepted', idempotency_key='yes')
     store.put(SCOPE, 'job', 'job2', {'title': 'Coordinator', 'url': 'https://example.com/job/2'})
     second = prepare_application(store, SCOPE, 'job2'); second = submitted(store, second['id'])
+    second['submitted_at'] = (datetime.now(timezone.utc) - timedelta(days=21)).isoformat()
+
+
     second['submitted_at'] = (datetime.now(timezone.utc) - timedelta(days=22)).isoformat()
     second['events'][-1]['occurred_at'] = second['submitted_at']
     store.put(SCOPE, 'application', second['id'], {k: v for k, v in second.items() if k not in ('id','created_at')})
@@ -327,12 +330,17 @@ def test_sync_gmail_no_submissions_and_reader_error(tracker, monkeypatch):
 
 def test_legacy_applications_keep_their_submission_date_and_allow_outcomes(tracker, fake_gmail):
     store, client = tracker
+    stamp = (datetime.now(timezone.utc) - timedelta(days=21)).isoformat()
+
+
     stamp = (datetime.now(timezone.utc) - timedelta(days=22)).isoformat()
     for key in ('manual', 'mail'):
         store.put(SCOPE, 'application', key, {
             'job': {'company': key, 'title': 'Analyst'}, 'status': 'applied', 'submitted_at': stamp})
     before = tracker_summary(store, SCOPE)
     assert before['no_response'] == 2
+    assert before['totals']['submitted'] == before['daily'][0]['submitted'] == 2
+    assert before['daily'][0]['date'] == datetime.fromisoformat(stamp).astimezone().date().isoformat()
     response = client.post('/applications/manual/events', json={'status': 'offer', 'idempotency_key': 'one'})
     assert response.json()['status'] == 'offer'
     fake_gmail.add('sender@example.org', 'Mail Analyst', 'Thank you for applying')
@@ -383,6 +391,53 @@ def test_history_keeps_outcomes_without_private_materials(tmp_path):
     assert 'text' not in row['events'][-1]['evidence']
     assert not {'form_preview', 'profile', 'base_resume'} & row.keys()
     assert history['application_tracker'] == tracker_summary(store, SCOPE)
+
+
+def test_import_history_is_atomic_deduplicated_and_preserves_outcomes(tracker):
+    store, client = tracker
+    old = (datetime.now().date() - timedelta(days=22)).isoformat()
+    recent = (datetime.now().date() - timedelta(days=20)).isoformat()
+    text = f'company,role,date\n"Test, Inc",Engineer,{old}\nSample,Analyst,{recent}\n'
+    assert client.post('/applications/import', json={'csv_text': text + 'broken'}).status_code == 422
+    assert not store.all(SCOPE, 'application')
+    assert client.post('/applications/import', json={'csv_text': text}).json() == {'added': 2}
+    summary = tracker_summary(store, SCOPE)
+    assert summary['totals']['submitted'] == sum(day['submitted'] for day in summary['daily']) == 2
+    assert summary['no_response'] == 1
+    key, = summary['no_response_ids']
+    assert store.get(SCOPE, 'application', key)['job']['company'] == 'Test, Inc'
+    assert not store.all(SCOPE, 'job')
+    assert not store.all(SCOPE, 'submission_attempt')
+    record_application_event(store, SCOPE, key, 'offer', idempotency_key='offer')
+    record_application_event(store, SCOPE, key, 'accepted', idempotency_key='accepted')
+    assert client.post('/applications/import', json={'csv_text': text}).json() == {'added': 0}
+    assert tracker_summary(store, SCOPE)['current'] == {'accepted': 1, 'submitted': 1}
+
+
+def test_tracker_counts_legacy_status_without_inventing_an_interview(tmp_path):
+    store = Store(tmp_path)
+    for status in ['applied', 'interview', 'offer', 'rejected', 'dry_run_filled']:
+        store.put(SCOPE, 'application', status, {'status': status})
+    summary = tracker_summary(store, SCOPE)
+    assert summary['totals'] == dict(submitted=4, interview=1, offer=1, accepted=0, rejected=1)
+    assert sum(day['submitted'] for day in summary['daily']) == 4
+
+
+def test_legacy_submission_event_uses_first_recorded_date_for_no_reply(tmp_path):
+    old = (datetime.now(timezone.utc) - timedelta(days=22)).isoformat()
+    row = dict(id='old', status='submitted', created_at=datetime.now(timezone.utc).isoformat(),
+               events=[dict(status='submitted', occurred_at=old)])
+    result = tracker_summary(Store(tmp_path), SCOPE, rows=[row])
+    assert result['no_response_ids'] == ['old']
+    assert result['daily'] == [dict(date=datetime.fromisoformat(old).astimezone().date().isoformat(),
+                                    submitted=1, dry_run_filled=0)]
+
+
+def test_tracker_accepts_local_submission_dates(tmp_path):
+    row = dict(id='legacy', status='submitted', submitted_at='2020-01-01T12:00:00')
+    summary = tracker_summary(Store(tmp_path), SCOPE, rows=[row])
+    assert summary['no_response_ids'] == ['legacy']
+    assert summary['daily'][0]['date'] == '2020-01-01'
 
 
 def test_interview_starts_a_new_followup_cycle(tracker):

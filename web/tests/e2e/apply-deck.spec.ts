@@ -208,8 +208,7 @@ test('open questions filters review navigation and updates counts as answers are
   await expect(page.getByRole('heading',{name:'No open questions.'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Ready (3)'})).toBeVisible();
   await page.goto('/apply/activity');
-  await page.locator('summary').filter({hasText:'Role 2'}).click();
-  await page.getByRole('button',{name:'Open review card'}).click();
+  await page.getByRole('row').filter({hasText:'Role 2'}).getByRole('button',{name:'Open review card'}).click();
   await expect(all).toHaveAttribute('aria-pressed','true');
   await expect(page.getByRole('article')).toContainText('Role 2');
 });
@@ -232,7 +231,7 @@ test('Workday email verification displays the pause and resumes without a second
   card.reason = '';
   await expect(page.getByRole('alert').filter({hasText:'Verification required'})).toHaveCount(0);
   await page.goto('/apply/activity');
-  await expect(page.getByText('Example Instruments · Fixture Engineer · Workday · Approved · fill in progress')).toBeVisible();
+  await expect(page.getByRole('row', {name:/Example Instruments.*Fixture Engineer.*Workday.*Approved · fill in progress/})).toBeVisible();
   await expect(page.getByRole('heading', {name:'Submitted (0)', exact:true})).toBeVisible();
 });
 
@@ -356,7 +355,7 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
   expect(note).toBe('');
   await page.goto('/apply/activity');
   await expect(page.getByText(/Filled, not submitted/)).toBeVisible();
-  await page.getByText('Example Studio · Consultant · Greenhouse · Needs attention / manual').click();
+  await page.locator('summary').filter({hasText:'Example Studio · Consultant'}).click();
   await expect(page.getByText('Employer form requires CAPTCHA.')).toBeVisible();
   await expect(page.getByText('Postal code')).toBeVisible();
 });
@@ -561,7 +560,7 @@ test('review activity follows a security check and explains older failures', asy
   ]}}));
   await page.goto('/apply/activity');
   await expect(page.getByText(/Security check needed/)).toBeVisible();
-  await page.getByText(/Security check incomplete/).click();
+  await page.getByRole('row').filter({hasText:/Security check incomplete/}).locator('summary').click();
   await expect(page.getByText(/receipt before trying again/)).toBeVisible();
   await expect(page.getByText(/CAREER_/)).toHaveCount(0);
   status = 'submitted';
@@ -582,15 +581,15 @@ test('review activity separates dry runs, unconfirmed attempts and confirmed sub
   await page.goto('/apply/activity');
   await expect(page.getByRole('heading', {name:'Fill in progress (1)'})).toBeVisible();
   await expect(page.getByRole('heading', {name:'Submission unconfirmed (1)'})).toBeVisible();
-  const unconfirmed = page.locator('details').filter({hasText:'Other Studio · Analyst · Ashby · Possibly submitted'});
+  const unconfirmed = page.getByRole('row', {name:/Other Studio.*Analyst.*Ashby.*Possibly submitted/});
   await unconfirmed.locator('summary').click();
   await expect(unconfirmed).toContainText('Check for an employer receipt before applying again.');
   await expect(unconfirmed.getByRole('link')).toHaveCount(0);
   submitted = true;
   await expect(page.getByRole('heading',{name:'Submitted (1)'})).toBeVisible();
-  await page.getByText('Example Studio · Analyst · Lever · Filled, not submitted (dry run)', {exact:true}).click();
+  await expect(page.getByRole('row', {name:/Example Studio.*Analyst.*Lever.*Filled, not submitted/})).toBeVisible();
   await expect(page.getByRole('link',{name:'Screenshot'})).toHaveAttribute('href','/api/apply-deck/1/screenshot');
-  await expect(page.getByText(/Sample Studio · Engineer · Ashby · Submitted/)).toBeVisible();
+  await expect(page.getByRole('row',{name:/Sample Studio.*Engineer.*Ashby.*Submitted/})).toBeVisible();
 });
 
 test('copy a manual iCIMS proposal without submitting', async ({page, context}) => {
@@ -604,8 +603,8 @@ test('copy a manual iCIMS proposal without submitting', async ({page, context}) 
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/apply');
   await page.getByRole('link', {name:/1 for manual review/}).click();
-  const row = page.locator('details').filter({has: page.getByText('Manual Studio · Engineer · iCIMS · Needs attention / manual', {exact:true})});
-  await expect(row.locator('summary')).toContainText('Open the posting on iCIMS and complete the form manually.');
+  const row = page.getByRole('row', {name:/Manual Studio.*Engineer.*iCIMS.*Needs attention/});
+  await expect(row).toContainText('Open the posting on iCIMS and complete the form manually.');
   await expect(row.getByRole('link',{name:'Apply on the company site'})).toHaveAttribute('href', card.job.url);
   await expect(page.getByRole('heading',{name:'Submitted (0)',exact:true})).toBeVisible();
   await row.locator('summary').click();

@@ -1,5 +1,31 @@
-.review-activity { max-width: 928px; margin: auto; padding: 36px var(--gutter) 48px; }
-.review-activity h1 { margin-bottom: 24px; font: 500 40px/1.1 var(--font-display); letter-spacing: -.02em; }
+.review-activity { max-width: var(--container-app); margin: auto; padding: 36px var(--gutter) 48px; }
+.review-activity h1 { margin-bottom: 24px; font: 500 36px/1.15 var(--font-display); letter-spacing: -.03em; }
 .review-activity .application-pipeline { width: 100%; }
-.review-activity .application-pipeline summary { min-height: 44px; padding: 10px 8px; }
-.review-activity .application-pipeline details[open] { padding: 0 16px 16px 0; background: var(--color-surface); }
+.activity-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 14px; margin-bottom: 20px; }
+.activity-tools :is(select, button) { min-height: 36px; padding-inline: 12px; border-color: var(--color-border); }
+.activity-tools .list-pages { margin-left: auto; }
+.application-pipeline table { table-layout: fixed; width: 100%; border-collapse: collapse; }
+.application-pipeline tr { border-bottom: 1px solid var(--color-border); }
+.application-pipeline :is(th,td) { font-size: 14px; padding: 10px 12px 10px 0; text-align: left; overflow-wrap: anywhere; }
+.application-pipeline th[scope=row] { font-weight: 400; }
+.application-pipeline thead th { color: var(--color-muted); font-size: 13px; font-weight: 500; }
+.application-pipeline th h2 { color: var(--color-ink); margin-top: 12px; font-size: 16px; }
+.application-pipeline th:first-child { width: 38%; }
+.application-pipeline th:nth-child(2) { width: 16%; }
+.application-pipeline th:nth-child(3) { width: 24%; }
+.application-pipeline tr > :nth-child(4) { text-align: right; padding-right: 0; }
+.application-pipeline td:last-child a { display: block; }
+.application-pipeline summary { padding-block: 10px; }
+.application-pipeline summary strong { font-weight: 500; }
+.application-pipeline details { margin: 0; }
+.application-pipeline details[open] { padding-bottom: 12px; }
+.application-pipeline .manual-step { font-size: 13px; }
+@media (max-width: 760px) {
+  .application-pipeline :is(table, tbody) { display: block; }
+  .application-pipeline thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .application-pipeline tr { display: grid; grid-template-columns: 1fr auto; padding-block: 10px; }
+  .application-pipeline tr > :is(td, th:first-child) { width: auto; padding: 3px 0; }
+  .application-pipeline tr > :first-child { grid-column: 1 / -1; }
+  .application-pipeline tr > :nth-child(2) { grid-column: 2; grid-row: 2; color: var(--color-muted); margin-left: 8px; }
+  .application-pipeline tr > :nth-child(4) { grid-column: 1 / -1; text-align: left; }
+}

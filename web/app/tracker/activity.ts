@@ -9,7 +9,7 @@ export type TrackerRow = {
   label: string;
   interviewed: boolean;
   date: string | null;
-  source: 'Gmail' | 'Manual';
+  source: 'Gmail' | 'Browser' | 'Manual' | 'Unknown';
   sourceUrl?: string;
 };
 
@@ -26,11 +26,16 @@ function trackerStatus(status: string): TrackerStatus | undefined {
 }
 
 function eventSource(event?: ApplicationEvent) {
-  return event?.evidence?.kind === 'gmail' || event?.origin === 'gmail' ? 'Gmail' : 'Manual';
+  const source = event?.evidence?.kind ?? event?.origin;
+  if (source === 'gmail') return 'Gmail';
+  if (source === 'browser_confirmation') return 'Browser';
+  if (source === 'user_report') return 'Manual';
+  return 'Unknown';
 }
 
-export function trackerRows(applications: readonly Application[]): TrackerRow[] {
+export function trackerRows(applications: readonly Application[], noReplyIds?: string[]): TrackerRow[] {
   const rows: TrackerRow[] = [];
+  const noReply = new Set(noReplyIds);
   for (const application of applications) {
     // Backend events are appended chronologically with the status update.
     const milestones = (application.events ?? []).filter(event => trackerStatus(event.status));
@@ -49,8 +54,8 @@ export function trackerRows(applications: readonly Application[]): TrackerRow[] 
     let label: string = rawStatus === 'accepted' ? 'Offer accepted' : status;
     if (receipt === 'confirmation') label = 'Confirmed';
     if (receipt === 'application_viewed') label = 'Viewed';
-    if (status === 'Applied' && application.submitted_at &&
-        Date.parse(application.submitted_at) <= Date.now() - 21 * 24 * 60 * 60 * 1000) label = 'No reply';
+    if (status === 'Applied' && (noReplyIds ? noReply.has(application.id) :
+        application.submitted_at && Date.parse(application.submitted_at) <= Date.now() - 21 * 86400000)) label = 'No reply';
     const date = event?.occurred_at ?? application.updated_at ?? application.submitted_at ?? application.created_at;
     rows.push({
       id: application.id,
