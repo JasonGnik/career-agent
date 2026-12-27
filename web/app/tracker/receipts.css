@@ -1,8 +1,8 @@
 .receipt-list { margin-top: 36px; }
-.receipt-list h2 { font-size: 20px; margin-bottom: 12px; }
+.receipt-list h2 { font-size: var(--text-lg); margin-bottom: 12px; }
 .receipt-list h2 span, .receipt-list time, .has-receipt small, .receipt-panel :is(small, dt) {
   color: var(--color-muted);
-  font: 400 12px/1.6 var(--font-mono);
+  font: 400 var(--text-xs)/1.6 var(--font-mono);
 }
 .receipt-list h2 span { margin-left: 8px; }
 .receipt-list button {
@@ -13,7 +13,7 @@
   padding: 12px 0; background: none; overflow-wrap: anywhere;
 }
 .receipt-list strong, .receipt-panel strong { font-weight: 500; }
-.receipt-list button span:nth-last-child(2) { font-size: 14px; text-align: right; }
+.receipt-list button span:nth-last-child(2) { font-size: var(--text-sm); text-align: right; }
 .has-receipt { cursor: pointer; }
 .has-receipt th button { background: none; border: none; padding: 0; text-align: left; }
 .has-receipt small { display: block; }
@@ -25,7 +25,7 @@
   background: var(--color-bg); color: var(--color-ink);
   border: none; border-left: 1px solid var(--color-border);
   overflow-wrap: anywhere; overscroll-behavior: contain;
-  font-size: 15px;
+  font-size: var(--text-md);
 }
 .receipt-panel::backdrop { background: rgb(0 0 0 / 65%); }
 .receipt-panel header {
@@ -33,14 +33,14 @@
   background: var(--color-bg); border-bottom: 1px solid var(--color-border);
   margin-bottom: 16px;
 }
-.receipt-panel h2 { font-size: 28px; letter-spacing: -.02em; }
-.receipt-panel h3 { margin: 28px 0 12px; font-size: 19px; }
+.receipt-panel h2 { font-size: var(--text-xl); letter-spacing: -.02em; }
+.receipt-panel h3 { margin: 28px 0 12px; font-size: var(--text-lg); }
 .receipt-panel p { white-space: pre-wrap; color: var(--color-copy); }
 .receipt-bar, .receipt-panel form { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .receipt-bar { justify-content: space-between; }
-.receipt-panel :is(button,input) { padding: 7px 10px; font-size: 13px; }
+.receipt-panel :is(button,input) { padding: 7px 10px; font-size: var(--text-sm); }
 .receipt-panel input { width: 100%; min-width: 0; }
-.receipt-panel .receipt-flag { font-size: 14px; font-weight: 500; color: var(--color-ink); }
+.receipt-panel .receipt-flag { font-size: var(--text-sm); font-weight: 500; color: var(--color-ink); }
 .receipt-panel dl { margin: 12px 0; }
 .receipt-panel dd { margin: 2px 0 8px; white-space: pre-wrap; }
 .receipt-panel a { color: inherit; }
@@ -56,7 +56,7 @@
   .receipt-panel .receipt-times { display: block; }
   .receipt-times div { display: flex; justify-content: space-between; }
   .receipt-panel header { padding-block: 12px; }
-  .receipt-panel h2 { font-size: 22px; }
+  .receipt-panel h2 { font-size: var(--text-lg); }
 }
 .tracker-filters a { text-decoration: none; }
 .tracker-filters a:is(:hover,:focus-visible) { color: #9FE6C3; }

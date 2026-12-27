@@ -1,9 +1,9 @@
 .cli-loading { min-height: 2lh; }
-.settings-submit { min-height: 1lh; color: var(--color-muted); font: 500 13px/1.5 var(--font-mono), monospace; }
+.settings-submit { min-height: 1lh; color: var(--color-muted); font: 500 var(--text-sm)/1.5 var(--font-mono), monospace; }
 .settings-submit[data-live="true"] { color: var(--color-ink); }
-.settings-page { max-width: 1200px; margin: 40px auto 72px; padding: 0 var(--gutter); }
+.settings-page { max-width: var(--container-app); margin-inline: auto; padding: 36px var(--gutter) 48px; }
 .settings-page > header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
-.settings-page h1 { font-size: clamp(30px, 4vw, 40px); line-height: 1.1; letter-spacing: var(--tracking-snug); }
+.settings-page h1 { font-size: var(--text-2xl); line-height: 1.1; letter-spacing: var(--tracking-snug); }
 .settings-nav { display: flex; gap: clamp(16px, 3vw, 32px); margin-bottom: 24px; border-bottom: 1px solid var(--color-border); }
 .settings-nav a { display: flex; align-items: center; min-height: 44px; font-size: var(--text-sm); font-weight: 500; color: var(--color-muted); text-decoration: none; }
 .settings-nav a[aria-current] { color: var(--color-ink); box-shadow: inset 0 -2px currentColor; }
@@ -11,15 +11,15 @@
 .settings-columns #models, .settings-columns #monid { grid-column: 1 / -1; }
 .settings-columns #models { max-width: 760px; }
 .settings-panel { display: grid; gap: 16px; padding: 28px; border: 1px solid var(--color-border); background: var(--color-surface); }
-.settings-panel h2 { display: flex; gap: 10px; align-items: center; font-size: var(--text-xl); }
+.settings-panel h2 { display: flex; gap: 10px; align-items: center; font-size: var(--text-lg); }
 .settings-panel h2:not(:first-child) { margin-top: 6px; }
-.settings-panel label, .settings-panel summary { display: grid; gap: 6px; font-weight: 500; font-size: 15px; }
+.settings-panel label, .settings-panel summary { display: grid; gap: 6px; font-weight: 500; font-size: var(--text-md); }
 .settings-panel summary { display: list-item; }
-.settings-panel p { font-size: 15px; color: var(--color-muted); }
+.settings-panel p { font-size: var(--text-md); color: var(--color-muted); }
 .settings-panel p[role="alert"] { color: var(--color-danger); }
-.settings-panel :is(input:not([type=radio], [type=checkbox]), select, textarea) { width: 100%; min-width: 0; border: 1px solid var(--color-control-border); padding: 10px 12px; background: var(--color-bg); font-weight: 400; font-size: 16px; }
+.settings-panel :is(input:not([type=radio], [type=checkbox]), select, textarea) { width: 100%; min-width: 0; border: 1px solid var(--color-control-border); padding: 10px 12px; background: var(--color-bg); font-weight: 400; font-size: var(--text-md); }
 .provider { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border: 0; margin: 0; padding: 0; min-width: 0; }
-.provider legend { margin-bottom: 6px; padding: 0; font-size: 15px; font-weight: 500; }
+.provider legend { margin-bottom: 6px; padding: 0; font-size: var(--text-md); font-weight: 500; }
 .provider label { flex: 1; display: flex; align-items: center; justify-content: center; padding: 9px; border: 1px solid var(--color-control-border); cursor: pointer; }
 .provider label:has(:checked) { background: var(--color-primary); color: var(--color-on-primary); border-color: var(--color-primary); }
 .provider input { margin: 0; accent-color: var(--color-on-primary); }
@@ -33,15 +33,15 @@
 .settings-actions button:is([type="submit"]:not([value=test]), .gmail-connect):enabled { background: var(--color-primary); color: var(--color-on-primary); padding-inline: 24px; }
 .settings-actions strong { color: var(--color-success); }
 .settings-panel a:not(.primary-button) { display: inline-flex; gap: 4px; align-items: center; justify-self: start; font-weight: 500; text-underline-offset: 4px; }
-.settings-page #submission a { justify-self: start; font-size: 14px; color: var(--color-copy); }
+.settings-page #submission a { justify-self: start; font-size: var(--text-sm); color: var(--color-copy); }
 @media (max-width: 800px) {
   .settings-columns:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
   .settings-panel { padding: 20px; }
 }
 @media (max-width: 520px) {
-  .settings-page { padding: 0 16px; }
+
   .settings-page > header { align-items: flex-start; flex-direction: column; }
-  .settings-panel .provider label { font-size: 13px; padding-inline: 4px; }
+  .settings-panel .provider label { font-size: var(--text-sm); padding-inline: 4px; }
   .settings-pair { grid-template-columns: 1fr; }
 }
 .settings-fields { display: grid; gap: 14px; border: 0; padding: 0; margin: 0; min-width: 0; }
@@ -55,7 +55,7 @@
 .provider label { text-align: center; }
 .connection-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .api-keys { border: 0; padding: 0; margin: 0; min-width: 0; }
-.api-key { display: grid; grid-template-columns: minmax(0, 1fr) 86px 88px; gap: 8px; align-items: center; border-top: 1px solid var(--color-border); padding: 5px 0; font-size: 15px; }
+.api-key { display: grid; grid-template-columns: minmax(0, 1fr) 86px 88px; gap: 8px; align-items: center; border-top: 1px solid var(--color-border); padding: 5px 0; font-size: var(--text-md); }
 .api-key small { margin-left: 6px; color: var(--color-muted); }
 .api-key > button { background: none; font-weight: 500; }
 .api-key > form { grid-column: 1 / -1; padding: 6px 0 14px; }
@@ -65,8 +65,8 @@
 .api-key input { flex: 1 1 190px; }
 .api-key ol { display: grid; gap: 6px; margin: 0; padding-left: 20px; color: var(--color-copy); }
 .api-key ol strong { font-weight: 500; color: var(--color-ink); }
-.api-key .managed { text-align: center; font-size: 14px; color: var(--color-muted); }
-.api-key > strong, .connection-heading strong { font-size: 14px; font-weight: 500; color: var(--color-muted); }
+.api-key .managed { text-align: center; font-size: var(--text-sm); color: var(--color-muted); }
+.api-key > strong, .connection-heading strong { font-size: var(--text-sm); font-weight: 500; color: var(--color-muted); }
 .settings-panel .connected { color: #78d991; }
 .connected::before { content: ''; display: inline-block; margin: 0 7px 2px 0; width: 7px; height: 7px; background: currentColor; border-radius: 50%; }
 @media (max-width: 520px) {

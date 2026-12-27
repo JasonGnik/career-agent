@@ -14,11 +14,11 @@ function Node({ node }: { node: SankeyNode }) {
       <rect x={x} y={y} width={width} height={height} fill={color} stroke={rejected ? '#9a9a9a' : undefined} />
       <text textAnchor="middle" fill={thin || rejected ? 'var(--color-ink)' : 'var(--color-on-primary)'}>
         {split ? <>
-          <tspan x={cx} y={cy - (source ? 14 : 8)} fontSize={source ? (width < 100 ? 34 : 56) : 28}>{count}</tspan>
-          <tspan x={cx} y={cy + (source ? 22 : 16)} fontSize={source ? 18 : 16}>{label}</tspan>
+          <tspan x={cx} y={cy - (source ? 14 : 8)} fontSize={source ? (width < 100 ? 28 : 40) : 28}>{count}</tspan>
+          <tspan x={cx} y={cy + (source ? 22 : 16)} fontSize={source ? 20 : 16}>{label}</tspan>
         </> :
           <tspan x={cx} y={thin ? y + height + 13 : cy} dominantBaseline={thin ? 'auto' : 'central'}
-            fontSize={height >= 48 ? 16 : !thin && height < 16 ? 12 : 13}>
+            fontSize={height >= 48 ? 16 : !thin && height < 16 ? 12 : 14}>
             {count} {label}
           </tspan>
         }
