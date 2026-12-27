@@ -80,11 +80,15 @@ function AnswerNotes({answer, changed, file}: {answer?: Answer; changed: boolean
   const reviewReason = ['choice proposal', 'export status proposal', 'export follow-up proposal',
     'acknowledgement proposal'].includes(answer?.source ?? '');
   if (reviewReason && !changed && !answer?.evidence?.length) return <p className="graphite-detail">{reason}</p>;
-  if (!reason && !answer?.evidence?.length && !changed) {
-    return answer?.source === 'review draft' && hasValue(answer.value)
-      ? <p className="draft-note">{sourceLabel(answer)}</p> : null;
+  const draft = answer?.source === 'review draft' || answer?.source === 'required draft';
+  const hint = draft && !changed && reason && reason !== 'Check this suggested answer before applying.'
+    ? <p className="graphite-detail">{reason}</p> : null;
+  if (changed && !answer?.evidence?.length && (draft || !reason)) return <p className="draft-note">Your edit</p>;
+  if (!changed && !answer?.evidence?.length) {
+    if (draft && hasValue(answer.value)) return <>{hint}<p className="draft-note">{sourceLabel(answer)}</p></>;
+    if (!reason) return null;
   }
-  return <details className="graphite-source" open={!changed && answer?.source === 'review draft' && !answer.evidence?.length}>
+  return <>{hint}<details className="graphite-source">
     <summary>{changed ? 'Your edit' : answer?.value ? sourceLabel(answer) : 'Review notes'}</summary>
     {answer?.evidence?.map((item,i) => <div key={i}>
       {item.source_url?.startsWith('https://') ? <a href={item.source_url}>{item.source_ref || 'Source'}</a> :
@@ -92,8 +96,8 @@ function AnswerNotes({answer, changed, file}: {answer?: Answer; changed: boolean
       {item.quote && <blockquote>{item.quote}</blockquote>}
       {!item.quote && (item.finder_id || item.id) && <p>{item.finder_id ? 'Approved on Finder job ' + item.finder_id : item.id}</p>}
     </div>)}
-    {reason && <p className="graphite-detail">{reason}</p>}
-  </details>;
+    {!draft && reason && <p className="graphite-detail">{reason}</p>}
+  </details></>;
 }
 
 export function ApplyCard({card, live, workdayDraft = false, saveDecision, refresh, canLeave, recruiterControls, onEngage}: {

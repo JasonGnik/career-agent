@@ -472,7 +472,8 @@ test('review distinguishes editable draft choices from standing rules', async ({
       {id:'travel', type:'boolean', label:'Willing to travel?', required:true, options:[]},
     ]},
     answers:{
-      skill:{value:'No', source:'review draft', reason:'Your profile does not mention Rust.', needs_review:true},
+      skill:{value:'No', source:'review draft', reason:'Your profile does not mention Rust.', needs_review:true,
+        evidence:[{quote:'Python and SQL', source_kind:'resume'}]},
       travel:{value:'Yes', source:'standing rule', reason:'You accept travel.', needs_review:false},
     },
     review_question_ids:['skill','travel'],
@@ -487,7 +488,10 @@ test('review distinguishes editable draft choices from standing rules', async ({
   await expect(page.getByText('Standing rule')).toHaveCount(0);
   await page.getByRole('button', {name:/Application answers/}).click();
   await expect(page.getByText('Standing rule')).toBeVisible();
+  await page.getByText('Draft · Needs review').click();
+  await expect(page.getByText('Python and SQL')).toBeVisible();
   await page.getByLabel('Have you used Rust?').selectOption('Yes');
+  await expect(page.getByText('Your profile does not mention Rust.')).toBeHidden();
   await expect(page.getByText('Your edit')).toBeVisible();
   await expect(page.getByRole('button', {name:'Save edits'})).toBeVisible();
 });
