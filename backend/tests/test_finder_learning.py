@@ -320,7 +320,8 @@ def test_reason_is_a_personal_reversible_fact(store, tmp_path, phrase):
     assert search(LOCAL_SCOPE) == search("other") == [phrase, "Analyst"]
 
 
-def test_local_fit_backfills_once_and_tracks_selected_resume(store, tmp_path):
+@pytest.mark.parametrize('prior_score', [None, 99])
+def test_local_fit_backfills_once_and_tracks_selected_resume(store, tmp_path, prior_score):
     client = TestClient(create_app(tmp_path))
     description = """We are a world leader in payments.
 What you'll do
@@ -329,7 +330,7 @@ Investigate billing errors with finance.
 Required: SQL and Python
 Preferred: AWS
 We are an equal opportunity employer."""
-    add(store, 1, score=None, description=description)
+    add(store, 1, score=prior_score, description=description)
     add(store, 2, score=None, description=description, scope='other')
     for skill in ('SQL', 'Python'):
         resume = f'Example Candidate\nSkills\n{skill}\n'.encode()

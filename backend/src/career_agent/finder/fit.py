@@ -292,15 +292,19 @@ def grade(job, candidate, cached=None):
 
 
 def refresh_fit(store, scope, search_id, candidate):
+    # Preserve legacy rankings until we have both a posting and profile evidence.
     with store.db() as db:
         register_posting_hash(db)
         rows = db.execute("""SELECT f.id, posting, assessment, c.payload AS cached FROM finder_jobs f
             LEFT JOIN records c ON c.scope=f.scope AND c.kind='card_extraction' AND c.id=posting_hash(f.posting)
-            WHERE f.scope=? AND search_id=?
-            AND (overall IS NULL OR json_extract(assessment,'$.fit_key') <> ?
+            WHERE f.scope=:scope AND search_id=:search
+            AND (overall IS NULL OR json_extract(assessment,'$.fit_key') <> :key
+                OR (:has_evidence AND json_extract(assessment,'$.fit_key') IS NULL
+                    AND trim(json_extract(posting,'$.description')) <> '')
                 OR (json_extract(assessment,'$.fit_key') IS NOT NULL
                     AND json_extract(assessment,'$.posting_hash') IS NOT posting_hash(f.posting)))""",
-            (scope, search_id, candidate.key)).fetchall()
+            dict(scope=scope, search=search_id, key=candidate.key,
+                 has_evidence=bool(candidate.facts) or candidate.years is not None)).fetchall()
     updates = []
     for row in rows:
         score, details = grade(json.loads(row['posting']), candidate, json.loads(row['cached'] or 'null'))
