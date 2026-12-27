@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { ArrowUpRight } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { LoadState } from '../load-state';
+import { ReportProblem } from '../account';
 import { api } from '../api';
 import { LetterPolicy } from '../letter-policy';
 import { Transfer } from '../transfer';
@@ -98,6 +99,7 @@ export default function SettingsPage() {
             <ProviderForm settings={settings} onSettings={setSettings} />
             <UsageSummary />
             <Transfer />
+            <ReportProblem />
           </div>
         </>}
       </main>
