@@ -1,3 +1,4 @@
+import { useSearchParams } from 'next/navigation';
 import { LoadState } from '../load-state';
 import Link from 'next/link';
 import { useEffect, useState, useRef } from 'react';
@@ -25,7 +26,8 @@ export function SearchResults({searchId}: {searchId: string}) {
   const [queued, setQueued] = useState<{job:FinderJob; feedback:Decision; note?:string}>();
   const pending = jobs?.filter(job => !job.feedback && job.id !== queued?.job.id) ?? [];
   const saved = jobs?.filter(job => job.feedback === 'yes') ?? [];
-  const job = pending[0];
+  const linked = Number(useSearchParams().get('job'));
+  const job = pending.find(item => item.id === linked) ?? pending[0];
   useEffect(() => {
     if (!queued) return;
     const timer = setTimeout(() => void commit(queued), 7000);

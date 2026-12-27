@@ -6,6 +6,7 @@ import { LoadState } from './load-state';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
+import { JobLink } from './finder/job-link';
 import { api } from './api';
 import { hasProvider, ProviderForm, useSettings } from './settings/provider';
 import './settings/settings.css';
@@ -76,6 +77,7 @@ export default function LandingPage() {
               </Link>
               {progress.started && <Link className="queue-link" href="/apply">Review jobs</Link>}
           </div>
+          <JobLink />
         </div>
       </main>
     </>
