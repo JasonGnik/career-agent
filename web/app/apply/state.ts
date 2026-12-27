@@ -41,7 +41,7 @@ export function fieldSummary(fields: Field[], values: Record<string,Value>) {
 }
 export function sourceLabel(a: Answer) {
   if (!a.value) return a.needs_review ? 'Needs you' : 'Skipped';
-  if (a.source === 'review draft') return 'Draft · Needs review';
+  if (a.source === 'review draft' || a.source === 'required draft') return 'Draft · Needs review';
   if (a.source === 'standing rule') return 'Standing rule';
   if (a.source === 'profile.interview') return 'Interview answer';
   if (a.source === 'profile.response') return 'Interview draft';
