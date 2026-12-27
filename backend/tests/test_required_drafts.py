@@ -207,3 +207,13 @@ def test_link_presence_requires_the_matching_saved_link(label, key):
     profile[key] = 'https://example.invalid/profile'
     answer = review_draft(field, profile, [], date.today(), 'other')
     assert answer.value == '1' and answer.needs_review
+
+
+def test_required_text_experience_draft_checks_for_related_work_before_suggesting_no():
+    field = question('Do you have experience using Trello tools in a project management capacity? If so, describe.',
+                     kind='text')
+    rows = [dict(key='experience.a.bullet.1', value='Built Python services and updated databases.')]
+    value, answer, _ = review(field, rows=rows, preferences={'draft_unverified': True})
+    assert value == 'No' and answer['needs_review']
+    rows.append(dict(key='skills.1', value='Trello'))
+    assert review(field, rows=rows, preferences={'draft_unverified': True})[0] != 'No'

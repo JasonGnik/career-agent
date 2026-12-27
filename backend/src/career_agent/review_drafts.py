@@ -133,7 +133,10 @@ def review_draft(field, profile, rows, today, category, *, company='') -> Answer
     years = category == 'tenure' or re.search(r'\byears?\b', question)
     if years and (proposal := tenure(field, rows, today)):
         return proposal
-    if field.type not in ('boolean', 'single_select', 'multi_select'):
+    focus = terms(field.label)
+    if field.type in ('text', 'textarea', 'number') and not (
+            field.required and field.type != 'number' and not years and category in ('skill', 'experience')
+            and not any(focus & terms(row['value']) for row in rows)):
         return None
     skills = {normalize(row['value']): row for row in rows if row['key'].startswith('skills.')}
     matches = [(o.value, skills[skill]) for o in field.options if o.value
@@ -149,19 +152,16 @@ def review_draft(field, profile, rows, today, category, *, company='') -> Answer
     if values and (len(values) == 1 or field.type == 'multi_select'):
         return draft(values if field.type == 'multi_select' else values[0],
                      'Check this match against your experience.', [row for _, row in matches])
-    focus = terms(field.label)
-    if not focus:
-        return None
-    if category == 'language':
+    if category == 'language' and focus:
         if focus <= terms(preferences.get('languages') or '') and (value := _choice(field, 'Yes')):
             return draft(value, 'Matched your saved languages. Check the requested proficiency.')
         return None
-    if not years:
+    if focus and not years:
         related = [r for r in rows if not r['key'].endswith(('.company', '.start', '.end'))
                    and (focus <= terms(r['value']) or focus in ({'startup'}, {'start', 'up'}) and STARTUP.search(r['value']))]
         if related and (value := _choice(field, 'Yes')):
             return draft(value, 'Related experience suggests this answer. Check the scope and proficiency.', related[:2])
-    if (choices and field.type != 'multi_select' and re.match(r'do you have\b.*\b(?:experience|years?)\b', question)
+    if (focus and preferences.get('draft_unverified') and field.type != 'multi_select' and re.match(r'do you have\b.*\b(?:experience|years?)\b', question)
             and not re.search(r'\b(?:not|never|without|fired|terminated|convicted|under|minor|disability|medical)\b', question)
             and any('.bullet.' in r['key'] for r in rows) and (value := _choice(field, 'No'))):
         return draft(value, 'I couldn’t verify the requested experience from your résumé. Check for omitted work.')
