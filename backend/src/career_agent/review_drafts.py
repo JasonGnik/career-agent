@@ -7,12 +7,16 @@ from .ats_drafting import Answer, _choice, outside_applicant_section, profile_la
 from .ats_consent import biometric, human_only
 from .deck_age import age_requirement
 from .deck_profile_answers import education_month, education_records, evidence_rows, graduation_date
+from .deck_writing import AI_EVIDENCE
 from .intake_claims import previous_interview
 from .interview_resume import experience_years, history
 from .posting_guard import clean_posting
 
 DRAFT_CATEGORIES = {'experience', 'skill', 'proficiency', 'language', 'tenure'}
 STARTUP = re.compile(r'\b(?:start[ -]?up|(?:co[ -]?)?founder|co[ -]?founded)\b', re.I)
+AI_EXPERIENCE = re.compile(
+    AI_EVIDENCE.pattern + r'|\b(?:artificial intelligence|(?:language|multimodal|generative) models?|'
+    r'llms|genai|gpt\w*|deepseek|perplexity|midjourney|amazon q|llama|code completion)\b', re.I)
 TRAINING = re.compile(r'\b(?:intern(?:ship)?|summer|part.time)\b', re.I)
 PROMPTS = {
     'sponsorship': 'For the country where you’d work, do you need sponsorship now or later?',
@@ -201,11 +205,21 @@ def required_draft(field, profile, evidence) -> Answer | None:
                 and re.search(r'\b(?:acknowledge|agree|consent|certify|confirm)\b', normalize(field.options[0].label))):
             return draft(field.options[0].value, 'This is the only choice. Read the terms before you agree.')
         return None
+    ai_use = re.search(r'\b(?:(?:how (?:(?:often|frequently|extensively) )?(?:(?:do|have) )?|the way )'
+                       r'you (?:currently )?(?:used?|rely on)|experience (?:using|with)) ai\b', question)
     if (field.options and any('.bullet.' in r['key'] for r in rows)
-            and re.search(r'\b(?:how often do you use .*tools|years of .*start[ -]?up|tools have you used|'
-                          r'professional organizations .*member|(?:licenses|certifications) .*hold)\b', question)
+            and (ai_use or re.search(r'\b(?:how often do you use .*tools|years of .*start[ -]?up|tools have you used|'
+                                     r'professional organizations .*member|(?:licenses|certifications) .*hold)\b', question))
             and not clean_posting(field.label + ' ' + field.description)[1]):
         resume = ' '.join(normalize(str(r['value'])) for r in rows)
+        if ai_use:
+            history = re.sub(r'\bcursor[ -](?:based[ -])?pagination\b', '', resume)
+            if (field.type != 'single_select' or AI_EXPERIENCE.search(history)
+                    or AI_EXPERIENCE.search(str(profile.get('answers', {})))):
+                return None
+            return pick(r"not yet|i (?:haven['’]t|have not) used ai tools (?:at|in my) work(?: yet)?|"
+                        r'i do not use ai tools for my work, but i am not against it',
+                        'I found no AI tool use in your work history. Check this against your experience.')
         if STARTUP.search(question) and STARTUP.search(resume):
             return None
         topics = terms(question)

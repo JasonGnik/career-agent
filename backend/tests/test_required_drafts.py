@@ -239,3 +239,27 @@ def test_selected_job_board_resolves_required_detail_before_batch():
     complete_review(form, card, card['job'], candidate, False)
     assert card['answers']['detail']['value'] == 'Indeed'
     assert card['answers']['detail']['needs_review']
+
+
+def test_ai_use_proposal_needs_a_neutral_option_and_no_matching_experience():
+    unused = 'I do not use AI tools for my work, but I am not against it.'
+    question_text = 'Which statement describes how you use AI tools today?'
+    field = question(question_text, 'I am opposed to using AI tools.', unused, 'I have experimented with AI tools.')
+    work = dict(key='experience.1.bullet.1', value='Built services in Python.')
+    value, proposal, blanks = review(field, rows=[work])
+    assert value == unused and proposal['needs_review'] and not blanks
+    assert not review(question(question_text, 'I am opposed to using AI tools.', 'I use them daily.'), rows=[work])[0]
+    coding = question('How often do you use AI coding tools?', 'Daily', 'Sometimes', 'Not yet')
+    assert review(coding, rows=[work])[0] == 'Not yet'
+    db = dict(work, value='Designed cursor pagination for database queries.')
+    assert review(coding, rows=[db])[0] == 'Not yet'
+    for tool in ('GitHub Copilot', 'Cursor', 'Claude', 'an LLM', 'DeepSeek', 'a multimodal model'):
+        evidence = dict(work, value=f'Used {tool} to write tests.')
+        assert not review(coding, rows=[evidence])[0]
+        assert not review(field, rows=[evidence])[0]
+
+
+def test_ai_experience_default_only_answers_past_or_current_use():
+    work = dict(key='experience.1.bullet.1', value='Built services in Python.')
+    for prompt in ('How would you use AI tools in this job?', 'Which teams use AI tools at work?'):
+        assert not review(question(prompt, 'Not yet', 'Sometimes'), rows=[work])[0]
