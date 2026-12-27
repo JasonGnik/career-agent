@@ -21,7 +21,7 @@
 }
 .rv-card h1 {
   margin: 8px 0 0;
-  font: 500 var(--text-2xl)/var(--leading-2xl) var(--font-display);
+  font: 500 var(--text-xl)/var(--leading-2xl) var(--font-display);
   letter-spacing: var(--tracking-snug);
 }
 .rv-kicker {
@@ -86,7 +86,7 @@
   min-height: 44px;
   padding: 10px 20px;
   border: 0;
-  font: 500 15px/1.5 var(--font-display);
+  font: 500 var(--text-md)/1.5 var(--font-display);
 }
 .rv-actions kbd, .rv-shortcuts kbd {
   font: 500 var(--text-xs)/var(--leading-sm) var(--font-mono);
@@ -94,7 +94,7 @@
 .rv-approve { background: var(--color-primary); color: var(--color-on-primary); }
 .rv-skip { color: var(--color-muted); }
 .rv-actions .rv-skip { padding-inline: 24px; background: transparent; }
-.rv-counter { white-space: nowrap; font: 500 var(--text-xl)/var(--leading-xl) var(--font-display); }
+.rv-counter { white-space: nowrap; font: 500 var(--text-lg)/var(--leading-xl) var(--font-display); }
 .rv-shortcuts { margin-top: 36px; text-align: center; color: var(--color-muted); }
 .rv-shortcuts ul { margin: 0; padding: 0; gap: 28px; justify-content: center; list-style: none; }
 .rv-shortcuts li { gap: 8px; font-size: var(--text-sm); }

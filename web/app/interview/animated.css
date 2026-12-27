@@ -20,7 +20,7 @@
   border: 0;
   min-height: 44px;
   padding: 8px clamp(12px, 3vw, 22px);
-  font-size: 14px;
+  font-size: var(--text-sm);
   background: transparent;
   line-height: 1.3;
   color: var(--color-muted);
@@ -37,7 +37,7 @@
 .tap .role-chips button { max-width: 100%; gap: 6px; }
 @media (max-width: 480px) {
   .role-chips:not(.role-blob) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .tap .role-chips:not(.role-blob) button { padding-inline: 10px; height: 100%; font-size: 14px; }
+  .tap .role-chips:not(.role-blob) button { padding-inline: 10px; height: 100%; font-size: var(--text-sm); }
 }
 .role-chips svg, .sample-controls svg { flex-shrink: 0; }
 .role-blob {
@@ -82,19 +82,19 @@
   justify-content: space-between;
   margin: 0 22px;
   color: var(--color-muted);
-  font: 500 13px/1.5 var(--font-mono), monospace;
+  font: 500 var(--text-sm)/1.5 var(--font-mono), monospace;
 }
 .tap-ticks span { width: 0; display: flex; justify-content: center; white-space: nowrap; }
 .pay-digits, .tap-amount {
-  font: 500 clamp(32px, 7vw, 58px)/1.15 var(--font-mono), monospace;
+  font: 500 var(--text-2xl)/1.15 var(--font-mono), monospace;
   font-variant-numeric: tabular-nums;
   letter-spacing: -.05em;
 }
 .pay-digits { display: flex; font-size: clamp(46px, 11vw, 92px); color: var(--color-ink); }
 .pay-digits > span { display: grid; overflow: hidden; }
 .pay-digits > span > span { grid-area: 1 / 1; }
-.tap-stepper { gap: 16px; font: 500 20px var(--font-mono), monospace; }
-.tap-stepper .tap-amount { width: 9ch; text-align: center; font-size: clamp(28px, 8.5vw, 58px); }
+.tap-stepper { gap: 16px; font: 500 var(--text-lg) var(--font-mono), monospace; }
+.tap-stepper .tap-amount { width: 9ch; text-align: center; font-size: var(--text-2xl); }
 .tap :is(.tap-stepper, .tap-calendar, .sample-controls) button:not(.pill) {
   width: 44px;
   height: 44px;

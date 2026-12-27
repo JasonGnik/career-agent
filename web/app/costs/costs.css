@@ -1,11 +1,11 @@
 .costs {
-  max-width: 1200px;
+  max-width: var(--container-app);
   margin-inline: auto;
-  padding: 40px var(--gutter) 64px;
+  padding: 36px var(--gutter) 48px;
   font-variant-numeric: tabular-nums;
 }
-.costs h1 { font-size: 40px; letter-spacing: var(--tracking-snug); line-height: 1.1; }
-.costs h2 { font-size: var(--text-xl); letter-spacing: -.02em; }
+.costs h1 { font-size: var(--text-2xl); letter-spacing: var(--tracking-snug); line-height: 1.1; }
+.costs h2 { font-size: var(--text-lg); letter-spacing: -.02em; }
 .costs button:not(.primary-button), .costs input {
   min-height: 36px;
   padding: 6px 12px;
@@ -52,14 +52,14 @@
 .cost-codex h2 { font-size: var(--text-md); }
 .cost-summary div + div { border-left: 1px solid var(--color-border); }
 .cost-summary dt, .costs thead th {
-  font: 500 12px/1.5 var(--font-mono);
+  font: 500 var(--text-xs)/1.5 var(--font-mono);
   text-transform: uppercase;
   letter-spacing: .06em;
   color: var(--color-muted);
 }
 .cost-summary dd { margin: 0; }
 .cost-summary dd:first-of-type {
-  font-size: clamp(24px, 2.6vw, 36px);
+  font-size: var(--text-xl);
   letter-spacing: var(--tracking-snug);
   font-weight: 500;
 }
@@ -116,7 +116,7 @@
 }
 @media (max-width: 600px) {
   .costs { padding-top: 24px; }
-  .costs h1 { font-size: 32px; }
+  .costs h1 { font-size: var(--text-xl); }
   .cost-controls { gap: 8px; }
   .costs button, .costs input { padding-inline: 8px; font-size: var(--text-xs); }
   .cost-summary div, .cost-codex div { padding: 12px; }
