@@ -21,21 +21,25 @@ def test_approved_checkbox_group_survives_dependent_field_refresh():
     group = FormField(id='skills[]', name='skills[]', label='Skills', required=True,
                       type='multi_select', raw_type='multi_value_multi_select',
                       options=[Option(value='sql', label='SQL'), Option(value='go', label='Go')])
+    consent = FormField(id='consent', name='consent', label='Consent', required=True,
+                        type='multi_select', raw_type='checkbox', options=[Option(value='1', label='I consent')])
     role = FormField(id='role', name='role', label='Role', required=True, type='text', raw_type='input_text')
     form = ApplicationForm(ats='greenhouse', board='sample', job_id='1', title='Engineer',
-                           apply_url='about:blank', source_url='', fields=[group, role])
-    answers = {group.id: Answer(value=['sql']), role.id: Answer(value='Engineer')}
-    draft = Draft(answers=answers, required_fields=2, answered_required=2, field_coverage=1)
+                           apply_url='about:blank', source_url='', fields=[group, role, consent])
+    answers = {group.id: Answer(value=['sql']), role.id: Answer(value='Engineer'), consent.id: Answer(value=['1'])}
+    draft = Draft(answers=answers, required_fields=3, answered_required=3, field_coverage=1)
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         page = browser.new_page()
-        page.set_content("""<form><div id="skills"><input type="checkbox" name="skills[]" value="sql">
+        page.set_content("""<form><div id="skills"><input type="checkbox" name="skills[]" value="sql"
+          onchange="this.form.consent.checked=false">
           <input type="checkbox" name="skills[]" value="go"></div>
-          <input name="role" oninput="skills.innerHTML=skills.innerHTML"></form>""")
+          <input name="role" oninput="skills.innerHTML=skills.innerHTML">
+          <input type="checkbox" name="consent" value="1"></form>""")
         report = fill_fields(page, form, draft, {})
         assert not report['failures']
         observed = {row['id']: row['raw_value'] for row in readback(page, form)}
-        assert observed == {group.id: ['sql'], role.id: 'Engineer'}
+        assert observed == {group.id: ['sql'], role.id: 'Engineer', consent.id: ['1']}
         browser.close()
 
 
