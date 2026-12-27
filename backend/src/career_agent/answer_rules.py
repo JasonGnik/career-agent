@@ -14,7 +14,7 @@ from .deck_age import age_answer, age_requirement
 from .deck_answers import (NEEDS_AUTHORIZATION, NYC, SF, clearance_answer, confirmed_interview_answer, discovery_answer, eligibility_choice,
                            eligibility_key, eligibility_profile_value, question_context, remembered_choice, salary_answer,
                            us_work_status)
-from .deck_screening import residence_answer
+from .deck_screening import RESIDENCE_IN, residence_answer
 from .employment_history import NEVER
 from .finder.salary import AMOUNT, amount
 from .intake_claims import linkedin_question
@@ -89,7 +89,8 @@ CATALOG = {
     'schedule': Rule('yes', r'\b(?:weekends?|on[ -]call|overtime|shifts?|schedule|work nights|commit to (?:a )?(?:part|full)[ -]time|'
                      r'(?:work(?:ing)?|core|office|business) hours|work (?:during|outside).*(?:hours|time zone)|'
                      r'work(?:ing)? (?:in |on )?(?:[epcm][ds]?t|utc|gmt|cet|(?:pacific|central|eastern|mountain) time))\b', LOCATION),
-    'workplace': Rule('yes', r'\b(?:commut\w*|relocat\w*|(?<!microsoft )offices?|on[ -]?site|in[ -]person|approved location|hybrid|flexwork|work remotely|work at any location)\b', LOCATION),
+    'workplace': Rule('yes', rf'\b(?:commut\w*|relocat\w*|{RESIDENCE_IN}[a-z ]+ or willing to move|(?<!microsoft )offices?|'
+                       r'on[ -]?site|in[ -]person|approved location|hybrid|flexwork|work remotely|work at any location)\b', LOCATION),
     'acknowledgement': Rule('yes', r'\b(?:acknowledg\w*|agree|arbitration agreement|indicate your agreement|attest|certify|i (?:confirm|understand|accept|affirm)|'
                             r'signature|applicant declaration)\b', AGREE),
     'start_date': Rule('verified', r'^availability$|\bstart date|\b(?:can|could|able to|available to) (?:you )?start\b'),
@@ -102,7 +103,7 @@ CATALOG = {
     'country': Rule('verified', r'^(?:current )?country(?: of residence)?$'),
     'postal_code': Rule('verified', r'^(?:zip|postal)(?: code)?$'),
     'street_address': Rule('verified', r'(?:home|street|mailing) address|^address'),
-    'residence': Rule('verified', r'\b(?:reside|resident of|residence|live in|location|located|based in|city and state|state & country|time ?zone)\b'),
+    'residence': Rule('verified', r'\b(?:reside|resident of|residence|live in|location|located|based in|work arrangement|city and state|state & country|time ?zone)\b'),
     'github_url': Rule('verified', r'\bgithub\b'),
     'portfolio_url': Rule('verified', r'\bportfolio\b'),
     'website': Rule('verified', r'website|web profile|other url'),
@@ -320,8 +321,23 @@ def location_choice(field, question, profile, job):
     if not field.options:
         return None
     city = normalize(profile.get('city') or '')
-    if ('commutable' not in question
-            and re.search(r'which office|which of our offices|which location|^office location$|ideal work location', question)):
+    current = re.search(r'\b(?:current (?:home|location)|commutable|commuting distance|where you live)\b', question)
+    preference = re.search(r'\b(?:prefer\w*|planning (?:on working|to work) from|ideal(?:ly)?)\b', question)
+    if preference and not current:
+        answers = profile.get('answers', {})
+        arrangement = normalize(answers.get('Preferred work arrangement') or '')
+        if arrangement and 'office' not in question:
+            def matches_arrangement(label):
+                return label == arrangement or (arrangement == 'remote' and
+                        re.fullmatch(r"(?:i['’]d |i would )?work remotely", label))
+
+            if value := unique_option(field, matches_arrangement):
+                return value
+        preferred = normalize(answers.get('Preferred work location') or '')
+        if preferred and (value := unique_option(field, lambda label: label == preferred)):
+            return value
+    if (not current and not preference and re.search(
+            r'which office|which of our offices|which location|^office location$', question)):
         locations = normalize(job.get('location') or '')
         sites = {site.partition(',')[0].strip().removesuffix(' city') for site in locations.split(';')}
 
@@ -347,6 +363,8 @@ def location_choice(field, question, profile, job):
 
         if value := unique_option(field, local):
             return value
+    if profile.get('willing_to_relocate') is False:
+        return None
     return unique_option(field, lambda label: (
         re.search(r"\b(?:willing to|would|open to|plan to|i['’]d) (?:relocat(?:e|ing|ion)|mov(?:e|ing))\b", label)
         and not re.search(r'\b(?:not willing|not open|not plan|would not|already|never|cannot)\b', label)))
@@ -538,12 +556,19 @@ def policy_choice(field, question, prefs):
         return remembered_choice(field, 'Yes')
 
 
+OFFICE_VISIT = (r'(?:(?:able|willing) to|can) (?:work (?:in|from)|commute to) (?:our|the) office'
+                r'(?: (?:for )?(?:once|twice|(?:two|three|[1-5]) days) (?:a|per) week)?')
+
+
 def workplace_requirement(field, question, key, prefs):
     if key not in ('workplace', 'schedule', 'travel') or not prefs.get(LOCATION):
         return False
     wording = re.sub(r'\b(?:please )?confirm you (?:are able to|can) |meet (?:this|these|the) '
                      r'(?:(?:in-office|travel|scheduling) )?requirements?\b', '', question)
     wording = re.sub(r"\bif you need an accommodation, we(?:['’]ll| will) (?:work|partner) with you[^?.!]*\. ", '', wording)
+    if visit := re.fullmatch(rf'({RESIDENCE_IN}[a-z ]+|are you (?:able|willing) to (?:travel|relocate|commute)) '
+                             rf'and {OFFICE_VISIT}', question):
+        wording = visit[1]
     return wording != question and not eligibility_question(field.model_copy(update={'label': wording}))
 
 
@@ -617,8 +642,9 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None, co
     source, reason = 'standing rule', 'Used your standing application preference.'
     value = None
     if (key == 'residence' and prefs.get(LOCATION) and field.options
-            and (question in ('what is your current location status', 'where are you currently located',
-                              'which location are you applying for', 'which best applies to your ideal work location')
+            and (re.search(r'\b(?:ideal|preferred) work location|work arrangement', question)
+                 or question in ('what is your current location status', 'where are you currently located',
+                                 'which location are you applying for')
                  or question.endswith('please indicate your location status'))
             and (site := location_choice(field, question, profile, job))):
         return Answer(value=site, source='review draft', reason='Check the proposed location or relocation option.')
@@ -794,6 +820,16 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None, co
         if key in ('workplace', 'schedule', 'travel') and re.search(
                 r'\b(?:citizen\w*|clearance|years?|sign|non[ -]?compete|contract|license|using|proof|over 18)\b', question):
             return None
+        if key in ('workplace', 'schedule', 'travel') and (local := re.search(
+                rf'\b({RESIDENCE_IN}[a-z ]+?(?:, [a-z]{{2}})?)(?: (?:metro )?area)?,? and '
+                r'((?:able|can|willing|have time)\b.*)', question)):
+            residence = residence_answer(field, local[1], profile, {}, job)
+            if not residence:
+                return None
+            if residence.value != _choice(field, 'No') and not re.fullmatch(OFFICE_VISIT, local[2]):
+                return None
+            return Answer(value=residence.value, source='review draft',
+                          reason='Check your current residence and the required work schedule.')
         if (key == 'workplace' and profile.get('city') and not residence_conflict(('city',), profile)
                 and (sites := re.search(r'\bare you currently based in ([a-z ]+)$', question))):
             city = normalize(profile['city'])

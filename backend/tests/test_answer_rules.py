@@ -450,3 +450,42 @@ def test_current_city_is_independent_of_willingness_to_commute():
     assert result.value == 'opt2' and result.needs_review
     assert answer(field, city='Seattle', state='WA').value == 'opt1'
     assert not answer(field)
+
+
+def test_hybrid_schedule_cannot_establish_residence():
+    field = control('Are you in the Denver area and able to work in our office twice a week?', ['No', 'Yes'])
+    profile = dict(city='Seattle', state='WA', country='United States', willing_to_relocate=True)
+    prefs = dict(willing_any_location=True)
+    proposal = answer(field, prefs, **profile)
+    assert proposal.value == 'opt0' and proposal.needs_review
+    assert not answer(field, prefs)
+    assert not answer(field, prefs, city='Pueblo', state='CO', country='United States')
+    field.label = 'Are you in the Denver area and able to work in our office without visa sponsorship?'
+    assert not answer(field, prefs, **profile)
+    field.label = 'Are you in Seattle and able to work in our office as an unpaid intern?'
+    assert not answer(field, prefs, **profile)
+    field.label = 'Are you willing to commute and able to work in our office as an unpaid intern?'
+    assert not answer(field, prefs, **profile)
+    field.label = 'Are you willing to move to an unpaid role?'
+    assert not answer(field, prefs, **profile)
+    field.label = 'Are you in the Denver area or willing to relocate to our office?'
+    assert answer(field, **profile).value == 'opt1'
+
+
+def test_commute_and_preferences_use_the_applicants_location():
+    profile = dict(city='Denver', state='CO', country='United States', willing_to_relocate=True,
+                   answer_preferences={'willing_any_location': True},
+                   answers={'Preferred work arrangement': 'Remote', 'Preferred work location': 'Austin, TX'})
+    choices = ['Seattle, WA', 'Austin, TX', 'Denver, CO', 'Remote', 'I would be willing to relocate']
+
+    def propose(label, options=choices):
+        result = rule_answer(control(label, options), profile, dict(location='Seattle, WA'), [], date.today())
+        return result and result.value
+
+    assert propose('Which office location are you applying for?') == 'opt0'
+    assert propose('Which office would you prefer to work from?') == 'opt1'
+    assert propose('Which office can you commute to from your current home?') == 'opt2'
+    assert propose('Which best describes your ideal work location?') == 'opt3'
+    assert propose('Which office can you commute to from your current home?', choices[:2] + choices[4:]) == 'opt2'
+    profile['willing_to_relocate'] = False
+    assert not propose('Which office can you commute to from your current home?', choices[:2] + choices[4:])
