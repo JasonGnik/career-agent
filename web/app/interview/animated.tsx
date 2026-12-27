@@ -51,15 +51,17 @@ function titleCase(words: string) {
 function relatedTitles(groups: string[][], role: string) {
   const query = role.toLowerCase();
   const words = query.split(/\s+/);
-  return groups.map(group => {
+  const ranked = groups.map(group => {
     const score = Math.max(...group.map(title => {
       const name = title.toLowerCase();
       if (name === query) return 100;
       if (name.includes(query)) return 50;
-      return words.filter(word => word.length > 2 && name.includes(word)).length;
+      return words.filter(word => word.length > 1 && name.split(/\s+/).includes(word)).length;
     }));
     return { score, group: group.filter(title => !/^(full-?stack|front-end|back-end|software engineer .+)$/i.test(title)) };
-  }).filter(({ score }) => score > 0).sort((a, b) => b.score - a.score).flatMap(({ group }) => group);
+  });
+  const best = Math.max(0, ...ranked.map(row => row.score));
+  return ranked.filter(row => row.score === best && best >= Math.min(2, words.length)).flatMap(row => row.group);
 }
 
 function nearbyChoices(groups: string[][], seed: string, suggestions: string[], selected: string[]) {
