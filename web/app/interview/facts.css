@@ -1,12 +1,12 @@
-.fact-editor { min-width: 0; font-size: 14px; overflow-wrap: anywhere; margin: 0; border: 0; padding: 0; width: 100%; }
-.fact-editor legend { padding: 0; margin-bottom: 12px; font: 500 15px/22px var(--font-body); }
+.fact-editor { min-width: 0; font-size: var(--text-sm); overflow-wrap: anywhere; margin: 0; border: 0; padding: 0; width: 100%; }
+.fact-editor legend { padding: 0; margin-bottom: 12px; font: 500 var(--text-md)/22px var(--font-body); }
 .fact-editor details { margin-bottom: 12px; color: var(--color-muted); }
 .fact-drafts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 8px; }
 .fact-drafts button {
   padding: 10px 12px;
   text-align: left;
   border: 1px solid var(--color-border);
-  font: 400 13px/19px var(--font-body);
+  font: 400 var(--text-sm)/19px var(--font-body);
   color: var(--color-copy);
 }
 .fact-options, .fact-links, .fact-compose { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
@@ -14,7 +14,7 @@
 .fact-options button { border-color: var(--color-control-border); padding: 6px 14px; }
 .fact-links { justify-content: space-between; }
 .fact-links a, .fact-links button {
-  font: 400 13px/18px var(--font-body);
+  font: 400 var(--text-sm)/18px var(--font-body);
   color: var(--color-muted);
   background: none;
   border: 0;

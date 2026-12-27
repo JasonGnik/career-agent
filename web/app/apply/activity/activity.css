@@ -1,15 +1,15 @@
 .review-activity { max-width: var(--container-app); margin: auto; padding: 36px var(--gutter) 48px; }
-.review-activity h1 { margin-bottom: 24px; font: 500 36px/1.15 var(--font-display); letter-spacing: -.03em; }
+.review-activity h1 { margin-bottom: 24px; font: 500 var(--text-2xl)/1.15 var(--font-display); letter-spacing: -.03em; }
 .review-activity .application-pipeline { width: 100%; }
-.activity-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 14px; margin-bottom: 20px; }
+.activity-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: var(--text-sm); margin-bottom: 20px; }
 .activity-tools :is(select, button) { min-height: 36px; padding-inline: 12px; border-color: var(--color-border); }
 .activity-tools .list-pages { margin-left: auto; }
 .application-pipeline table { table-layout: fixed; width: 100%; border-collapse: collapse; }
 .application-pipeline tr { border-bottom: 1px solid var(--color-border); }
-.application-pipeline :is(th,td) { font-size: 14px; padding: 10px 12px 10px 0; text-align: left; overflow-wrap: anywhere; }
+.application-pipeline :is(th,td) { font-size: var(--text-sm); padding: 10px 12px 10px 0; text-align: left; overflow-wrap: anywhere; }
 .application-pipeline th[scope=row] { font-weight: 400; }
-.application-pipeline thead th { color: var(--color-muted); font-size: 13px; font-weight: 500; }
-.application-pipeline th h2 { color: var(--color-ink); margin-top: 12px; font-size: 16px; }
+.application-pipeline thead th { color: var(--color-muted); font-size: var(--text-sm); font-weight: 500; }
+.application-pipeline th h2 { color: var(--color-ink); margin-top: 12px; font-size: var(--text-md); }
 .application-pipeline th:first-child { width: 38%; }
 .application-pipeline th:nth-child(2) { width: 16%; }
 .application-pipeline th:nth-child(3) { width: 24%; }
@@ -19,7 +19,7 @@
 .application-pipeline summary strong { font-weight: 500; }
 .application-pipeline details { margin: 0; }
 .application-pipeline details[open] { padding-bottom: 12px; }
-.application-pipeline .manual-step { font-size: 13px; }
+.application-pipeline .manual-step { font-size: var(--text-sm); }
 @media (max-width: 760px) {
   .application-pipeline :is(table, tbody) { display: block; }
   .application-pipeline thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
