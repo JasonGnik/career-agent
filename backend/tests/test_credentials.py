@@ -121,6 +121,26 @@ def test_conflicting_plaintext_and_vault_entries_preserve_both(tmp_path, native)
     assert json.loads(next(iter(native.values())))['GEMINI_API_KEY'] == first
 
 
+def test_erase_retries_after_a_partial_os_credential_deletion(tmp_path, native, monkeypatch):
+    save_oauth_token(tmp_path / 'google', secrets.token_urlsafe(3000))
+    initial = len(native)
+    vault = credentials.backend()
+    remove = vault.delete_password
+
+    def interrupted(service, user):
+        if len(native) < initial:
+            raise OSError
+        remove(service, user)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(vault, 'delete_password', interrupted)
+        with pytest.raises(credentials.CredentialError):
+            credentials.erase(tmp_path)
+    assert 0 < len(native) < initial
+    credentials.erase(tmp_path)
+    assert not native
+
+
 @pytest.mark.parametrize('after_commit', [False, True])
 def test_interrupted_rotation_restarts_with_only_committed_secret(tmp_path, native, monkeypatch, after_commit):
     first, second = secrets.token_urlsafe(), secrets.token_urlsafe()
@@ -136,3 +156,37 @@ def test_interrupted_rotation_restarts_with_only_committed_secret(tmp_path, nati
             save_oauth_token(path.parent, second)
     assert credentials.read(path) == (second if after_commit else first)
     assert len(native) == 1
+
+
+def test_encrypted_transfer_rekeys_passwords_at_the_installed_path(tmp_path, native, monkeypatch):
+    from zipfile import ZipFile
+
+    from career_agent.backup import Backup
+    from career_agent.cloud import restore
+    from career_agent.portable import export_profile
+    from career_agent.store import Store
+    from career_agent.workday_accounts import WorkdayVault
+
+    original, restored = tmp_path / 'original', tmp_path / 'restored'
+    Store(original)
+    WorkdayAccount(original, 'example.test', 'test@example.invalid').fill_password([], creating=True)
+    archive = tmp_path / 'private.careerprofile'
+    export_profile(original, archive)
+    with ZipFile(archive) as profile_zip:
+        assert 'private/workday-accounts.json' not in profile_zip.namelist()
+    phrase = secrets.token_urlsafe()
+    cipher = Backup('owner', phrase)
+    encrypted = cipher.seal(archive.read_bytes(), WorkdayVault(original).snapshot())
+    profile, accounts = Backup.open('owner', phrase, encrypted)
+    assert profile == archive.read_bytes()
+    native.clear()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(credentials, 'backend', lambda: None)
+        with pytest.raises(credentials.CredentialError):
+            restore(archive, restored, accounts)
+    assert not restored.exists()
+    restore(archive, restored, accounts)
+    matches = WorkdayVault(restored).snapshot() == accounts
+    assert matches and native
+    assert not (restored / credentials.WORKDAY).exists()

@@ -364,7 +364,7 @@ for (const [name, url] of [
     }
     await expect(page.getByRole('status')).toHaveText(`${name} connected.`);
     await expect(input).toHaveCount(0);
-    await expect(page.getByRole('link', { name: 'Start the interview' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Set up your search' })).toHaveAttribute('href', '/finder?setup=1');
     expect(attempts).toBe(2);
     await page.reload();
     await expect(page.getByRole('link', { name: 'Start the interview' })).toBeVisible();

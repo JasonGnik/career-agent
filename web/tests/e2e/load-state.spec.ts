@@ -1,11 +1,13 @@
 import { expect, test } from '@playwright/test';
 
 for (const [path, endpoint, response, heading] of [
-  ['/', '/profile/intake/status', { started: true }, 'Find your next role.'],
+  ['/', '/profile/intake/status', { started: true }, 'Today'],
   ['/apply', '/apply-deck', { cards: [], counts: {}, submit_enabled: false }, 'No jobs to review.'],
 ] as const) {
   test(path + ' recovers from a failed load without implying an empty workspace', async ({ page }) => {
     let failed = true;
+    await page.route('**/api/applications/history', route => route.fulfill({json:{application_tracker:{current:{},no_response:0}}}));
+    if (path === '/') await page.route('**/api/apply-deck', route => route.fulfill({json:{cards:[]}}));
     await page.route('**/api' + endpoint, route => failed
       ? route.fulfill({ status: 500, json: { detail: 'Internal Server Error' } })
       : route.fulfill({ json: response }));
