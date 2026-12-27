@@ -44,12 +44,17 @@ def role_matcher(criteria, query=()):
             if 'architect' in name and (description is None or re.search(r'forward[ -]deployed', description, re.I)):
                 return True
         if 'implementation_onboarding' in wanted:
-            if re.search(r'\b(?:implementation|onboarding|professional services) (?:consultant|lead|specialist|manager|engineer)\b', name):
+            if re.search(r'\b(?:implementation|onboarding) (?:consultant|lead|specialist|manager|engineer)\b', name):
                 return True
             if 'professional services' in name and 'sales' not in name:
-                if re.search(r'\b(?:consultant|engineer)\b', name):
+                if re.search(r'\b(?:consultant|engineer|lead|specialist)\b', name):
                     return True
                 if 'manager' in name:
+                    if description and re.search(
+                            r'\b(?:(?:sell(?:s|ing)? (?:of )?|sales of )(?:professional )?services|services? sales|'
+                            r'(?:pricing|sales) quotas?|revenue targets?)\b',
+                            description, re.I):
+                        return False
                     return description is None or bool(re.search(r'\b(?:delivery|deliver)\b', description, re.I)
                                                        and re.search(r'\bimplementation', description, re.I))
             if re.search(r'\b(?:integration engineer|technical solutions engineer)\b', name):

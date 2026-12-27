@@ -146,7 +146,7 @@ def test_claude_rejects_api_billing_before_sending_profile(workspace, monkeypatc
         return subprocess.CompletedProcess(command, 0, '{"loggedIn":true,"authMethod":"api_key"}')
 
     monkeypatch.setattr('subprocess.run', run)
-    with pytest.raises(ValueError, match='claude auth login'):
+    with pytest.raises(ValueError, match='Sign in to Claude Code'):
         WRITE_ANSWERS.run(metered_calls(store, 'local', 'draft'), {'facts': ['private profile']})
 
 

@@ -10,9 +10,13 @@ await db.exec(`
   create role anon;
   create role authenticated;
   create schema auth;
-  create table auth.users(id uuid primary key);
-  create table auth.identities(user_id uuid references auth.users, provider text);
-  insert into auth.users values ('${alice}'), ('${bob}');
+  create table auth.users(id uuid primary key, email text);
+  create table auth.sessions(id uuid primary key, user_id uuid references auth.users on delete cascade, created_at timestamptz);
+  create table auth.identities(user_id uuid references auth.users on delete cascade, provider text);
+  insert into auth.users values ('${alice}','a@example.invalid'), ('${bob}','b@example.invalid');
+  insert into auth.sessions select id, id, now() - interval '1 hour' from auth.users;
+  create function auth.jwt() returns jsonb language sql stable as
+    $$ select jsonb_build_object('session_id',current_setting('test.sid')) $$;
   create function auth.uid() returns uuid language sql stable as
     $$ select current_setting('test.uid')::uuid $$;
   create schema storage;
@@ -30,6 +34,7 @@ await identity(bob, 'google');
 await assert.rejects(identity(alice, 'google'), /original sign-in method/);
 await assert.rejects(identity(bob, 'email'), /original sign-in method/);
 console.log('Blocked same-user linking in both directions.');
+await db.exec(await readFile(new URL('./migrations/202612260001_close_account.sql', import.meta.url), 'utf8'));
 await db.exec('set role authenticated');
 const write = id => db.exec(`insert into public.profile_snapshots(user_id,sha256,counts) values ('${id}','${hash}','{}')`);
 const upload = id => db.exec(`insert into storage.objects values ('career-profiles','${id}/${hash}.careerprofile')`);
@@ -51,5 +56,21 @@ for (const [user, other] of [[alice,bob],[bob,alice]]) {
 }
 await db.exec('reset role; set role anon');
 await assert.rejects(db.query('select * from public.profile_snapshots'),/permission denied/);
+const closeAccount = async email =>
+  (await db.query('select public.delete_my_account($1) as result',[email])).rows[0].result;
+await assert.rejects(closeAccount('b@example.invalid'), /permission denied/);
+await db.exec(`reset role; set test.uid = '${alice}'; set test.sid = '${alice}'; set role authenticated`);
+assert.equal(await closeAccount('b@example.invalid'), 'denied');
+assert.equal(await closeAccount('a@example.invalid'), 'reauthenticate');
+await db.exec(`reset role; update auth.sessions set created_at=now(); set role authenticated`);
+assert.equal(await closeAccount('a@example.invalid'), 'delete_backup');
+await db.exec('delete from storage.objects');
+assert.equal(await closeAccount('a@example.invalid'), 'deleted');
+await assert.rejects(upload(alice), /row-level security/);
+await db.exec('reset role');
+for (const table of ['auth.users','auth.sessions','public.profile_snapshots','storage.objects']) {
+  assert.equal((await db.query('select * from ' + table)).rows.length, 1);
+}
+assert.deepEqual((await db.query('select id from auth.users')).rows,[{id:bob}]);
 await db.close();
 console.log('RLS passed for two tenants. Zero cross-reads, updates, deletes, inserts or owner changes.');

@@ -1,5 +1,6 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
@@ -10,7 +11,6 @@ import type { AppState } from '../types';
 import { trackerRows, type TrackerRow } from './activity';
 import { ReceiptList, ReceiptPanel, type Summary } from './receipts';
 import { OfferReview } from './offers';
-import { TrackerChart } from './chart';
 import { ApplicationFollowups, type Followup } from './followups';
 import { TrackedRecruiters, useRecruiterLookups, type RecruiterControls } from '../recruiters/contacts';
 import '../recruiters/contacts.css';
@@ -20,6 +20,7 @@ const filters = ['All', 'Applied', 'Interview', 'Offer', 'Rejected', 'Withdrawn'
 const month = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' });
 const stage = (row: TrackerRow) => row.label === 'No reply' ? row.label : row.status;
 const group = (row: TrackerRow) => row.date ? month.format(new Date(row.date)) : 'Undated';
+const TrackerChart = dynamic(() => import('./chart').then(m => m.TrackerChart));
 const formatDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
 
 type TrackerState = AppState & { followups?: Followup[]; receipts?: Summary[]; application_tracker?: { no_response?: number; no_response_ids?: string[] }; gmail_connected?: boolean };

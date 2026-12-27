@@ -4,7 +4,7 @@
   overflow-wrap: anywhere;
 }
 .intake > p { margin-top: 5vh; }
-.intake p { color: var(--color-copy); }
+main.intake p { color: var(--color-copy); }
 .intake small { display: block; font-size: 13px; color: var(--color-muted); }
 .intake [role=alert], .intake [data-required=true] span + span { color: var(--color-ink); font-weight: 500; }
 .intake :disabled { opacity: .55; }

@@ -3,6 +3,7 @@ import asyncio
 import logging
 import os
 import secrets
+import shutil
 import sqlite3
 import tempfile
 import time
@@ -14,6 +15,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
+from . import credentials
 from .accounts import Workspace, account_path
 from .cloud import MAX_UPLOAD, Supabase, restore
 from .local_migration import legacy_accounts, migrate
@@ -52,13 +54,18 @@ class Tenant:
         version = []
         for name in (
             'application.db', 'application.db-wal', 'episodic.db', 'episodic.db-wal',
-            'apply-profile.json', 'letter-template.md', 'finder-preferences.json'
+            'apply-profile.json', 'letter-template.md', 'finder-preferences.json', 'private/workday-accounts.json'
         ):
             try:
                 version.append((name, (self.data / name).stat().st_mtime_ns))
             except FileNotFoundError:
                 pass
         return tuple(version)
+
+    async def stop(self):
+        await self.idle.wait()
+        async with self.lock, self.workspace.lock:
+            await self.workspace.close()
 
     async def checkpoint(self, cloud, session, passphrase=None):
         async with self.lock:
@@ -109,7 +116,7 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
                         if tenant.idle.is_set() and all(session.owner != owner for session in sessions.values()):
                             await tenant.workspace.close()
             for owner, session in active.items():
-                if owner in deferred or session not in sessions.values() or session.expires <= time.monotonic():
+                if session.erase_pending or owner in deferred or session not in sessions.values() or session.expires <= time.monotonic():
                     continue
                 tenant = tenants[owner]
                 with tenant.using():
@@ -153,6 +160,8 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
         session = sessions.get(request.cookies.get(cookie))
         if not session or (session.expires <= time.monotonic() and not (desktop and session.refresh)):
             raise HTTPException(401, 'Sign in to continue.')
+        if session.erase_pending and request.url.path not in ('/account', '/account/erase', '/account/logout'):
+            raise HTTPException(409, 'Local erase incomplete. Retry in Settings.')
         binding = request.headers.get('x-career-account')
         if request.method == 'GET' and not binding:
             binding = request.query_params.get('career_account')
@@ -166,7 +175,8 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
         result = {'name': session.email, 'binding': session.binding, 'needs_profile': needs_profile,
                   'checkpoint_pending': tenant.warning}
         if desktop:
-            result.update(backup_locked=session.backup_locked, backup_enabled=bool(session.backup))
+            result.update(backup_locked=session.backup_locked, backup_enabled=bool(session.backup),
+                          erase_pending=session.erase_pending)
         if desktop and needs_profile:
             result['local_accounts'] = legacy_accounts(legacy)
         return result
@@ -182,21 +192,65 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
     @app.post('/account/{action}')
     async def authenticate(action: str, request: Request, response: Response):
         token = request.cookies.get(cookie)
-        if action == 'logout':
+        if desktop and action == 'export':
+            login = current(request)
+            tenant = tenants[login.owner]
+            with tempfile.TemporaryDirectory() as tmp:
+                archive = Path(tmp) / 'profile.careerprofile'
+                async with tenant.lock:
+                    current(request)
+                    try:
+                        await asyncio.to_thread(export_profile, tenant.data, archive)
+                    except (OSError, ValueError, sqlite3.Error):
+                        raise HTTPException(409, 'Cannot export. Finish pending runs and check your attachments.') from None
+                    return Response(archive.read_bytes(), media_type='application/octet-stream')
+        if desktop and action in ('erase', 'delete-backup'):
+            login = current(request)
+            try:
+                body = await request.json()
+            except ValueError:
+                body = None
+            current(request)
+            if not login.email or not isinstance(body, dict) or body.get('confirm') != login.email:
+                raise HTTPException(400, 'Type your account email to confirm.')
+            tenant = tenants[login.owner]
+            if action == 'delete-backup':
+                async with sign_in, tenant.lock:
+                    current(request)
+                    login.backup = None
+                    tenant.warning = False
+                    try:
+                        await cloud.delete_backup(login.owner, login.bearer)
+                    except (HTTPException, KeyError, ValueError, TypeError):
+                        raise HTTPException(409, 'Automatic backup is off. Cloud deletion incomplete. Retry deletion.') from None
+                    return status(login)
+        if action == 'logout' or desktop and action == 'erase':
             login = current(request)
             response.delete_cookie(cookie, secure=not desktop, httponly=True, samesite='strict')
             if desktop:
                 async with sign_in:
-                    sessions.pop(token, None)
+                    current(request)
                     tenant = tenants[login.owner]
-                    await tenant.idle.wait()
-                    async with tenant.lock, tenant.workspace.lock:
-                        await tenant.workspace.close()
-                    try:
-                        await asyncio.wait_for(tenant.checkpoint(cloud, login), timeout=12)
-                    except CHECKPOINT_ERRORS:
-                        tenant.warning = True
-                        logger.warning('Signed out with pending changes. Local copy retained.')
+                    if action == 'erase':
+                        login.erase_pending = True
+                        login.backup = None
+                        try:
+                            await asyncio.wait_for(tenant.stop(), timeout=30)
+                            data = account_path(root, login.owner) / 'data'
+                            await asyncio.to_thread(credentials.erase, data)
+                            await asyncio.to_thread(shutil.rmtree, data)
+                        except (OSError, ValueError):
+                            raise HTTPException(409, 'Local erase incomplete. Unlock your credential store and retry.') from None
+                        sessions.pop(token, None)
+                        tenants.pop(login.owner)
+                    else:
+                        sessions.pop(token, None)
+                        await tenant.stop()
+                        try:
+                            await asyncio.wait_for(tenant.checkpoint(cloud, login), timeout=12)
+                        except CHECKPOINT_ERRORS:
+                            tenant.warning = True
+                            logger.warning('Signed out with pending changes. Local copy retained.')
             else:
                 sessions.pop(token, None)
             try:
@@ -220,9 +274,12 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
                 if action == 'backup':
                     if login.backup_locked or not (tenant.data / 'application.db').exists():
                         raise HTTPException(409, 'Restore your backup first.')
-                    await tenant.checkpoint(cloud, login, phrase)
+                    async with sign_in:
+                        current(request)
+                        await tenant.checkpoint(cloud, login, phrase)
                 else:
                     async with tenant.lock:
+                        current(request)
                         if not login.backup_locked or (tenant.data / 'application.db').exists():
                             raise HTTPException(409, 'Restore requires an empty workspace.')
                         if not await cloud.recover(login.owner, login.bearer, tenant.data, phrase):
@@ -247,6 +304,7 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
             if login.backup_locked:
                 raise HTTPException(409, 'Restore your backup first.')
             async with tenant.lock:
+                current(request)
                 try:
                     await asyncio.to_thread(migrate, legacy, body.get('name'), body.get('password'), tenant.data)
                 except ValueError as error:
@@ -301,6 +359,7 @@ def create_hosted(root, origin, public_api, cloud, *, worker=True, legacy=None):
             raise HTTPException(409, 'Restore your backup first.')
         if action == 'start':
             async with tenant.lock:
+                current(request)
                 if not (tenant.data / 'application.db').exists():
                     await asyncio.to_thread(Store, tenant.data)
                 if desktop:

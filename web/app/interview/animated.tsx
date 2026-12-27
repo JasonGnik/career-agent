@@ -128,6 +128,8 @@ export function Roles({ data, set }: Control) {
     const faded = !include && nearby.includes(title);
     return <motion.button type="button" className="pill" key={title} layoutId={title} layout="position"
       data-pick={chosen ? undefined : true} aria-pressed={chosen}
+      title={chosen ? undefined : typed ? 'Matches your search' : removed.includes(title) ? 'Previously selected' :
+        suggestions.includes(title) ? 'Suggested from your profile' : 'Related to ' + (titles.at(-1) || data.values.current_title)}
       aria-label={chosen ? 'Remove ' + title : title} onClick={() => toggle(title)}
       initial={{ opacity: 0, y: reduced ? 0 : 8 }} animate={{ opacity: faded ? .4 : 1, y: 0 }}
       transition={{ layout: spring, duration: .22, delay: chosen ? 0 : index * .03, ease: [.22, 1, .36, 1] }}>

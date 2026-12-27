@@ -20,12 +20,12 @@ export function ReviewBar({position, cards, counts, selected, filter, jump, chil
         onClick={() => filter(name)}>{name}</button>)}
     </div>
     <div className="graphite-queue">
-      <button aria-label="Show review queue" aria-expanded={expanded} aria-controls={rail}
+      <button data-command="Show review queue" aria-label="Show review queue" aria-expanded={expanded} aria-controls={rail}
         onClick={() => setExpanded(!expanded)}><List size={17}/></button>
-      <button aria-label="Previous card" aria-keyshortcuts="ArrowLeft" disabled={total < 2}
+      <button data-command="Previous card" aria-label="Previous card" aria-keyshortcuts="ArrowLeft" disabled={total < 2}
         onClick={() => jump((position + total - 2) % total)}><ChevronLeft size={18}/></button>
       <span aria-live="polite">{position} of {total}</span>
-      <button aria-label="Next card" aria-keyshortcuts="ArrowRight" disabled={total < 2}
+      <button data-command="Next card" aria-label="Next card" aria-keyshortcuts="ArrowRight" disabled={total < 2}
         onClick={() => jump(position % total)}><ChevronRight size={18}/></button>
       {children && <>
         <button aria-label="Queue options" popoverTarget={menu}><Ellipsis size={18}/></button>

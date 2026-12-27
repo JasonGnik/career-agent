@@ -64,11 +64,11 @@ export function BudgetProvider({children}: {children: ReactNode}) {
   </BudgetContext.Provider>;
 }
 
-export function DailyCap() {
+export function DailyCap({reportFailed}: {reportFailed: boolean}) {
   const {budget, error, update} = useContext(BudgetContext)!;
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
-  if (error) return <p role="alert">Couldn’t check the daily cap. Retrying…</p>;
+  if (error) return reportFailed ? null : <p role="alert">Couldn’t check the daily cap. Retrying…</p>;
   if (!budget) return <p role="status">Checking the daily cap…</p>;
   const {settled_usd, held_usd, cap_usd, paused} = budget;
 

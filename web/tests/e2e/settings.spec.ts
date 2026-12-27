@@ -16,6 +16,9 @@ test('guided setup checks a code and connects in one action without reading it b
 
   await page.goto('/');
   await page.getByRole('link', { name: 'Settings' }).click();
+  await expect(page.getByText('Practice mode')).toBeVisible();
+  await expect(page.getByText('This setting is managed on this computer.')).toBeVisible();
+  await page.getByRole('link', {name:'Advanced'}).click();
   await page.getByRole('radio', { name: 'Anthropic' }).check();
   await page.getByRole('button', { name: 'Add Anthropic key' }).click();
   await expect(page.getByRole('link', { name: 'Open Claude Console' }))
@@ -27,8 +30,6 @@ test('guided setup checks a code and connects in one action without reading it b
   await expect(code).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole('radio', { name: 'Anthropic' })).toBeChecked();
-  await expect(page.getByText('Dry-run · Submission disabled')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Enable real applications' })).toBeDisabled();
   await expect(code).toHaveCount(0);
   const replace = page.getByRole('button', { name: 'Replace Anthropic key' });
   await replace.click();
@@ -57,7 +58,7 @@ test('Claude Console consent connects Anthropic without a pasted code', async ({
     expect(route.request().postData()).toBeNull();
     return route.fulfill({ json: { ...settings, anthropic_console_connected: true } });
   });
-  await page.goto('/settings');
+  await page.goto('/settings#advanced');
   const popup = context.waitForEvent('page');
   await page.getByRole('button', { name: 'Sign in to Claude Console' }).click();
   await expect((await popup).getByText('Fixture consent')).toBeVisible();
@@ -118,7 +119,7 @@ test('Codex opens browser consent and activates when the local CLI signs in', as
     expect(route.request().postDataJSON()).toEqual({ model_provider: 'codex' });
     return route.fulfill({ json: { ...settings, model_provider: 'codex' } });
   });
-  await page.goto('/settings');
+  await page.goto('/settings#advanced');
   await page.getByRole('radio', { name: 'Codex CLI' }).check();
   const popup = context.waitForEvent('page');
   await page.getByRole('button', { name: 'Connect Codex CLI' }).click();
@@ -128,7 +129,7 @@ test('Codex opens browser consent and activates when the local CLI signs in', as
   await expect(page.getByText('Active provider · Codex CLI')).toBeVisible();
 });
 
-test('new providers show CLI login instructions and save OpenAI settings without echoing the key', async ({ page }) => {
+test('new providers link to sign-in guidance and save OpenAI settings without echoing the key', async ({ page }) => {
   const settings = {
     model_provider: 'claude', locked: [], read_only: false, live_enabled: true,
     anthropic_key_set: false, openai_key_set: false,
@@ -150,9 +151,10 @@ test('new providers show CLI login instructions and save OpenAI settings without
     }
     return route.fulfill({ json: settings });
   });
-  await page.goto('/settings');
+  await page.goto('/settings#advanced');
   await expect(page.getByRole('radio', { name: 'Claude Code CLI' })).toBeChecked();
-  await expect(page.getByText('claude auth login')).toBeVisible();
+  await expect(page.getByRole('link', {name:'Open the Claude Code setup guide'})).toBeVisible();
+  await expect(page.getByText('claude auth login')).toHaveCount(0);
   await page.getByRole('button', { name: 'Add OpenAI key' }).click();
   await page.route('**/api/settings/test', route => {
     expect(route.request().postDataJSON()).toEqual({ model_provider: 'openai', openai_api_key: 'fixture' });
@@ -187,7 +189,7 @@ test('Gemini guides the user to AI Studio and connects with their private code',
     expect(route.request().postDataJSON()).toEqual({ model_provider: 'gemini', gemini_api_key: 'fixture' });
     return route.fulfill({ json: { ...settings, model_provider: 'gemini', gemini_key_set: true } });
   });
-  await page.goto('/settings');
+  await page.goto('/settings#advanced');
   await page.getByRole('radio', { name: 'Gemini' }).check();
   await page.getByRole('button', { name: 'Add Gemini key' }).click();
   await expect(page.getByRole('link', { name: 'Open Google AI Studio' })).toHaveAttribute('href', 'https://aistudio.google.com/apikey');
@@ -204,22 +206,29 @@ test('active provider and local CLI login state remain distinct from an unsaved 
     run_cap_usd:1, total_cap_usd:10, input_rate:1, output_rate:5,
   }}));
   await page.route('**/api/settings/cli', r => r.fulfill({json:{codex:'ok', claude:'missing_cli'}}));
-  await page.goto('/settings');
+  await page.goto('/settings#advanced');
   await page.getByRole('radio', {name:'Codex CLI'}).check();
   await expect(page.getByText('Active provider · Anthropic')).toBeVisible();
   await expect(page.getByText('Codex CLI · Signed in')).toBeVisible();
   await expect(page.getByText('Claude Code CLI · Not installed')).toBeVisible();
 });
 
-test('settings keeps provider and submission controls together and links to profile', async ({ page }) => {
+test('settings separates applying, connections and advanced options with keyboard links', async ({ page }) => {
   await page.route('**/api/**', route => route.abort());
   await page.route('**/api/settings', route => route.fulfill({ json: {
     model_provider: 'anthropic', model: 'sample-model', locked: [], live_enabled: true, submit_switch_available: true,
   } }));
   await page.goto('/settings');
-  await expect(page.getByRole('heading', { name: 'Models & spending' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Enable real applications' })).toBeVisible();
-  await expect(page.getByRole('navigation', { name: 'Settings sections' })).toHaveCount(0);
+  const nav = page.getByRole('navigation', {name:'Settings sections'});
+  await expect(nav.locator('[aria-current=page]')).toHaveText('Applying');
+  await expect(page.getByText('Enable real applications')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Models & spending' })).not.toBeVisible();
+  await nav.getByRole('link', {name:'Connections'}).press('Enter');
+  await expect(page.getByRole('heading', {name:'Gmail'})).toBeVisible();
+  await expect(page.getByText(/We recommend Anthropic/)).toBeVisible();
+  await nav.getByRole('link', {name:'Advanced'}).press('Enter');
+  await expect(page.getByRole('heading', {name:'Models & spending'})).toBeVisible();
+  await nav.getByRole('link', {name:'Applying'}).press('Enter');
   await expect(page.getByRole('link', { name: 'Job preferences and feedback' })).toHaveCount(0);
   await expect(page.getByRole('link', { name: /Daily cap and cover letter/ })).toHaveAttribute('href', '/interview#target');
 });
@@ -241,7 +250,7 @@ test('Review saves Ember independently and clears the private key', async ({ pag
     }
     return route.fulfill({ json: settings });
   });
-  await page.goto('/settings');
+  await page.goto('/settings#advanced');
   await page.getByRole('button', { name: 'Add Meta Muse key' }).click();
   const key = page.getByLabel('Meta API key');
   await key.fill('fixture');
@@ -272,12 +281,13 @@ test('saved keys and connections have a status and a deliberate action', async (
   await page.route('**/api/settings/monid', route => route.fulfill({ json: {
     connected: true, managed: false, workspaces: [],
   } }));
-  await page.goto('/settings');
+  await page.goto('/settings#advanced');
   for (const name of ['Anthropic', 'OpenAI', 'Gemini', 'Meta Muse']) {
     const row = page.getByRole('group', { name: name + ' API key' });
     await expect(row.getByText('Key set')).toBeVisible();
     await expect(row.getByRole('button', { name: 'Replace ' + name + ' key' })).toBeVisible();
   }
+  await page.getByRole('link', {name:'Connections'}).click();
   for (const name of ['Gmail', 'Monid']) {
     const row = page.getByRole('region', { name });
     await expect(row.getByText('Connected', { exact: true })).toBeVisible();
@@ -354,7 +364,7 @@ for (const [name, url] of [
     }
     await expect(page.getByRole('status')).toHaveText(`${name} connected.`);
     await expect(input).toHaveCount(0);
-    await expect(page.getByRole('link', { name: 'Start the interview' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Set up your search' })).toHaveAttribute('href', '/finder?setup=1');
     expect(attempts).toBe(2);
     await page.reload();
     await expect(page.getByRole('link', { name: 'Start the interview' })).toBeVisible();
@@ -367,7 +377,7 @@ test('usage counts start on request and disappear on reload', async ({ page }) =
   await page.route('**/api/settings', route => route.fulfill({ json: {
     model_provider: 'codex', locked: [], read_only: false, live_enabled: false,
   } }));
-  await page.goto('/settings');
+  await page.goto('/settings#advanced');
   const panel = page.getByRole('region', { name: 'Usage summary' });
   const counts = panel.locator('pre');
   await expect(counts).toHaveCount(0);
@@ -376,6 +386,7 @@ test('usage counts start on request and disappear on reload', async ({ page }) =
   await page.getByRole('link', { name: 'Tracker', exact: true }).click();
   await expect(page).toHaveURL(/\/tracker$/);
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.getByRole('link', { name: 'Advanced' }).click();
   await expect(counts).toHaveText('Interview 0 Finder 0 Review 0 Tracker 1');
   await page.reload();
   await expect(panel.getByRole('button', { name: 'Start counting' })).toBeVisible();

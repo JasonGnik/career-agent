@@ -85,8 +85,8 @@ export function AccountGate({ children }: { children: ReactNode }) {
     return () => tabs?.close();
   }, []);
 
-  if (profile) return <Active.Provider value={{ account: profile, activate }}>{profile.needs_profile ?
-    <main className="landing">{desktop ?
+  if (profile) return <Active.Provider value={{ account: profile, activate }}>{profile.needs_profile || profile.erase_pending ?
+    <main className="landing">{desktop && !profile.erase_pending ?
       <ImportAccount account={profile} activate={activate} /> : <Transfer />}
       <AccountMenu />
     </main> :

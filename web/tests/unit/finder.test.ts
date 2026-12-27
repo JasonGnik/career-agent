@@ -90,6 +90,9 @@ test('Paper result card counts only supported criteria and distinguishes unknown
   const old = render({ ...opening, criteria_checks: [], mismatch_flag: null, salary: null, scores: null, overall: null, eligibility_unverified: null });
   assert.ok(old.includes('no recorded checklist'));
   assert.ok(old.includes('Unscored'));
+  const local = render({...opening, scores:null, overall:25, band:'Poor Fit'});
+  assert.match(local, /Poor Fit/);
+  assert.doesNotMatch(local, /Unscored/);
   assert.ok(!old.includes('rv-flag') && !old.includes('$165'));
 });
 
@@ -115,7 +118,7 @@ test('a partial search explains zero matches without a spend breakdown', () => {
       top_reasons: ['title', 'location'] } };
   const text = renderToStaticMarkup(createElement(SearchPlan, {
     run, view: emptyProgress(), criteria, options, busy: false, cleared: 0, async onCleared() {}, error: '', warning: '', searchId: 'default',
-    start() {}, edit() {},
+    start() {}, edit() {}, addTarget() {},
   })).replace(/<[^>]+>/g, '');
   assert.match(text, /No new matches/);
   assert.ok(text.includes(run.message));

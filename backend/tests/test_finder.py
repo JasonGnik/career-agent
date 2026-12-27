@@ -1145,8 +1145,32 @@ def test_eligible_copy_can_recover_after_bad_location_or_inconclusive_link(tmp_p
     assert [row['url'] for row in rows] == [job().url]
 
 
+def test_adjacent_delivery_managers_do_not_include_sales_owners():
+    from career_agent.finder.titles import role_matcher
+
+    title = 'Manager, Professional Services'
+    match = role_matcher(derive(Selections(custom_roles=['Implementation Consultant'])))
+    delivery = 'Oversee customer implementation delivery and work with sales.'
+    assert match(title, delivery)
+    assert not match(title, delivery + ' Own the revenue target for the region.')
+    assert not match(title, delivery + ' Own pricing quotas for the team.')
+    assert not match(title, delivery + ' Lead service sales.')
+    assert not match(title, delivery + ' Lead selling of services to clients.')
+    for phrase in ('sell', 'sells', 'selling', 'sales of'):
+        assert not match(title, delivery + ' Responsible for ' + phrase + ' professional services')
+    direct = role_matcher(derive(Selections(custom_roles=[title])))
+    assert direct(title, delivery + ' Own a sales quota.')
+
+
 def test_refresh_retains_only_previously_verified_unknowns_until_rechecked(tmp_path):
     original, _ = graph(tmp_path, [job()], verify=lambda _: True).run()
     pending, _ = graph(tmp_path, [job(2)], verify=lambda _: None).run()
     assert len(original) == 1 and [row['id'] for row in pending] == [original[0]['id']]
     assert not graph(tmp_path, [], verify=lambda _: False).run()[0]
+
+
+def test_inconclusive_checks_name_the_resolver_without_admitting_the_job(tmp_path):
+    rows, summary = graph(tmp_path, [job()], verify=lambda _: None).run()
+    assert not rows
+    assert summary['overall']['filter_rejects'] == summary['overall']['unavailable'] == 0
+    assert summary['outcome']['reason_counts'] == {'greenhouse verification temporarily unavailable': 1}

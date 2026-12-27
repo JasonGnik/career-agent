@@ -460,3 +460,16 @@ test('clearing found jobs offers undo and resets the search plan', async ({page}
   await expect(clear).toHaveCount(0);
   await expect(page.getByText(/jobs found/)).toHaveCount(0);
 });
+
+test('a missing role can be added directly from the plan', async ({page}) => {
+  await mockFinder(page, true, false);
+  await page.route('**/api/finder/profile', route => route.fulfill({json:profile}));
+  await page.goto('/finder');
+  await page.getByRole('button', {name:'+ Add role'}).click();
+  const input = page.getByRole('combobox', {name:'Search or add a role'});
+  await input.fill('Data Analyst');
+  await input.press('Enter');
+  await expect(page.locator('.plan-criteria')).toContainText('Data Analyst');
+  await page.reload();
+  await expect(page.locator('.plan-criteria')).toContainText('Data Analyst');
+});

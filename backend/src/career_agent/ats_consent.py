@@ -241,3 +241,24 @@ def policy_read_confirmation(field: FormField) -> str | list[str] | None:
             return 'Yes'
         return affirmative if field.type == 'multi_select' else affirmative[0]
     return None
+
+
+JOB_CHOICE = 'Explicit answer for this job.'
+
+
+def personal_choice(field: FormField) -> bool:
+    """Approval of the rest of a card cannot authorize these controls."""
+    if field.type in ('hidden', 'file', 'unsupported'):
+        return False
+    text = _field_text(field) + ' ' + _plain(field.name + ' ' + field.id)
+    return bool(_CERTIFICATION.search(text) or re.search(
+        r'\b(?:bio ?metric\w*|fac(?:e|ial) (?:scan|recognition|verification)|fingerprints?|voiceprints?|'
+        r'background (?:checks?|investigations?|screening)|criminal (?:record|history) checks?|'
+        r'consumer reports?|drug (?:test|screen)\w*|arbitration|under penalty|'
+        r'legal declaration|(?:i|you) (?:hereby )?(?:declare|attest|certify|affirm)|'
+        r'(?:electronic|digital|applicant) signature|by (?:submitting|signing) (?:this|the) (?:application|form))\b',
+        text))
+
+
+def explicit_choice(answer):
+    return answer.get('source') == 'job_answer' and answer.get('reason') == JOB_CHOICE and bool(answer.get('value'))

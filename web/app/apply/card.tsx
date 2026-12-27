@@ -163,6 +163,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   }
   const showLetter = !card.letter_mode && letterFields.length > 0;
   const saved = Object.fromEntries(Object.entries(card.answers ?? {}).map(([k,a]) => [k,a.value]));
+  const personal = new Set(card.personal_choice_ids);
+  for (const id of personal) saved[id] = null;
   const values = {...saved, ...edits};
   if (letter !== (card.letter ?? '')) {
     for (const f of fields) {
@@ -173,17 +175,18 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   }
   const summary = fieldSummary(fields, values);
   const eligibility = new Set(card.eligibility_handoffs);
-  const missingAnswer = summary.missing.find(f => !eligibility.has(f.id));
+  const personalMissing = summary.missing.find(f => personal.has(f.id));
+  const missingAnswer = personalMissing ?? summary.missing.find(f => !eligibility.has(f.id));
   const reviewIds = new Set(card.review_question_ids);
   for (const field of fields) {
-    if (eligibility.has(field.id)) reviewIds.add(field.id);
+    if (personal.has(field.id) || eligibility.has(field.id)) reviewIds.add(field.id);
     const answer = card.answers?.[field.id];
     if (!field.required && !field.survey && !field.alternative_group && !letterFields.includes(field.id) &&
         field.type !== 'unsupported' && answer?.needs_review && !hasValue(answer.value)) {
       reviewIds.add(field.id);
     }
   }
-  const partial = card.partial_fill_supported && !waiting && summary.filled > 0 && summary.missing.length > 0;
+  const partial = !personalMissing && card.partial_fill_supported && !waiting && summary.filled > 0 && summary.missing.length > 0;
   const outstanding = card.partial_fill_supported ? fieldSummary(fields, saved).missing : [];
   for (const field of outstanding) reviewIds.add(field.id);
   const questions = fields.filter(f => reviewIds.has(f.id));
@@ -193,7 +196,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     if (f.type === 'textarea' || answer?.source === 'review draft') return 1;
     return 2;
   }
-  const flagged = returned ? outstanding : questions.filter(f => card.answers?.[f.id]?.needs_review ||
+  const flagged = returned ? questions.filter(f => outstanding.includes(f) || personal.has(f.id)) :
+    questions.filter(f => personal.has(f.id) || card.answers?.[f.id]?.needs_review ||
     !hasValue(card.answers?.[f.id]?.value) || summary.missing.includes(f)).sort((a,b) => priority(a) - priority(b));
   const needsReview = (f: Field) => summary.missing.includes(f) ||
     flagged.includes(f) && !Object.hasOwn(edits, f.id);
@@ -252,7 +256,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     function key(e:KeyboardEvent) {
       const target = e.target;
       const bounds = article.current?.getBoundingClientRect();
-      if (e.repeat || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || e.isComposing || factBusy ||
+      if (article.current?.closest('[inert]') || e.repeat || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || e.isComposing || factBusy ||
           document.querySelector('dialog[open]') ||
           (target instanceof HTMLElement && target.closest('input,textarea,select,[contenteditable=true]'))) return;
       if (e.key === 'Escape') {
@@ -341,6 +345,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
           {orderedQuestions.map(field => <div className="graphite-question-item" key={field.id} data-review={needsReview(field)}>
             {flagged.includes(field) && <div className="answer-status">
               {!needsReview(field) ? 'Edited' :
+                personal.has(field.id) ? 'Your choice · This application only' :
                 hasValue(values[field.id]) ? 'Review draft' : eligibility.has(field.id) ? 'Eligibility · Needs review' :
                   field.required ? 'Needs an answer' : 'Optional · Blank'}
             </div>}
@@ -350,12 +355,12 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
             {field.description && <QuestionInstructions description={field.description}/>}
             {card.answers?.[field.id]?.source !== 'recording required' && <fieldset className="graphite-answer" disabled={busy}>
               {answerInput(field)}
-              {card.note_draft_ids?.includes(field.id) && <DraftButton finderId={card.finder_id} version={card.version}
+              {!personal.has(field.id) && card.note_draft_ids?.includes(field.id) && <DraftButton finderId={card.finder_id} version={card.version}
                 fieldId={field.id} notes={String(edits[field.id] ?? '')} onBusy={setFactBusy}
                 onChange={text => change(field.id, text)}/>}
             </fieldset>}
-            <AnswerNotes file={field.type === 'file'}
-              answer={card.answers?.[field.id]} changed={Object.hasOwn(edits, field.id)}/>
+            {!personal.has(field.id) && <AnswerNotes file={field.type === 'file'}
+              answer={card.answers?.[field.id]} changed={Object.hasOwn(edits, field.id)}/>}
           </div>)}
         </div> : <div className="graphite-question"><h2>No questions need your answer</h2></div>}
         <aside className="graphite-tools" aria-label="Application actions">
@@ -383,7 +388,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
             {showLetter && <button disabled={busy} onClick={editLetter}>Edit cover letter <kbd>E</kbd></button>}
             {isLetter && <Button disabled={busy} onClick={() => setIsLetter(false)}>Back to questions</Button>}
             {dirty && !waiting && <button disabled={busy} onClick={() => decide('save')}>Save edits</button>}
-            {!waiting && !live && missingAnswer && <button disabled={busy} onClick={() => decide('accept', true)}>Preview with blanks</button>}
+            {!waiting && !live && !personalMissing && missingAnswer && <button disabled={busy} onClick={() => decide('accept', true)}>Preview with blanks</button>}
           </div>
       </section>}
       </div>}

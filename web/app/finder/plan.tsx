@@ -1,3 +1,4 @@
+import { AddChoice } from './criteria-controls';
 import { ClearJobs } from './clear-jobs';
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
@@ -33,11 +34,12 @@ function Criteria({criteria, options}: {criteria: FinderCriteria; options: Finde
   </dl>;
 }
 
-export function SearchPlan({criteria, options, run, view, deck, busy, warning, error, start, edit, searchId, onCleared, cleared}: {
+export function SearchPlan({criteria, options, run, view, deck, busy, warning, error, addTarget, start, edit, searchId, onCleared, cleared}: {
   criteria: FinderCriteria; options: FinderOptions; run: FinderRun | null; view: Progress; deck?: Deck;
-  busy: boolean; warning: string; error: string; start: () => void; edit: () => void;
+  busy: boolean; warning: string; addTarget: (role: string) => void; error: string; start: () => void; edit: () => void;
   searchId: string; onCleared: (count: number) => Promise<void>; cleared: number;
 }) {
+  const missingRole = warning === 'Add a target role to start searching.';
   const weekly = deck?.weekly;
   const daily = weekly && Math.ceil(weekly.limit / 7);
   const saved = run?.outcome?.saved;
@@ -65,7 +67,11 @@ export function SearchPlan({criteria, options, run, view, deck, busy, warning, e
         <small>Search continues in the background.</small></div>
     </> : <>
       <Criteria criteria={criteria} options={options}/>
-      {warning && <p role="alert">{warning}</p>}
+      {warning && <div className="plan-actions"><p role="alert">{warning}</p>
+        {missingRole && <AddChoice noun="role"
+          choices={[...criteria.role_list, ...Object.keys(options.roles), ...Object.values(options.roles).flat()]}
+          selected={[]} onAdd={addTarget}/>}
+      </div>}
       {run && <div className="plan-result">
         {run.status !== 'completed' || !!run.outcome?.failed_feeds ? <p role="alert">{run.message || 'Search stopped. Try again.'}</p> : null}
         {(run.pool_count ?? saved) === 0 && <p>No new matches. Try widening your locations or posting dates.</p>}
@@ -73,9 +79,9 @@ export function SearchPlan({criteria, options, run, view, deck, busy, warning, e
       <div className="plan-actions">
         {(reviewing || preparing) &&
           <Link className="primary-button" href={searchPath('/apply', searchId)}>{reviewing ? 'Review jobs' : 'See applications being prepared'} <ArrowRight size={17}/></Link>}
-        <button className={reviewing || preparing ? undefined : 'primary-button'} disabled={busy || !!warning} onClick={start}>
+        {!missingRole && <button className={reviewing || preparing ? undefined : 'primary-button'} disabled={busy || !!warning} onClick={start}>
           {busy ? 'Starting…' : run ? 'Find new jobs' : 'Find jobs'}
-        </button>
+        </button>}
         <button onClick={edit} disabled={busy}>Change search filters</button>
       </div>
       <ClearJobs searchId={searchId} count={deck?.clearable_count} label="Clear found jobs" disabled={busy} onCleared={onCleared}/>

@@ -1,13 +1,12 @@
 """Interactive local setup; no API requests. Key input is hidden and never logged."""
 import getpass
-import json
+from career_agent.config import provider_settings, save_provider
 import os
 from pathlib import Path
 
 root = Path(os.getenv('CAREER_DATA_DIR', Path(__file__).resolve().parents[1] / '.data'))
 root.mkdir(mode=0o700, parents=True, exist_ok=True)
-path = root / 'provider.json'
-values = json.loads(path.read_text()) if path.exists() else {}
+values = provider_settings(root)
 key = getpass.getpass('Anthropic API key (hidden; blank keeps existing): ').strip()
 if key:
     values['ANTHROPIC_API_KEY'] = key
@@ -18,11 +17,5 @@ for name, prompt in [('CAREER_OPPORTUNITY_MODEL', 'Exact model ID'), ('CAREER_IN
     if value:
         values[name] = value
 values.pop('CAREER_ALLOW_LIVE', None)
-# Atomically replace a private file; never put a key in shell arguments or browser state.
-temporary = root / 'provider.json.tmp'
-fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-os.fchmod(fd, 0o600)
-with os.fdopen(fd, 'w') as f:
-    json.dump(values, f)
-os.replace(temporary, path)
+save_provider(root, values)
 print('Local configuration saved. No API requests sent. Configured providers are available by default.')
