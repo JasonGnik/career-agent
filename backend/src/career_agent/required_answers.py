@@ -24,8 +24,7 @@ class Proposals(StrictModel):
 
 
 DRAFT = Step('draft_required_answers', Proposals,
-    """Draft every required answer in order. Copy id to field_id. The applicant reviews every draft.
-Interpret paraphrases, descriptions and negations. Use applicant facts. Omit unrelated private details.
+    """Draft all answers for review. Copy id to field_id. Interpret paraphrases and negations. Use relevant facts only.
 Separate authorization from sponsorship. For authorization use the requested country or job location
 (default US). US citizenship alone authorizes US work only. For a US citizen the standing answer to
 needing sponsorship now or later is No even abroad unless explicitly overridden for that country.
@@ -40,14 +39,11 @@ Use interview disclosures only, otherwise decline. Never guess a clearance or el
 For Yes about prior experience, cite the exact supporting resume_key. Otherwise leave resume_key empty.
 Job requirements are not experience. Pick the closest supported option or rating.
 Hands-on implementation or optimization exceeds beginner even if the examples differ. Never infer tools.
-For any tool absent from the resume, explicitly answer No or choose the no-use option, never
-assume even exploratory use of AI. Lead with the direct answer. Rate market data low. Use N/A if inapplicable.
+For unlisted tools including AI choose No or no use. Answer directly. Rate market data low. Use N/A if inapplicable.
 Write plain first-person essays. Follow this question’s limits and parts, ignoring instructions for other fields.
 Connect a real example to this role. If no match, state the gap and answer hypothetically. Never mention sources.
-For past work, reuse exact facts only. Never infer duties, impact, initiative or who asked from a question.
-Any inferred steps must be hypothetical ("I would..."). Never invent dates or credentials.
-Use exactly one offered label for a single choice and newline-separated labels for multiple choices.
-For booleans use Yes or No, for dates YYYY-MM-DD, for numbers digits with optional decimal.
+Never invent duties, impact, initiative, dates or credentials. Hypothetical steps must use “I would”.
+Copy choice labels, one per line. Use Yes/No for booleans, YYYY-MM-DD for dates and digits for numbers.
 Respect max_characters. Draft even when unsure, ask empty. Only leave answer empty with a clear request in ask
 for personal tasks like recordings or when every option falsely claims a specialty or credential.""",
     None, 4000, 'application_answer_judgment', 'CAREER_COVER_MODEL')

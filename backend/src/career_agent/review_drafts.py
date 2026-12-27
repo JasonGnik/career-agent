@@ -96,6 +96,10 @@ def review_draft(field, profile, rows, today, category, *, company='') -> Answer
         return None
     question = normalize(field.label).rstrip('?.: ')
     choices = field.type in ('boolean', 'single_select', 'multi_select') and preferences.get('draft_unverified')
+    if choices and question.startswith('do you have a '):
+        key = profile_label(question.removeprefix('do you have a '))
+        if key in ('linkedin_url', 'github_url', 'portfolio_url', 'website') and profile.get(key):
+            return draft(value, 'Matched a saved profile link.') if (value := _choice(field, 'Yes')) else None
     if choices and re.search(r'\b(?:market data|data distribution models)\b', question):
         # Licensing concepts describe the market, not an applicant credential.
         def topic(text):

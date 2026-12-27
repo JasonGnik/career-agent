@@ -193,3 +193,17 @@ def test_mixed_batch_keeps_cited_work_and_asks_for_confirmation():
     answer = card['answers'][work.id]
     assert answer['value'] == 'I built a scheduler and reduced delays for dispatchers.'
     assert answer['needs_review'] and 'initiative' in answer['reason']
+
+
+@pytest.mark.parametrize('label,key', [('GitHub profile', 'github_url'), ('LinkedIn profile', 'linkedin_url'),
+                                       ('portfolio', 'portfolio_url'), ('personal website', 'website')])
+def test_link_presence_requires_the_matching_saved_link(label, key):
+    from datetime import date
+    from career_agent.review_drafts import review_draft
+
+    field = question(f'Do you have a {label}?', 'No', 'Yes')
+    profile = dict(answer_preferences=dict(draft_unverified=True))
+    assert not review_draft(field, profile, [], date.today(), 'other')
+    profile[key] = 'https://example.invalid/profile'
+    answer = review_draft(field, profile, [], date.today(), 'other')
+    assert answer.value == '1' and answer.needs_review
