@@ -70,6 +70,7 @@ class Evidence:
     years: float | None
     key: str
     facts: tuple[str, ...] = ()
+    has_resume: bool = False
 
     @cached_property
     def title_words(self):
@@ -81,14 +82,15 @@ class Evidence:
 
 
 def evidence(store, scope, profile=None):
-    facts = profile_summary(store, scope, interview_examples=True)['facts']
-    values = [str(f['value']) for f in facts]
+    summary = profile_summary(store, scope, interview_examples=True)
+    values = [str(f['value']) for f in summary['facts']]
     if profile:
         values.extend([*profile.skills, *profile.domains])
     facts = tuple(sorted(set(values), key=lambda v: (-len(v), v)))
     text = fact_text('\n'.join(facts))
     years = profile.years.experience if profile and profile.years else None
-    return Evidence(text, years, hashlib.sha256(f'v7:{years}:{facts}'.encode()).hexdigest(), facts)
+    return Evidence(text, years, hashlib.sha256(f'v7:{years}:{facts}'.encode()).hexdigest(), facts,
+                    has_resume=bool(summary['resume_name']))
 
 
 # Each pattern must hold within one fact. A job title alone doesn't imply account ownership.
@@ -291,16 +293,21 @@ def grade(job, candidate, cached=None):
                        required_skills=required, preferred_skills=preferred)
 
 
-def refresh_fit(store, scope, search_id, candidate):
+def refresh_fit(store, scope, search_id, candidate, *, scored_only=False):
+    # Preserve legacy rankings until we have both posting text and a selected résumé.
     with store.db() as db:
         register_posting_hash(db)
         rows = db.execute("""SELECT f.id, posting, assessment, c.payload AS cached FROM finder_jobs f
             LEFT JOIN records c ON c.scope=f.scope AND c.kind='card_extraction' AND c.id=posting_hash(f.posting)
-            WHERE f.scope=? AND search_id=?
-            AND (overall IS NULL OR json_extract(assessment,'$.fit_key') <> ?
+            WHERE f.scope=:scope AND search_id=:search
+            AND (NOT :scored_only OR overall IS NOT NULL)
+            AND (overall IS NULL OR json_extract(assessment,'$.fit_key') <> :key
+                OR (:has_resume AND (assessment IS NULL OR assessment='{}')
+                    AND trim(json_extract(posting,'$.description')) <> '')
                 OR (json_extract(assessment,'$.fit_key') IS NOT NULL
                     AND json_extract(assessment,'$.posting_hash') IS NOT posting_hash(f.posting)))""",
-            (scope, search_id, candidate.key)).fetchall()
+            dict(scope=scope, search=search_id, key=candidate.key, scored_only=scored_only,
+                 has_resume=candidate.has_resume and bool(candidate.facts))).fetchall()
     updates = []
     for row in rows:
         score, details = grade(json.loads(row['posting']), candidate, json.loads(row['cached'] or 'null'))

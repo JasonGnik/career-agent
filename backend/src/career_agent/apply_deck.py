@@ -1866,8 +1866,11 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
 def saved_ids(store, scope, *, include_new=False, run_id=None, as_of=None, search_id=DEFAULT_SEARCH):
     labels = labels_for(store, scope)
     criteria = engine_criteria(saved_settings(store, scope, search_id))
-    profile = ranking_profile(criteria.profile, profile_summary(store, scope)['facts'])
+    summary = profile_summary(store, scope)
+    profile = ranking_profile(criteria.profile, summary['facts'])
     today = as_of or datetime.now(timezone.utc).date()
+    if summary['resume_name']:
+        refresh_fit(store, scope, search_id, evidence(store, scope, profile), scored_only=True)
     with store.db() as db:
         visible = visible_job_ids(db, scope, search_id=search_id)
         rows = db.execute("""SELECT id, posting, overall, status FROM finder_jobs f

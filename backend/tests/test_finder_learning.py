@@ -320,7 +320,8 @@ def test_reason_is_a_personal_reversible_fact(store, tmp_path, phrase):
     assert search(LOCAL_SCOPE) == search("other") == [phrase, "Analyst"]
 
 
-def test_local_fit_backfills_once_and_tracks_selected_resume(store, tmp_path):
+@pytest.mark.parametrize('prior_score', [None, 99])
+def test_local_fit_backfills_once_and_tracks_selected_resume(store, tmp_path, prior_score):
     client = TestClient(create_app(tmp_path))
     description = """We are a world leader in payments.
 What you'll do
@@ -329,7 +330,7 @@ Investigate billing errors with finance.
 Required: SQL and Python
 Preferred: AWS
 We are an equal opportunity employer."""
-    add(store, 1, score=None, description=description)
+    add(store, 1, score=prior_score, description=description)
     add(store, 2, score=None, description=description, scope='other')
     for skill in ('SQL', 'Python'):
         resume = f'Example Candidate\nSkills\n{skill}\n'.encode()
@@ -426,3 +427,16 @@ def test_pay_context_uses_independent_recent_local_employers_and_reports_prior_l
     store.put(LOCAL_SCOPE, 'apply_card', 'finder-1',
               dict(finder_id=1, status='ready', version=2, job=dict(job, salary=pay)))
     assert not deck(store, LOCAL_SCOPE)['cards'][0]['job'].get('pay_estimate')
+
+
+def test_weekly_selection_preserves_unscored_assessment(store, tmp_path):
+    client = TestClient(create_app(tmp_path))
+    resume = b'Example Candidate\nSkills\nSQL'
+    client.post('/profile/import/resume', files={'file': ('resume.txt', resume)}).raise_for_status()
+    add(store, 1, score=None, description='Required: SQL')
+    supplied = json.dumps({'brief': 'Supplied'})
+    with store.db() as db:
+        db.execute('UPDATE finder_jobs SET assessment=? WHERE id=1', (supplied,))
+    saved_ids(store, LOCAL_SCOPE, include_new=True)
+    with store.db() as db:
+        assert db.execute('SELECT assessment FROM finder_jobs WHERE id=1').fetchone()[0] == supplied
