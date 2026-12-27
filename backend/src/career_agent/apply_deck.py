@@ -1440,11 +1440,10 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
         run_id = run_id or ident()
         unavailable = Answer(source='draft unavailable',
                              reason='The saved facts and posting did not support a draft. Enter your own answer.')
+        proposals, citations = {}, []
         try:
             with grounded_run(store, scope, {**job, 'id': card['id']}, answer_snapshot(answers), run_id,
                               result_type='answer_draft', summary='Drafted application answers for review') as call:
-                proposals = {}
-                citations = []
                 if candidate and candidate[2].get('draft_required'):
                     required = [f for f in questions if f.required]
                     if required:
@@ -1472,7 +1471,6 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
             raise
         except Exception as exc:
             store.event(scope, run_id, 'answer_draft_error', {'error_type': type(exc).__name__})
-            proposals, citations = {}, []
             unavailable = Answer(source='draft unavailable', reason=DRAFT_ERROR)
         for index, field in enumerate(form.fields):
             if (field.id in proposals and proposals[field.id].source == 'model draft'

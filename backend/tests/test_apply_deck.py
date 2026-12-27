@@ -3173,15 +3173,20 @@ def test_letter_change_while_waiting_requires_review(store):
         require_dispatch(store, SCOPE, card)
 
 
-def test_required_batch_survives_review_and_preserves_manual_answers(store, monkeypatch):
+@pytest.mark.parametrize('optional_timeout', [False, True])
+def test_required_batch_survives_review_and_preserves_manual_answers(store, monkeypatch, optional_timeout):
     from contextlib import contextmanager
 
     from career_agent import apply_deck as deck_api
+    from career_agent.providers import ProviderTimeout
 
     job = dict(company='Example', title='Engineer', url=URL, description='Improve reports.')
     form = fixture_schema(parse_posting(URL))
     form.fields = [field('What did you build?', 'textarea'), field('Would you move for this role?', 'boolean'),
                    field('Edit'), field('Consent to fingerprint scan?', 'boolean'), field('Transcript', 'file')]
+    optional = field('Describe a project with reporting tools in one sentence.', 'textarea', required=False)
+    if optional_timeout:
+        form.fields.append(optional)
     answers = {f.id: Answer().model_dump() for f in form.fields}
     answers['Edit'] = Answer(value='Keep this.', source='job_answer').model_dump()
     store.put(SCOPE, 'apply_card', 'finder-1', dict(finder_id=1, status='needs_you', version=1,
@@ -3196,12 +3201,18 @@ def test_required_batch_survives_review_and_preserves_manual_answers(store, monk
                 ['1', '2'], ['I built a reporting tool.', 'Yes'], strict=True)])
         yield propose
 
+    def timed_out(*args, **kwargs):
+        raise ProviderTimeout()
+
+    monkeypatch.setattr(deck_api, 'write_materials', timed_out)
     monkeypatch.setattr(deck_api, 'readiness', lambda **kwargs: {'ready': True})
     monkeypatch.setattr(deck_api, 'grounded_run', run)
     assert deck_api.draft_card_answers(store, SCOPE, 1)['drafted'] == 2
     assert not deck_api.draft_card_answers(store, SCOPE, 1)['draftable']
     assert calls == [['What did you build?', 'Would you move for this role?']]
     card = store.get(SCOPE, 'apply_card', 'finder-1')
+    if optional_timeout:
+        assert card['answers'][optional.id]['reason'] == deck_api.DRAFT_ERROR
     candidate = deck_api.review_profile(store, SCOPE)
     form = deck_api.prepared_review_form(card, job, lambda: candidate, dict)
     deck_api.complete_review(form, card, job, candidate, False)
