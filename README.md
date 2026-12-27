@@ -18,7 +18,7 @@ status labels without following instructions or links. Tracker checks connected
 inboxes for recent application receipts. For separate local accounts, follow the [Mac setup guide](docs/mac.md).
 For Supabase accounts, see the [hosted setup guide](docs/deploy.md).
 You can also [move a private profile](docs/portable.md) between installations.
-The developer launch below runs a single workspace without sign-in.
+The developer launch below opens one workspace with a one-time passphrase.
 
 ## Start the workspace
 
@@ -33,8 +33,13 @@ cd ..
 python3 scripts/dev.py
 ```
 
-Open <http://127.0.0.1:3000>. This starts Next.js, FastAPI on port 8000,
-and an independent queue worker, bound locally. Ctrl-C stops the owned processes.
+Choose a new passphrase at the terminal prompt. Open <http://127.0.0.1:3000> and enter it once.
+The passphrase expires after five attempts or ten minutes. The browser uses a session cookie. Restart the stack to authorize a different browser.
+Next.js, FastAPI on port 8000, and the queue worker run locally. Ctrl-C stops all three.
+
+For automation, supply a fresh random 32-byte hex value in `CAREER_LOCAL_KEY` to the launcher
+and pass it to local requests in the `x-career-desktop` header. Keep it out of URLs, logs,
+files, shell history, and requests to other origins. A standalone API without a key denies access.
 
 - **Agents:** select a specialist; inspect its interactive harness diagram,
   scoped semantic/procedural/episodic memory, instructions, tools and configuration.

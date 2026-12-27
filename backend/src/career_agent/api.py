@@ -86,7 +86,7 @@ ROOT = Path(__file__).resolve().parents[3]
 LOCAL_SCOPE = "local-candidate"
 
 
-def create_app(data_dir=None):
+def create_app(data_dir):
     store = Store(Path(data_dir or os.getenv("CAREER_DATA_DIR", ROOT / ".data")))
     @asynccontextmanager
     async def lifespan(app):
@@ -598,4 +598,7 @@ def create_app(data_dir=None):
 
 
 if os.getenv('CAREER_DESKTOP') != '1':
-    app = create_app()
+    from .local_access import protect_local_api
+
+    app = create_app(None)
+    protect_local_api(app)
