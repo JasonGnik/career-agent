@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .config import CLI_SETUP, readiness, settings
-from .providers import BudgetStop, ModelReply, ProviderLimit, ProviderTimeout, forces_tool
+from .providers import BudgetStop, InvalidProviderJSON, ModelReply, ProviderLimit, ProviderTimeout, forces_tool
 from .store import ident
 
 
@@ -181,6 +181,10 @@ class SubscriptionProvider:
                 raise
             except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
                 self.store.event(self.scope, self.run_id, 'request_error', {**meta, 'error_type': type(exc).__name__})
+                if isinstance(exc, BudgetStop):
+                    raise
+                if isinstance(exc, json.JSONDecodeError):
+                    raise InvalidProviderJSON('Model response contained invalid JSON.') from None
                 if isinstance(exc, subprocess.TimeoutExpired):
                     raise ProviderTimeout('Model request timed out.') from None
                 raise RuntimeError(f'{self.model} could not return a valid response. Check CLI setup and plan limits.') from None

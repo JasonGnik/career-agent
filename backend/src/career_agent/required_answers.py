@@ -11,7 +11,7 @@ from .claim_checker import Step, sentence_texts
 from .deck_answers import narrative_question, remembered_choice
 from .intake_claims import normalize_edit, valid_value
 from .models import StrictModel
-from .providers import ProviderTimeout
+from .providers import InvalidProviderJSON, ProviderTimeout
 from .review_drafts import terms
 from .writing_structured import IncompleteStructuredResponse
 
@@ -78,7 +78,7 @@ def draft_required(call, fields, job, profile, evidence, today) -> dict[str, Ans
     for attempt in range(2):
         try:
             proposals = DRAFT.run(call, dict(context, questions=[q for _, q in pending])).answers
-        except (ProviderTimeout, IncompleteStructuredResponse, ValidationError):
+        except (ProviderTimeout, InvalidProviderJSON, IncompleteStructuredResponse, ValidationError):
             if attempt and not answers:
                 raise
             continue

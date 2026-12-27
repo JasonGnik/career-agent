@@ -225,3 +225,23 @@ def test_codex_records_only_app_usage_even_on_failure(config, monkeypatch, tmp_p
     assert usage['output_tokens'] == 20 and usage['reasoning_output_tokens'] == 5
     assert 'private-value' not in json.dumps(events)
     assert store.usage('one') == {'actual': 0, 'held': 0}
+
+
+def test_required_answers_retry_invalid_json_once(config, monkeypatch, tmp_path):
+    from career_agent.ats_schema import FormField
+    from career_agent.claim_checker import metered_calls
+    from career_agent.required_answers import draft_required
+
+    monkeypatch.setenv('CAREER_MODEL_PROVIDER', 'codex')
+    monkeypatch.setattr(codex_provider.shutil, 'which', lambda _: '/fake/codex')
+    monkeypatch.setattr(codex_provider.CodexProvider, 'login', lambda *a, **kw: True)
+    replies = iter(['{"answers":[{"answer":"two\nlines"}]}',
+                    '{"answers":[{"field_id":"1","answer":"I like testing.","ask":""}]}'])
+    monkeypatch.setattr(codex_provider.CodexProvider, 'invoke',
+                        lambda *a: dict(tool='draft_required_answers', content=next(replies)))
+    field = FormField(id='q', name='q', label='Which task do you prefer?', type='textarea',
+                      raw_type='textarea', required=True)
+    store = Store(tmp_path)
+    answers = draft_required(metered_calls(store, 'one', 'run'), [field], {}, {}, {}, datetime.today().date())
+    assert answers['q'].value == 'I like testing.' and answers['q'].needs_review
+    assert sum(e['kind'] == 'usage' for e in store.events('one', 'run')) == 2
