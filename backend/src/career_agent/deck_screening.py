@@ -16,6 +16,8 @@ ZONES = {
     'Mountain': 'CO MT NM UT WY',
     'Pacific': 'CA WA',
 }
+RESIDENCE_IN = (r'(?:do you (?:currently )?(?:live|reside) |'
+                r'are you (?:(?:currently|already) )?(?:(?:located|based) )?)in (?:the )?')
 METRO_STATES = {'San Francisco Bay Area': 'CA'}
 COASTS = {'east': 'ME NH MA RI CT NY NJ DE MD VA NC SC GA FL', 'west': 'CA OR WA'}
 
@@ -52,7 +54,7 @@ def residence_answer(field, q, profile, criteria, job):
     if region := re.fullmatch(r'do you (?:currently )?(?:live|reside) (?:in|on) (?:the )?(?:u\.?s\.? )?'
                               r'(east|west) coast(?: region)?', q):
         return supported(field, ['Yes' if state in COASTS[region[1]].split() else 'No'], reason)
-    if metro := re.fullmatch(r'(?:do you (?:currently )?(?:live|reside)|are you (?:currently )?located) in (?:the )?(.+)', q):
+    if metro := re.fullmatch(RESIDENCE_IN + r'(.+)', q):
         for place, aliases in CITIES.items():
             if metro[1] == normalize(place) or metro[1].removesuffix(' city') in map(normalize, aliases):
                 region_state = place.partition(', ')[2] or METRO_STATES.get(place)
