@@ -12,6 +12,10 @@ class ProviderTimeout(RuntimeError):
     """A model request exceeded its time limit."""
 
 
+class InvalidProviderJSON(RuntimeError):
+    pass
+
+
 class ProviderLimit(Exception):
     def __init__(self, retry_after=None):
         super().__init__('Provider usage limit reached')
