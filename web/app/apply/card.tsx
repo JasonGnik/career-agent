@@ -176,10 +176,19 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
       }
     }
   }
-  const summary = fieldSummary(fields, values);
+  const missing = new Set(card.missing?.flat());
+  const incomplete = fields.filter(f => missing.has(f.id) && hasValue(saved[f.id]) &&
+    (f.type === 'text' || f.type === 'textarea'));
+  const completed = {...values};
+  for (const {id} of incomplete) {
+    if (String(values[id]).trim() === saved[id]) completed[id] = null;
+    saved[id] = null;
+  }
+  const summary = fieldSummary(fields, completed);
   const eligibility = new Set(card.eligibility_handoffs);
   const personalMissing = summary.missing.find(f => personal.has(f.id));
-  const missingAnswer = personalMissing ?? summary.missing.find(f => !eligibility.has(f.id));
+  const detailMissing = summary.missing.find(f => incomplete.includes(f));
+  const missingAnswer = personalMissing ?? detailMissing ?? summary.missing.find(f => !eligibility.has(f.id));
   const reviewIds = new Set([...(card.review_question_ids ?? []), ...personal, ...eligibility]);
   for (const field of fields) {
     const answer = card.answers?.[field.id];
@@ -188,7 +197,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
       reviewIds.add(field.id);
     }
   }
-  const partial = !personalMissing && card.partial_fill_supported && !waiting && summary.filled > 0 && summary.missing.length > 0;
+  const partial = !personalMissing && !detailMissing && card.partial_fill_supported &&
+    !waiting && summary.filled > 0 && summary.missing.length > 0;
   const outstanding = card.partial_fill_supported ? fieldSummary(fields, saved).missing : [];
   for (const field of outstanding) reviewIds.add(field.id);
   const questions = fields.filter(f => reviewIds.has(f.id));

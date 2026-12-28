@@ -423,8 +423,10 @@ def eligibility_handoffs(form, answers):
 
 
 def missing(form, answers):
-    present = {f.id for f in form.fields if answers[f.id]['value']
-               and (f.type != 'date' or valid_value(f, answers[f.id]['value']))}
+    present = {f.id for f in form.fields if (value := answers[f.id]['value'])
+               and (f.type != 'date' or valid_value(f, value))
+               and not (status_dates(f) and normalize(value).rstrip('.,') in
+                        ('united states (citizen)', 'united states (permanent resident)'))}
     return [sorted(g) for g in required_groups(form.fields) if not g & present]
 
 
@@ -1637,10 +1639,13 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                 if fields[key].required:
                     raise ValueError('Choose an answer for this declaration or consent on this application.')
                 answers[key] = Answer(reason='Optional consent left blank.').model_dump()
+        blanks = missing(form, answers)
         if action == 'accept':
+            if not anyway and any(answers[key]['value'] and status_dates(fields[key])
+                                  for group in blanks for key in group):
+                raise ValueError('Add the date you obtained each citizenship or permanent residence status.')
             if (form.ats in PARTIAL_FILL_ATS and not automatic and reviewed_snapshot and reviewed_answers is not None
-                    and (remaining := missing(form, answers))
-                    and all(group in open_groups or edits.keys() & set(group) for group in remaining)
+                    and blanks and all(group in open_groups or edits.keys() & set(group) for group in blanks)
                     and any(answers[f.id]['value'] for f in form.fields if f.type not in ('hidden', 'unsupported'))):
                 live, anyway = False, True
             if live or automatic:
@@ -1655,7 +1660,6 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             else:
                 record_card_edit(db, scope, card, field, value, now())
         approving = action == 'accept' or waiting
-        blanks = missing(form, answers)
         if action == 'accept' and blanks and (live or draft_only or not anyway):
             unresolved = eligibility_handoffs(form, answers)
             if automatic or any(key not in unresolved for group in blanks for key in group):
