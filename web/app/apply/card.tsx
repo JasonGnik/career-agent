@@ -194,7 +194,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const questions = fields.filter(f => reviewIds.has(f.id));
   function priority(f: Field) {
     const answer = card.answers?.[f.id];
-    if (f.required && !hasValue(answer?.value)) return 0;
+    if (f.required && !hasValue(saved[f.id])) return 0;
     if (f.type === 'textarea' || answer?.source === 'review draft') return 1;
     return 2;
   }
