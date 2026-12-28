@@ -35,7 +35,7 @@ export function AnswerInput({field, value, change, upload, filename}: {
   const choicesId = useId();
   const id = 'question-' + field.id;
   const required = field.required && !field.alternative_group ? true : undefined;
-  if (field.type === 'file') return <><input id={id} aria-label={field.label || field.id} aria-required={required} type="file" accept="application/pdf" onChange={e => {
+  if (field.type === 'file') return <><input id={id} aria-label={field.label || field.id} aria-required={required} type="file" accept={field.upload_accept || 'application/pdf'} onChange={e => {
     if (e.target.files?.[0]) upload?.(e.target.files[0]);
   }}/>{filename && <small>{filename}</small>}</>;
   if (field.raw_type === 'prompt') return <><input id={id} aria-label={field.label} aria-required={required} list={choicesId}
@@ -145,7 +145,9 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     if (value === 'writing_sample') return 'Writing sample · PDF generated on approval';
     if (value === 'resume' && card.resume_source_name) return card.resume_source_name;
     if (value === 'cover_letter') return 'Cover letter';
-    return card.attachments?.[value];
+    const name = card.attachments?.[value];
+    if (field.upload_accept && name) return 'Saved recording · ' + name.split('.').pop()?.toUpperCase();
+    return name;
   }
   function savedValue(field: Field, value = values[field.id]) {
     if (letterFields.includes(field.id) && card.letter_mode) {
@@ -367,7 +369,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
             {field.description && <QuestionInstructions description={field.description}/>}
             {field.required && personal.has(field.id) && needsReview(field) && hasValue(card.answers?.[field.id]?.value) &&
               <p className="graphite-detail personal-draft">Suggested answer · {savedValue(field, card.answers?.[field.id]?.value)}</p>}
-            {card.answers?.[field.id]?.source !== 'recording required' && <fieldset className="graphite-answer" disabled={busy}>
+            {(field.upload_accept || card.answers?.[field.id]?.source !== 'recording required') && <fieldset className="graphite-answer" disabled={busy}>
               {answerInput(field)}
               {!personal.has(field.id) && card.note_draft_ids?.includes(field.id) && <DraftButton finderId={card.finder_id} version={card.version}
                 fieldId={field.id} notes={String(edits[field.id] ?? '')} onBusy={setFactBusy}
