@@ -4,9 +4,11 @@ from .receipts import save_receipt
 from .ats_consent import JOB_CHOICE, explicit_choice, personal_choice
 from .file_io import atomic_write, lock_exclusive, private_fd
 import hashlib
+import io
 import json
 import os
 import re
+import wave
 from time import sleep
 from urllib.parse import urlsplit
 from collections import Counter
@@ -653,10 +655,28 @@ def apply_answer_rules(form, job, answers, candidate, applied):
             answers[field.id] = proposal.model_dump()
 
 
-def draft_attachment(field, card, candidate):
+def attachment_formats(ats, label):
+    label = normalize(label)
+    if re.search(r'\b(?:r[eé]sum[eé]|cv|transcript|cover letter)\b', label):
+        return ['pdf']
+    formats = []
+    if re.search(r'\b(?:voice|audio)(?: or video)? recording\b', label):
+        formats.append('wav')
+    if re.search(r'\bvideo\b', label):
+        formats.append('mp4')
+    if not formats:
+        return ['pdf']
+    return formats if ats == 'ashby' else []
+
+
+def draft_attachment(field, card, candidate, ats):
     label = normalize(field.label)
-    if re.search(r'\b(video|voice recording|audio recording)\b', label):
-        answer = Answer(source='recording required', reason='Attach your recording on the employer form.')
+    formats = attachment_formats(ats, label)
+    if formats != ['pdf']:
+        options = ' or '.join(ext.upper() for ext in formats)
+        reason = (f'Attach your recording as {options}. Maximum size is 5 MB.' if formats
+                  else 'Attach your recording on the employer form.')
+        answer = Answer(source='recording required', reason=reason)
     elif writable_letter(field) and card.get('letter'):
         answer = Answer(value='cover_letter', source='review draft', reason='Review your cover letter for this upload.')
         if field.id not in card.setdefault('letter_field_ids', []):
@@ -725,7 +745,7 @@ def complete_review(form, card, job, candidate, applied, *, drafting=False):
         if answer.get('value') or source in ('job_answer', 'letter preference') or outside_applicant_section(field):
             continue
         if field.file_upload or field.type == 'file':
-            draft_attachment(field, card, candidate)
+            draft_attachment(field, card, candidate, form.ats)
             if field.alternative_group and answers[field.id]['value']:
                 filled.add(field.alternative_group)
             continue
@@ -1139,13 +1159,52 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
         hashes=hashes, citations=citations, missing=blanks, **prepared)
 
 
-def attachment(store, job_id, field_id, content):
-    if not content.startswith(b'%PDF-') or len(content) > 5_000_000:
-        raise ValueError('Choose a PDF of at most 5 MB.')
+def _mp4_boxes(data, name, *children):
+    while data:
+        size = int.from_bytes(data[:4], 'big')
+        if not 8 <= size <= len(data):
+            return
+        if data[4:8] == name:
+            if children:
+                yield from _mp4_boxes(data[8:size], *children)
+            else:
+                yield data[8:size]
+        data = data[size:]
+
+
+def _video_mp4(data):
+    if (data[4:8] != b'ftyp' or int.from_bytes(data[:4], 'big') < 16
+            or not re.fullmatch(rb'iso[m2-9]|mp4[12]|M4V |avc1', data[8:12])):
+        return False
+    view = memoryview(data)
+    handlers = _mp4_boxes(view, b'moov', b'trak', b'mdia', b'hdlr')
+    return any(_mp4_boxes(view, b'mdat')) and any(h[8:12] == b'vide' for h in handlers)
+
+
+def _wav(data):
+    try:
+        with wave.open(io.BytesIO(data)) as recording:
+            frames = recording.getnframes()
+            size = frames * recording.getnchannels() * recording.getsampwidth()
+            return (recording.getframerate() > 0 and 0 < size <= len(data)
+                    and len(recording.readframes(frames)) == size)
+    except (wave.Error, EOFError, RuntimeError):
+        return False
+
+
+def attachment(store, job_id, field_id, content, *, formats=('pdf',)):
+    if not formats:
+        raise ValueError('Attach your recording on the employer form.')
+    validators = {'pdf': lambda raw: raw.startswith(b'%PDF-'), 'wav': _wav, 'mp4': _video_mp4}
+    if len(content) > 5_000_000:
+        raise ValueError('Choose a file of at most 5 MB.')
+    extension = next((ext for ext in formats if validators[ext](content)), None)
+    if not extension:
+        raise ValueError('Choose a file in ' + ' or '.join(ext.upper() for ext in formats) + ' format.')
     digest = hashlib.sha256(content).hexdigest()
     folder = private_apply_path(store, 'apply-uploads', app_id(job_id), hashlib.sha256(field_id.encode()).hexdigest())
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / (digest + '.pdf')
+    path = folder / (digest + '.' + extension)
     temp = folder / ident()
     temp.write_bytes(content)
     temp.replace(path)
@@ -1254,7 +1313,11 @@ def prepared_review_form(card, job, candidate, memories, *, drafting=None):
     ai = bool(evidence.get('sheet') and not card.get('offline') and not job.get('posting_flag'))
     for field in form.fields:
         answer = card['answers'][field.id]
-        if answer.get('value') and obsolete_proposal(field, answer['source'], job['company']):
+        if field.file_upload and answer.get('value') and answer['value'].startswith('upload-'):
+            path = Path(card['files'].get(answer['value'], ''))
+            if path.suffix[1:] not in attachment_formats(form.ats, field.label):
+                card['answers'][field.id] = Answer().model_dump()
+        elif answer.get('value') and obsolete_proposal(field, answer['source'], job['company']):
             card['answers'][field.id] = Answer().model_dump()
         elif answer.get('source') == 'model draft' and answer.get('needs_review') and answer.get('value'):
             issue = narrative_issue(field.label, answer['value'], [r.get('quote', '') for r in answer.get('evidence', [])])
@@ -1601,10 +1664,12 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                 value = normalize_edit(f, value)
             if value and f.file_upload:
                 if not re.fullmatch('[0-9a-f]{64}', value):
-                    raise ValueError('Choose a local PDF for this field.')
-                path = private_apply_path(store, 'apply-uploads', app_id(job_id),
-                                          hashlib.sha256(key.encode()).hexdigest(), value + '.pdf')
-                if not path.is_file():
+                    raise ValueError('Choose a local file for this field.')
+                paths = (private_apply_path(store, 'apply-uploads', app_id(job_id),
+                                            hashlib.sha256(key.encode()).hexdigest(), value + '.' + ext)
+                         for ext in attachment_formats(form.ats, f.label))
+                path = next((p for p in paths if p.is_file()), None)
+                if path is None:
                     raise ValueError('Selected upload is unavailable.')
                 role = 'upload-' + value
                 if form.ats == 'greenhouse' and f.name == 'resume' and f.id == 'resume':
@@ -2071,7 +2136,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
     def shared_inputs():
         profile = candidate()
         supplied = profile[1].model_dump(exclude_unset=True) if profile else None
-        return digest('review-ai-facts-v7', ANSWER_DRAFT_VERSION, date.today(), profile, supplied, memories(),
+        return digest('review-ai-facts-v7', 'recording-formats', ANSWER_DRAFT_VERSION, date.today(), profile, supplied, memories(),
                       template(), policy.revision, criteria.locations, drafting, submit_enabled())
 
     with store.db() as db:
@@ -2136,6 +2201,11 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
                     answers[field.id] = Answer(source='draft unavailable', reason=(
                         'Answer drafting is off: the model is not configured. Enter your own answer.')).model_dump()
             complete_review(form, card, job, candidate(), applied)
+            for field in form_to_review['fields']:
+                if field['type'] == 'file':
+                    formats = attachment_formats(form.ats, field['label'])
+                    if formats and formats != ['pdf']:
+                        field['upload_accept'] = ','.join('.' + ext for ext in formats)
             card['personal_choice_ids'] = [f.id for f in form.fields
                                            if personal_choice(f) and not explicit_choice(answers[f.id])]
             card['missing'] = missing(form, answers)

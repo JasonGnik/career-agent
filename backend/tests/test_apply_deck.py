@@ -2796,6 +2796,50 @@ def test_review_shows_the_imported_resume_name(store):
     assert card['attachments']['resume'] == Path(load_profile(store, SCOPE)[1]['resume']).name
 
 
+def test_recording_upload_is_limited_to_the_requested_media_and_survives_save(store):
+    import io
+    import wave
+
+    url = 'https://jobs.ashbyhq.com/example/00000000-0000-0000-0000-000000000001/application'
+    with store.db() as db:
+        db.execute("UPDATE finder_jobs SET posting=json_set(posting,'$.url',?) WHERE id=1", (url,))
+
+    def schema(posting):
+        return fixture_schema(posting).model_copy(update={'ats': 'ashby', 'fields': [
+            field('Voice recording', 'file', file_upload=True),
+            field('Video introduction', 'file', file_upload=True, required=False),
+            field('Resume', 'file', file_upload=True, required=False),
+        ]})
+
+    enqueue_prep(store, SCOPE, 1)
+    execute_deck(store, store.claim(), reader=schema)
+    client = TestClient(create_app(store.app_path.parent))
+    view = client.get('/apply-deck/1/detail').raise_for_status().json()
+    assert [f.get('upload_accept') for f in view['form']['fields']] == ['.wav', '.mp4', None]
+    raw = io.BytesIO()
+    with wave.open(raw, 'wb') as audio:
+        audio.setparams((1, 2, 8000, 0, 'NONE', ''))
+        audio.writeframes(bytes(1600))
+
+    def upload(label, data):
+        return client.post('/apply-deck/1/attachment', params={'field': label}, files={'file': ('clip.wav', data)})
+
+    clip = raw.getvalue()
+    assert upload('Resume', clip).status_code == upload('Video introduction', clip).status_code == 422
+    assert upload('Voice recording', clip[:48]).status_code == 422
+    assert upload('Voice recording', clip[:12] + b'JUNK' + b'\xff' * 4).status_code == 422
+    assert upload('Video introduction', b'\x00\x00\x00\x18ftypisom').status_code == 422
+    assert upload('Voice recording', b'%PDF-wrong').status_code == 422
+    token = upload('Voice recording', clip).raise_for_status().json()['token']
+    saved = decide(store, SCOPE, 1, action='save', version=view['version'], edits={'Voice recording': token})
+    card = decide(store, SCOPE, 1, action='accept', version=saved['version'])
+    role = card['answers']['Voice recording']['value']
+    path = Path(card['files'][role])
+    assert card['status'] == 'filling' and not card['missing']
+    assert path.suffix == '.wav' and path.read_bytes() == clip
+    assert card['hashes'][role] == hashlib.sha256(clip).hexdigest()
+
+
 def test_review_resume_upload_keeps_greenhouse_slot_and_hash(store):
     client = TestClient(create_app(store.app_path.parent))
     enqueue_prep(store, SCOPE, 1, offline=True)

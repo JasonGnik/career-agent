@@ -9,7 +9,8 @@ from fastapi.responses import FileResponse
 from pydantic import Field
 
 from .finder.pool import active_ids
-from .apply_deck import (KIND, answer_handoff, app_id, attachment, decide, undo_skip, enqueue_prep, queue_found_jobs)
+from .apply_deck import (KIND, answer_handoff, app_id, attachment, attachment_formats, decide, undo_skip,
+                         enqueue_prep, queue_found_jobs)
 from .review_capacity import save_weekly_target
 from .finder.queue import refill
 from .finder.card_extract import enrich_card
@@ -344,11 +345,15 @@ def deck_router(store, scope, views):
     @router.post('/{job_id}/attachment')
     def upload(job_id: int, field: str, file: UploadFile = File()):
         card = store.get(scope, KIND, app_id(job_id))
-        if not card or card['status'] not in ('ready','needs_you','awaiting_answer') or not any(
-                f['id'] == field and f['type'] == 'file' for f in card['form']['fields']):
+        if not card or card['status'] not in ('ready','needs_you','awaiting_answer'):
+            raise HTTPException(409, 'File field unavailable.')
+        form = card['form']
+        target = next((f for f in form['fields'] if f['id'] == field and f['type'] == 'file'), None)
+        if not target:
             raise HTTPException(409, 'File field unavailable.')
         try:
-            return {'token': attachment(store, job_id, field, file.file.read(5_000_001))}
+            formats = attachment_formats(form['ats'], target['label'])
+            return {'token': attachment(store, job_id, field, file.file.read(5_000_001), formats=formats)}
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 
