@@ -1,3 +1,6 @@
+from contextlib import nullcontext
+from unittest.mock import Mock
+
 import pytest
 
 from career_agent import deck_browser, generic_application
@@ -87,6 +90,51 @@ def test_tracking_parameters_follow_the_form_but_do_not_identify_a_new_job(emplo
     assert submission_identity(form.source_url) == submission_identity(url)
     assert submission_identity(form.source_url) != submission_identity(url.replace('acme', 'other'))
     assert submission_identity(form.source_url) != submission_identity(url.replace('A12', 'A13'))
+
+
+@pytest.fixture
+def workable_short(monkeypatch):
+    page = Mock(short='https://apply.workable.com/j/A12', target='https://apply.workable.com/acme-co/j/A12/')
+    page.frames = [page]
+    page.title.return_value = 'Example role'
+
+    def visit(url, **kwargs):
+        page.url = page.target if url == page.short else url
+        return Mock(status=200)
+
+    page.goto.side_effect = visit
+    field = dict(id='email', name='email', label='Email', type='email', raw_type='email', required=True)
+    monkeypatch.setattr(generic_application, 'extract_fields', lambda frame: [field])
+    return page
+
+
+def test_workable_short_link_binds_the_reviewed_employer(workable_short, monkeypatch):
+    page = workable_short
+    posting = parse_deck_posting(page.short)
+    _, form = generic_application.locate(page, posting)
+    assert form.apply_url == page.short and form.job_id == posting.job_id
+    assert form.source_url == 'https://apply.workable.com/acme-co/j/A12/apply/'
+
+    page.target = 'https://apply.workable.com/another/j/A12/'
+    monkeypatch.setattr(generic_application, 'guarded_page', lambda: nullcontext(page))
+    with pytest.raises(ValueError):
+        generic_application.survey_application(posting, {}, {}, {}, expected_source=form.source_url)
+    with pytest.raises(ValueError):
+        generic_application.prove(page, form, None, {}, {}, {})
+    assert [call.args[0] for call in page.goto.call_args_list] == [page.short, form.source_url, page.short, page.short]
+
+
+@pytest.mark.parametrize('target', [
+    'https://apply.workable.com/acme-co/j/A13/',
+    'https://apply.workable.com/acme-co/j/A12/?job=13',
+    'https://apply.workable.com/%2e%2e/j/A12/',
+    'https://other.workable.com/acme-co/j/A12/',
+])
+def test_workable_short_link_refuses_ambiguous_redirects(workable_short, target):
+    workable_short.target = target
+    with pytest.raises(ValueError):
+        generic_application.locate(workable_short, parse_deck_posting(workable_short.short))
+    assert workable_short.goto.call_count == 1
 
 
 def test_other_employer_in_same_host_frame_is_not_the_posting(employer):

@@ -8,7 +8,7 @@ from urllib.parse import unquote, urlsplit
 
 from playwright.sync_api import Error, sync_playwright
 
-from .ats_schema import (ASHBY, GREENHOUSE, LEVER, ApplicationForm, Posting,
+from .ats_schema import (ASHBY, BOARD, GREENHOUSE, LEVER, ApplicationForm, Posting,
                          parse_deck_posting as known_posting)
 from .challenge import DESKTOP_WAIT_MS, desktop_browser, minimize, show_challenge
 from .employer_network import employer_proxy
@@ -72,19 +72,31 @@ def application_link(page, posting):
         return targets.pop()
 
 
-def locate(page, posting):
+def _open_posting(page, url):
+    response = page.goto(url, wait_until='domcontentloaded', timeout=20000)
+    if response and response.status in (403, 429):
+        raise ValueError('The employer blocked the browser request. Open the job posting to continue.')
+    if not response or response.status >= 400:
+        raise ValueError('The employer did not open this posting. Open the job posting to check availability.')
+
+
+def locate(page, posting, *, expected_source=None):
     url = posting.apply_url
+    short = re.fullmatch(r'https://apply\.workable\.com/(j/[A-Za-z0-9]+)/?', url)
+    if short:
+        _open_posting(page, url)
+        url = page.url
+        if not re.fullmatch(rf'https://apply\.workable\.com/{BOARD}/{short[1]}/?', url):
+            raise ValueError('The employer redirected to another page. Check the posting before continuing.')
     link = urlsplit(url)
     role = role_path(posting.ats, link.path)
     if role and link.path.strip('/') == role:
         suffix = '/apply/' if posting.ats == 'workable' else '/apply'
         url = link._replace(path='/' + role + suffix).geturl()
+    if short and expected_source is not None and url != expected_source:
+        raise ValueError('The saved posting address changed. Prepare this card again.')
     for hop in range(2):
-        response = page.goto(url, wait_until='domcontentloaded', timeout=20000)
-        if response and response.status in (403, 429):
-            raise ValueError('The employer blocked the browser request. Open the job posting to continue.')
-        if not response or response.status >= 400:
-            raise ValueError('The employer did not open this posting. Open the job posting to check availability.')
+        _open_posting(page, url)
         until = monotonic() + 5
         while True:
             if page.url.split('#')[0] != url.split('#')[0]:
@@ -99,7 +111,7 @@ def locate(page, posting):
                 frame, fields = matches[0]
                 page.wait_for_timeout(350)
                 if fields == extract_fields(frame) and frame.url.startswith('https://' + posting.host + '/'):
-                    if (page.url.split('#')[0] != url.split('#')[0] or
+                    if (page.url.split('#')[0] != url.split('#')[0] or (short and frame.url != url) or
                             (role and role_path(posting.ats, urlsplit(frame.url).path) != role)):
                         raise ValueError('The form does not match this posting. Open the posting to check the role.')
                     return frame, ApplicationForm(ats=posting.ats, board=posting.board, job_id=posting.job_id,
@@ -160,12 +172,12 @@ def _offline(page):
     page.context.set_offline(True)
 
 
-def survey_application(posting, profile, files, job, rows=(), *, model=None, interview=None):
+def survey_application(posting, profile, files, job, rows=(), *, model=None, interview=None, expected_source=None):
     """Walk every reachable page and return the questions the review card must show."""
     from .generic_walk import walk
 
     with guarded_page() as page:
-        locate(page, posting)
+        locate(page, posting, expected_source=expected_source)
         _offline(page)
         result = walk(page, posting, profile, files, job, rows, collect=True,
                       model=model, interview=interview)
@@ -212,7 +224,7 @@ def prove(page, form, draft, files, hashes, result):
     posting = parse_deck_posting(form.apply_url)
     if not posting or posting.ats != form.ats:
         raise ValueError('The saved posting address changed. Prepare this card again.')
-    locate(page, posting)
+    locate(page, posting, expected_source=form.source_url)
     _offline(page)
     walked = walk(page, posting, {}, files, {}, approved=draft.answers, expected=form.fields)
     result['readback'] = _readback(form, draft, walked, hashes)
