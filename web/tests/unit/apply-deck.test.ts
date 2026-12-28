@@ -149,3 +149,21 @@ test('a proposed salary counts as a review draft', () => {
   assert.match(html, /Needs review · 1/);
 
 });
+
+test('a required partial draft asks for the missing detail before filling', () => {
+  const html = renderToStaticMarkup(createElement(ApplyCard, {
+    live:false, recruiterControls:() => createElement('div'), saveDecision:async () => {}, refresh:async () => {},
+    card:{finder_id:1, version:1, status:'needs_you', reason:'', partial_fill_supported:true, missing:[['status']],
+      job:{title:'Analyst', company:'Example', location:'Chicago', url:'https://example.org/job'},
+      form:{fields:[
+        {id:'name', label:'Name', type:'text', required:true, options:[]},
+        {id:'status', label:'Country and date of citizenship', type:'textarea', required:true, options:[]},
+      ]},
+      answers:{
+        name:{value:'Example', source:'profile.interview', reason:'', needs_review:false},
+        status:{value:'United States (citizen)', source:'review draft', reason:'Add the date.', needs_review:true},
+      }},
+  }));
+  assert.match(html, /Country and date of citizenship/);
+  assert.doesNotMatch(html, /Fill only/);
+});

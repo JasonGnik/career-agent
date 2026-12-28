@@ -88,3 +88,23 @@ def test_a_handoff_cannot_hide_a_failed_readback(store, status):
     result = execute_deck(store, store.claim(), filler=fill)
     assert result['status'] == 'needs_manual'
     assert result['reason'] == 'Readback failed.'
+
+
+@pytest.mark.parametrize('status', ['citizen', 'permanent resident'])
+def test_missing_status_date_requires_an_edit_before_approval(store, status):
+    question = field('List each country where you hold citizenship or permanent residence '
+                     'and the date you acquired that status.', 'textarea')
+    value = f'United States ({status})'
+    card = prepare(store, 'https://jobs.lever.co/demo/id', question, answers={
+        question.id: Answer(value=value, source='job_answer')})
+    assert card['status'] == 'needs_you'
+    assert card['missing'] == [[question.id]]
+    assert card['answers'][question.id]['value'] == value
+    for edits in ({}, {question.id: value}):
+        with pytest.raises(ValueError):
+            decide(store, SCOPE, 1, action='accept', edits=edits, **review(card))
+    assert not store.claim()
+    dated = value + ', June 2020'
+    accepted = decide(store, SCOPE, 1, action='accept', edits={question.id: dated}, **review(card))
+    assert accepted['status'] == 'filling' and not accepted['missing']
+    assert accepted['answers'][question.id]['value'] == dated
