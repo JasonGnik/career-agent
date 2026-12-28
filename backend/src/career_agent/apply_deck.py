@@ -47,7 +47,7 @@ from .config import answer_provider, readiness, settings
 from .pick_order import review_ids
 from .providers import ProviderLimit
 from .deck_answers import (PROJECT_OUTCOME_QUESTION, adjacent_follow_up, answer_memory, deck_evidence, draft_answers, eligibility_country,
-                           load_profile, model_question, motivation_question, narrative_question, posting_salary,
+                           load_profile, model_question, monthly_salary, motivation_question, narrative_question, posting_salary,
                            project_outcome_parent, record_card_edit, refresh_profile_answers, remember_answer,
                            resolve_follow_ups, resolve_selected_sponsorship,
                            review_question_ids, screening_key, selected_sponsorship_country, selected_sponsorship_fields,
@@ -625,6 +625,10 @@ def apply_answer_rules(form, job, answers, candidate, applied):
         if cfg and not cfg.confirm_policy_reading and policy_read_confirmation(field):
             continue
         if rule.setting and preferences.get(rule.setting) is False:
+            continue
+        if (kind == 'salary' and source in ('', 'draft unavailable', 'required draft', 'review draft', 'salary proposal')
+                and (proposal := monthly_salary(field, profile.get('salary_expectation')))):
+            answers[field.id] = proposal.model_dump()
             continue
         if automatic_salary(answer) and answer['value'] and preferences.get('accept_compensation'):
             answers[field.id] = dict(answer, source='standing rule', needs_review=False)
@@ -2156,7 +2160,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
             reconcile_employer(card)
         applied = bool(company_tags(history, card['job']['company'], job_id))
         if card['status'] in ('ready', 'needs_you', 'awaiting_answer') or (card['status'] == 'needs_manual' and eligible):
-            fingerprint = digest('applicant-prompts-v22-personal', shared_inputs(), card, applied, eligible, assessments.get(job_id))
+            fingerprint = digest('applicant-prompts-v22-personal-pay', shared_inputs(), card, applied, eligible, assessments.get(job_id))
             if job_id in cached and cached[job_id]['fingerprint'] == fingerprint:
                 cards[index] = json.loads(cached[job_id]['payload'])
                 continue
