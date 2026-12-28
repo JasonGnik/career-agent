@@ -1580,6 +1580,33 @@ def market_salary(job):
     return round(base / 1000) * 1000, 'EUR' if german else 'USD'
 
 
+def monthly_salary(field, annual):
+    if not annual or field.survey or field.type not in ('text', 'textarea', 'number'):
+        return
+    question, count = re.subn(r'\bmonthly | per month\b', '', normalize(field.label).rstrip('?.: '))
+    if count != 1:
+        return
+    match = re.fullmatch(
+        r'(?:(?:what (?:is|are)|please (?:provide|enter|specify)) )?(?:your )?'
+        r'(?:(?:desired|expected) (?:base )?salary|(?:base )?(?:salary|compensation) expectations?)'
+        r'(?:\?? (?:in )?\(?([a-z]{3})(?: dollars)?\)?)?', question)
+    currency = annual['currency']
+    hints = {question_context(field), normalize(field.placeholder)} - {'', 'type your response'}
+    whole = {'whole numbers only', 'digits only'}
+    if not match or (match[1] and match[1].upper() != currency) or hints - whole - {currency.lower()}:
+        return
+    specified = match[1] or currency.lower() in hints
+    monthly = annual['amount'] / 12
+    if field.type == 'number' or hints & whole:
+        if not specified:
+            return
+        value = str(round(monthly))
+    else:
+        value = f'{monthly:.2f}'.rstrip('0').rstrip('.')
+    return Answer(value=value if specified else f'{value} {currency}', source='salary proposal',
+                  reason=f"Divided your annual expectation of {annual['amount']:,} {currency} by 12. Check the monthly amount.")
+
+
 def salary_answer(f, q, job, cfg, *, approved=False):
     blank = Answer(reason=(cfg.fallback_salary_text if cfg else '') or 'Confirm a salary expectation for this question.')
     context = ' '.join((q, question_context(f), normalize(f.placeholder)))

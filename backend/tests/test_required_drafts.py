@@ -265,3 +265,31 @@ def test_ai_experience_default_only_answers_past_or_current_use():
     work = dict(key='experience.1.bullet.1', value='Built services in Python.')
     for prompt in ('How would you use AI tools in this job?', 'Which teams use AI tools at work?'):
         assert not review(question(prompt, 'Not yet', 'Sometimes'), rows=[work])[0]
+
+
+@pytest.mark.parametrize('label, hint, source, prior, expected', [
+    ('What is your monthly salary expectation? (USD Dollars)', '', '', None, '6666.67'),
+    ('Monthly salary expectations', 'USD', 'required draft', '80000', '6666.67'),
+    ('Expected salary per month in USD', 'Digits only', '', None, '6667'),
+    ('Expected monthly salary in CAD', '', '', None, None),
+    ('Current monthly salary in USD', '', '', None, None),
+    ('Desired monthly salary in USD', 'Enter in EUR', '', None, None),
+    ('Monthly salary expectation (USD)', '', 'job_answer', '7000', '7000'),
+    ('Monthly salary expectation (USD)', '', 'standard answer', '7200', '7200'),
+])
+def test_monthly_quote_uses_annual_expectation_and_preserves_edits(label, hint, source, prior, expected):
+    from career_agent.apply_deck import draft_questions
+
+    field = question(label, kind='text').model_copy(update={'description': hint})
+    form = ApplicationForm(ats='lever', board='sample', job_id='1', title='Analyst',
+                           apply_url='', source_url='', fields=[field])
+    profile = dict(answer_preferences={}, salary_expectation=dict(amount=80000, currency='USD'))
+    candidate = profile, ApplyProfile(), dict(draft_required=True, disclosures={}, rule_rows=[])
+    card = dict(job=dict(company='Example'), answers={'q': Answer(value=prior, source=source).model_dump()})
+    if expected:
+        assert not draft_questions(form, card, candidate)
+    complete_review(form, card, card['job'], candidate, False)
+    answer = card['answers']['q']
+    assert answer['value'] == expected
+    if expected != prior:
+        assert answer['needs_review']
