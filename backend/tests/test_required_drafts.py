@@ -57,6 +57,8 @@ def test_unmatched_skill_requires_opt_in_and_never_overrides_related_evidence():
     (question('List any aliases you have used or indicate N/A.', kind='text'), 'N/A'),
     (question('Certification and Consent:', 'Yes, I acknowledge and consent to the statements below.'),
      'Yes, I acknowledge and consent to the statements below.'),
+    (question('Agreement', 'I have read and acknowledge the terms.', kind='multi_select'),
+     ['I have read and acknowledge the terms.']),
     (question('Do you now or will you in the future require immigration sponsorship to work at Example?', 'Yes', 'No'),
      'No'),
 ])

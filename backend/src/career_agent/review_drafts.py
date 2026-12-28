@@ -201,9 +201,9 @@ def required_draft(field, profile, evidence) -> Answer | None:
             return draft(value, reason)
 
     if len(field.options) == 1:
-        if (profile.get('answer_preferences', {}).get('agree_acknowledgements', True)
-                and re.search(r'\b(?:acknowledge|agree|consent|certify|confirm)\b', normalize(field.options[0].label))):
-            return draft(field.options[0].value, 'This is the only choice. Read the terms before you agree.')
+        if profile.get('answer_preferences', {}).get('agree_acknowledgements', True):
+            return pick(r'.*\b(?:acknowledge|agree|consent|certify|confirm)\b.*',
+                        'This is the only choice. Read the terms before you agree.')
         return None
     ai_use = re.search(r'\b(?:(?:how (?:(?:often|frequently|extensively) )?(?:(?:do|have) )?|the way )'
                        r'you (?:currently )?(?:used?|rely on)|experience (?:using|with)) ai\b', question)
