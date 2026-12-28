@@ -15,7 +15,7 @@ from .ats_schema import ApplicationForm, FormField, coverage
 from .confirmed_memory import RESIDENCE_COMPONENTS, question_family, confirmed_question, family_matches, residence_key
 from .form_questions import PREFIX, field_key, follows_country
 from .profile_import import STATE_ABBREVIATIONS, is_linkedin_profile
-from .profile_projection import application_evidence, application_value, country_name, usable
+from .profile_projection import CONTACT_FIELDS, application_evidence, application_value, country_name, usable
 from .writing import check_numbers
 
 
@@ -112,7 +112,7 @@ LABELS = {
 
 def profile_label(question):
     q = re.sub(r' \((?:optional|if applicable|if different|indicate n/a if you don.t have one)\)$', '', question)
-    q = re.sub(r'^(?:(?:please )?(?:add|insert|provide|enter) |what is |links? to )?(?:your )?(?=(?:linked ?in|github)\b)', '', q).rstrip('.')
+    q = re.sub(r'^(?:(?:please )?(?:add|insert|provide|enter|share) |what is |links? to )?(?:your )?(?=(?:linked ?in|github)\b)', '', q).rstrip('.')
     if re.fullmatch(r'please select your current state of residence(?:\. select .+)?', q):
         return 'state'
     if q in ('preferred first name', 'preferred name', 'preferred name or nickname'):
@@ -388,7 +388,8 @@ def _salary(question: str, field: FormField, profile: dict) -> tuple[str, str] |
 
 _OTHER_PERSON = re.compile(
     r"\b(?:references?|manager|supervisor|emergency contact|referrer|spouse|dependents?|guardian|"
-    r"parents?|partner|relatives?|family|referee|employers?|work history|employment history|children?)\b", re.I)
+    r"parents?|partner|relatives?|family|referee|employers?|work history|employment history|children?|"
+    r"referrals?|previous employment|employment verification|other contact|conflicts? of interest)\b", re.I)
 _APPLICANT_SECTION = re.compile(
     r"questions|location_questions|application|(?:standard |general )?application questions|submit your application|"
     r"general|general questions|(?:standard |general )?application form|join our (?:founding )?team|standard|basic application information|get started|employer form|"
@@ -404,7 +405,8 @@ def outside_applicant_section(field):
     if field.type == 'single_select' and normalize(section) in ('qualifications', 'job specific questions'):
         return False
     if not _OTHER_PERSON.search(section) and re.fullmatch(
-            r"[\w.&' -]+ application form|please answer thoroughly(?: for .+)?", section, re.I):
+            r"[\w.&' -]+ application (?:form|questions)|please answer thoroughly(?: for .+)?|"
+            r"thank you for your interest in joining us at [\w.&' -]+!?", section, re.I):
         return False
     if field.type in ('boolean', 'single_select', 'multi_select') and re.search(
             r'\bpartner (?:acknowledg[e]?ment|consent)\b', section, re.I):
@@ -594,7 +596,9 @@ def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
     context = normalize(re.sub('<[^>]*>', ' ', field.description)).rstrip(' .…')
     if context.rstrip('?: ') == q:
         context = ''
-    if key == 'recent_company' and outside_applicant_section(field):
+    if context and key in CONTACT_FIELDS | {'full_name'} and _OTHER_PERSON.search(context):
+        return None
+    if key in ('recent_company', 'full_name') and outside_applicant_section(field):
         return None
     if key == 'location' and context == 'city, state':
         key = 'city_state'
