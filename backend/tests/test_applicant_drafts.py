@@ -24,6 +24,27 @@ def test_applicant_sections_accept_contact_facts(section):
     assert proposed(question('Current Company', section=section), current_company='Acme').value == 'Acme'
 
 
+@pytest.mark.parametrize('section', ['Example Application Questions', 'Thank you for your interest in joining us at Example'])
+def test_applicant_location_and_profile_in_branded_sections(section):
+    url = 'https://www.linkedin.com/in/example'
+    assert proposed(question('Where are you located?', section=section), location='Salem, OR').value == 'Salem, OR'
+    assert proposed(question('What city do you live in?', section=section), city='Salem').value == 'Salem'
+    assert proposed(question('Please share your LinkedIn profile URL:', section=section), linkedin_url=url).value == url
+
+
+@pytest.mark.parametrize('section', ['Supervisor Application Questions', 'Employee Referral Application Questions',
+                                     'Previous Employment Application Questions', 'Conflict of Interest Application Questions'])
+def test_other_sections_do_not_receive_applicant_contact_details(section):
+    assert proposed(question('What city do you live in?', section=section), city='Salem').value is None
+    assert proposed(question('Name', section=section), first_name='Example', last_name='Applicant').value is None
+
+
+@pytest.mark.parametrize('section', ['Application Questions', 'Example Application Questions'])
+def test_applicant_heading_with_reference_in_description(section):
+    field = question('Share your LinkedIn URL', section=section, description='Enter this for your reference.')
+    assert proposed(field, linkedin_url='https://www.linkedin.com/in/example').value is None
+
+
 def test_profile_answer_aliases_and_context():
     assert proposed(question('Most Recent Employer'), recent_company='Acme').value == 'Acme'
     assert proposed(question('Zipcode'), postal_code='01234').value == '01234'
