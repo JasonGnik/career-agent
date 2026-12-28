@@ -9,6 +9,7 @@ from .ats_consent import biometric
 from .ats_drafting import Answer, compatible_answer
 from .claim_checker import Step, sentence_texts
 from .deck_answers import narrative_question, remembered_choice
+from .deck_writing import length_issue, length_limits
 from .intake_claims import normalize_edit, valid_value
 from .models import StrictModel
 from .providers import InvalidProviderJSON, ProviderTimeout
@@ -61,6 +62,11 @@ def draft_required(call, fields, job, profile, evidence, today) -> dict[str, Ans
     questions = [dict(id=str(i), label=f.label, description=f.description, section=f.section, type=f.type,
                       placeholder=f.placeholder, options=[o.label for o in f.options if o.value],
                       max_characters=255 if f.raw_type == 'input_text' and f.type == 'text' else None) for i, f in enumerate(fields, 1)]
+    for q in questions:
+        if q['type'] in ('text', 'textarea') and not q['options']:
+            for low, high, unit in length_limits(f"{q['label']} {q['description']}"):
+                if low and unit == 'words':
+                    q['target_words'] = (low + high) // 2
     interview = evidence.get('interview', {})
     keys = ('first_name', 'last_name', 'full_name', 'location', 'city', 'state', 'country', 'current_company', 'current_title',
             'work_countries', 'work_authorization', 'visa_sponsorship', 'willing_to_relocate', 'answer_preferences',
@@ -74,6 +80,7 @@ def draft_required(call, fields, job, profile, evidence, today) -> dict[str, Ans
                    resume={r['key']: r['value'] for k in ('rule_rows', 'certifications') for r in evidence.get(k, [])},
                    job={k: job.get(k) for k in ('company', 'title', 'location', 'description')})
     answers = {}
+    gaps = {}
     pending = list(zip(fields, questions))
     for attempt in range(2):
         try:
@@ -87,8 +94,17 @@ def draft_required(call, fields, job, profile, evidence, today) -> dict[str, Ans
             matches = [p for p in proposals if p.field_id == question['id']]
             proposal = matches[0] if len(matches) == 1 else Proposal(field_id=question['id'], answer='', ask='')
             answer = reviewed_answer(field, proposal, question['max_characters'], context)
+            issue = None
+            if answer.value and field.type in ('text', 'textarea') and not field.options:
+                issue = length_issue(f'{field.label} {field.description}', answer.value)
+            if field.id in gaps and (not answer.value or issue and issue[0] >= gaps[field.id]):
+                continue
             answers[field.id] = answer
-            if not answer.value and (not proposal.ask.strip() or narrative_question(field, job.get('company', ''))):
+            if issue:
+                gaps[field.id], note = issue
+                answer.reason = f'{proposal.ask.strip()} {note}'.strip()
+                unresolved.append((field, dict(question, revision=note)))
+            elif not answer.value and (not proposal.ask.strip() or narrative_question(field, job.get('company', ''))):
                 unresolved.append((field, question))
         if not unresolved:
             break

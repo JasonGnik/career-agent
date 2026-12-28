@@ -192,3 +192,35 @@ def test_interrupted_answer_can_recover_once_without_retrying_provider_limits():
         with pytest.raises(exception):
             draft_required(fail, [question], {}, {}, {}, date.today())
         assert len(calls) == expected
+
+
+def test_word_range_retries_only_the_short_answer_and_keeps_a_usable_first_draft():
+    story = field('Why this work?', 'textarea', description='<p>Great answers are often 8–15 words.</p>')
+    detail = field('Can you travel?', 'boolean')
+    first = 'I like transit work.'
+    complete = 'I want to keep bus riders informed when arrivals change.'
+    for revision in (complete, '', 'I do.'):
+        calls = []
+
+        def propose(step, context):
+            questions = context['questions']
+            assert questions[0]['target_words'] == 11
+            calls.append([q['id'] for q in questions])
+            text = first if len(calls) == 1 else revision
+            return dict(answers=[dict(field_id=q['id'], answer=text if q['id'] == '1' else 'Yes', ask='')
+                                 for q in questions])
+
+        answers = draft_required(propose, [story, detail], {}, {}, {}, date.today())
+        assert calls == [['1', '2'], ['1']]
+        assert answers[detail.id].value == 'Yes'
+        assert answers[story.id].value == (complete if revision == complete else first)
+        if revision != complete:
+            assert '8' in answers[story.id].reason and '15' in answers[story.id].reason
+
+
+
+def test_writing_rates_differ_from_word_limits():
+    from career_agent.deck_writing import length_issue
+
+    assert not length_issue('Can you type 50-70 words per minute?', 'Yes.')
+    assert length_issue('Use at most 5 words per answer.', 'I built a tool for shift leads.')

@@ -327,16 +327,28 @@ def restore_bounds(text, quotes):
     return re.sub(r'\b(?:more than|over) (\d[\d,]*) (\w+)', original, text, flags=re.I)
 
 
-def length_issue(question, text):
+def length_limits(question):
+    question = re.sub(r'\b(?:words?|characters?)(?=\s*(?:per\s+|/\s*)(?:seconds?|min(?:ute)?s?|hours?|days?|weeks?|months?|years?)\b)',
+                      '', question, flags=re.I)
+    span = re.search(r'\b(between\s+)?(\d[\d,]*)\s*([-–—]|to|and)\s*(\d[\d,]*)\s+words?\b', question, re.I)
+    if span and (span[1] or span[3].lower() != 'and'):
+        low, high = (int(n.replace(',', '')) for n in (span[2], span[4]))
+        if 0 < low <= high:
+            yield low, high, 'words'
     limit = re.search(
         r'\b(?:up to|at most|no more than|limit(?:ed)? to|max(?:imum)?(?: of)?)[: ]+(\d[\d,]*) (words?|characters?)\b'
         r'|\b(\d[\d,]*) (words?|characters?) (?:or (?:less|fewer)|max(?:imum)?|limit)\b', question, re.I)
     if limit:
-        number = int((limit[1] or limit[3]).replace(',', ''))
-        unit = (limit[2] or limit[4]).lower()
-        if (len(text) if unit.startswith('character') else len(text.split())) > number:
-            return f'Keep the answer within {number} {unit}.'
-    return ''
+        yield 0, int((limit[1] or limit[3]).replace(',', '')), (limit[2] or limit[4]).lower()
+
+
+def length_issue(question, text):
+    for low, high, unit in length_limits(question):
+        count = len(text) if unit.startswith('character') else len(text.split())
+        if not low <= count <= high:
+            note = (f'This draft has {count} words. Aim for {low}–{high} words.' if low
+                    else f'Keep the answer within {high} {unit}.')
+            return max(low - count, count - high), note
 
 
 def answer_claim_issues(call, rows, posting, evidence, selected, motivations, repairable):
@@ -606,7 +618,7 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
         if (isinstance(target, str) and not ids and not plans_only) or set(ids) - evidence.keys():
             return 'Missing or unknown profile citation.'
         if isinstance(target, str) and (issue := length_issue(safe_questions[target], text)):
-            return issue
+            return issue[1]
         if include_letter and target in motivations and not re.search(
                 r'\b\d+\s*(?:[-–]\s*\d+\s*)?(?:sentences?|paragraphs?|words?|characters?)\b'
                 r'|\b(?:one|two|three|four|five|six|several) (?:sentences?|paragraphs?)\b',
